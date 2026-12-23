@@ -74,6 +74,10 @@ pub enum Token {
     Colon,
     /// End of a logical line: `\n`.
     Newline,
+    /// Start of an indented block.
+    Indent,
+    /// End of an indented block.
+    Dedent,
     /// End of input.
     Eof,
 }
@@ -83,8 +87,31 @@ pub enum Token {
 pub fn tokenize(input: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut chars = input.chars().peekable();
+    let mut indent_stack = vec![0usize];
+    let mut at_line_start = true;
+    let mut line_indent = 0usize;
 
     while let Some(&c) = chars.peek() {
+        if at_line_start {
+            if c == ' ' || c == '\t' {
+                line_indent += if c == '\t' { 4 } else { 1 };
+                chars.next();
+                continue;
+            }
+            if c == '\n' || c == '\r' {
+                chars.next();
+                if c == '\n' {
+                    line_indent = 0;
+                }
+                continue;
+            }
+            if c == '#' {
+                skip_comment(&mut chars);
+                continue;
+            }
+            resolve_indent(line_indent, &mut indent_stack, &mut tokens);
+            at_line_start = false;
+        }
         match c {
             ' ' | '\t' | '\r' => {
                 chars.next();
@@ -92,15 +119,11 @@ pub fn tokenize(input: &str) -> Vec<Token> {
             '\n' => {
                 chars.next();
                 tokens.push(Token::Newline);
+                at_line_start = true;
+                line_indent = 0;
             }
             '#' => {
-                // Line comment: skip until end of line or end of input.
-                while let Some(&ch) = chars.peek() {
-                    if ch == '\n' {
-                        break;
-                    }
-                    chars.next();
-                }
+                skip_comment(&mut chars);
             }
             ':' => {
                 chars.next();
@@ -108,21 +131,7 @@ pub fn tokenize(input: &str) -> Vec<Token> {
             }
             quote @ ('"' | '\'') => push_string(&mut chars, &mut tokens, quote),
             _ if c.is_ascii_digit() => push_number(&mut chars, &mut tokens),
-            c if c.is_alphabetic() || c == '_' => {
-                let mut word = String::new();
-                while let Some(&ch) = chars.peek() {
-                    if ch.is_alphanumeric() || ch == '_' {
-                        word.push(ch);
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                match keyword(&word) {
-                    Some(token) => tokens.push(token),
-                    None => tokens.push(Token::Ident(word)),
-                }
-            }
+            _ if c.is_alphabetic() || c == '_' => push_word(&mut chars, &mut tokens),
             '+' => push_operator(&mut chars, &mut tokens, Token::Plus, Token::PlusEq),
             '-' => push_operator(&mut chars, &mut tokens, Token::Minus, Token::MinusEq),
             '*' => push_operator(&mut chars, &mut tokens, Token::Star, Token::StarEq),
@@ -161,6 +170,10 @@ pub fn tokenize(input: &str) -> Vec<Token> {
         }
     }
 
+    while indent_stack.len() > 1 {
+        indent_stack.pop();
+        tokens.push(Token::Dedent);
+    }
     tokens.push(Token::Eof);
     tokens
 }
@@ -248,6 +261,47 @@ fn push_number(chars: &mut Peekable<Chars<'_>>, tokens: &mut Vec<Token>) {
         tokens.push(Token::Float(digits.parse().unwrap_or(0.0)));
     } else {
         tokens.push(Token::Int(digits.parse().unwrap_or(0)));
+    }
+}
+
+/// Skips a `#` comment up to, but not including, the newline or end of input.
+fn skip_comment(chars: &mut Peekable<Chars<'_>>) {
+    while let Some(&ch) = chars.peek() {
+        if ch == '\n' {
+            break;
+        }
+        chars.next();
+    }
+}
+
+/// Emits [`Token::Indent`] / [`Token::Dedent`] tokens that bring the indent
+/// stack to `width`. Mismatched indentation is handled leniently for now;
+/// a later error cycle will reject it.
+fn resolve_indent(width: usize, stack: &mut Vec<usize>, tokens: &mut Vec<Token>) {
+    while stack.len() > 1 && stack.last().is_some_and(|&top| top > width) {
+        stack.pop();
+        tokens.push(Token::Dedent);
+    }
+    if stack.last().is_some_and(|&top| top < width) {
+        stack.push(width);
+        tokens.push(Token::Indent);
+    }
+}
+
+/// Consumes a bare word and pushes its keyword token or an `Ident`.
+fn push_word(chars: &mut Peekable<Chars<'_>>, tokens: &mut Vec<Token>) {
+    let mut word = String::new();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_alphanumeric() || ch == '_' {
+            word.push(ch);
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    match keyword(&word) {
+        Some(token) => tokens.push(token),
+        None => tokens.push(Token::Ident(word)),
     }
 }
 
@@ -528,6 +582,103 @@ mod tests {
                 Token::LParen,
                 Token::Str("gallery_art".to_owned()),
                 Token::RParen,
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_indent_and_dedent() {
+        let tokens = tokenize("label start:\n    mei \"hi\"\njump end");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Label,
+                Token::Ident("start".to_owned()),
+                Token::Colon,
+                Token::Newline,
+                Token::Indent,
+                Token::Ident("mei".to_owned()),
+                Token::Str("hi".to_owned()),
+                Token::Newline,
+                Token::Dedent,
+                Token::Jump,
+                Token::Ident("end".to_owned()),
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_nested_blocks_with_closing_dedents() {
+        let tokens = tokenize("menu:\n    \"a\":\n        trust += 1\n");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Menu,
+                Token::Colon,
+                Token::Newline,
+                Token::Indent,
+                Token::Str("a".to_owned()),
+                Token::Colon,
+                Token::Newline,
+                Token::Indent,
+                Token::Ident("trust".to_owned()),
+                Token::PlusEq,
+                Token::Int(1),
+                Token::Newline,
+                Token::Dedent,
+                Token::Dedent,
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_same_level_lines_flat() {
+        let tokens = tokenize("a\n    b\n    c\nd");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("a".to_owned()),
+                Token::Newline,
+                Token::Indent,
+                Token::Ident("b".to_owned()),
+                Token::Newline,
+                Token::Ident("c".to_owned()),
+                Token::Newline,
+                Token::Dedent,
+                Token::Ident("d".to_owned()),
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn counts_a_tab_as_four_columns() {
+        let tokens = tokenize("a\n\tb");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("a".to_owned()),
+                Token::Newline,
+                Token::Indent,
+                Token::Ident("b".to_owned()),
+                Token::Dedent,
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn suppresses_newlines_on_blank_and_comment_lines() {
+        let tokens = tokenize("a\n\n# c\n\nb");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("a".to_owned()),
+                Token::Newline,
+                Token::Ident("b".to_owned()),
                 Token::Eof,
             ]
         );
