@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Semantic analysis: label uniqueness, entry point, and jump/call targets
-//! (spec §3).
+//! Semantic analysis: label uniqueness, entry point, jump/call targets
+//! (spec §3), and variable declarations (spec §4.9).
 
-use crate::ast::{Program, Statement};
+use crate::ast::{Expr, Program, Statement, Type};
 use std::collections::HashSet;
 use std::fmt;
 
@@ -28,36 +28,51 @@ fn error(message: impl Into<String>) -> AnalyzeError {
     }
 }
 
-/// Check a parsed program: every label is unique, the `start` entry point
-/// exists, and every `jump`/`call` target is defined (spec §3).
+/// Check a parsed program: unique labels, an existing `start` entry point,
+/// defined `jump`/`call` targets, and declared variables only (spec §3, §4.9).
 ///
 /// # Errors
 ///
-/// Returns the first semantic error found: a duplicate label, a missing
-/// entry point, or a `jump`/`call` to an undefined label.
+/// Returns the first semantic error found: a duplicate label or variable, a
+/// missing entry point, an unknown `jump`/`call` target, an undefined
+/// variable, or a `let` annotation mismatched with its literal initializer.
 pub fn analyze(program: &Program) -> Result<(), AnalyzeError> {
     let mut labels: HashSet<String> = HashSet::new();
-    collect_labels(program, &mut labels)?;
+    let mut vars: HashSet<String> = HashSet::new();
+    collect(program, &mut labels, &mut vars)?;
     if !labels.contains("start") {
         return Err(error("missing entry point `start`"));
     }
-    check_targets(program, &labels)
+    check(program, &labels, &vars)
 }
 
-/// Collect every label name, rejecting duplicates (spec §3: labels are
-/// unique project-wide; within one file, uniqueness is per program).
-fn collect_labels(stmts: &[Statement], labels: &mut HashSet<String>) -> Result<(), AnalyzeError> {
+/// Collect label and variable names, rejecting duplicates. Labels are
+/// unique project-wide (spec §3); variables live in one flat namespace
+/// per program (spec §4.9).
+fn collect(
+    stmts: &[Statement],
+    labels: &mut HashSet<String>,
+    vars: &mut HashSet<String>,
+) -> Result<(), AnalyzeError> {
     for stmt in stmts {
         match stmt {
             Statement::Label { name, body } => {
                 if !labels.insert(name.clone()) {
                     return Err(error(format!("duplicate label `{name}`")));
                 }
-                collect_labels(body, labels)?;
+                collect(body, labels, vars)?;
+            }
+            Statement::Let { name, ty, value } => {
+                if !vars.insert(name.clone()) {
+                    return Err(error(format!("duplicate variable `{name}`")));
+                }
+                if let Some(mismatch) = type_mismatch(*ty, value) {
+                    return Err(error(mismatch));
+                }
             }
             Statement::Menu { choices } => {
                 for choice in choices {
-                    collect_labels(&choice.body, labels)?;
+                    collect(&choice.body, labels, vars)?;
                 }
             }
             Statement::If {
@@ -65,10 +80,10 @@ fn collect_labels(stmts: &[Statement], labels: &mut HashSet<String>) -> Result<(
                 else_body,
             } => {
                 for branch in branches {
-                    collect_labels(&branch.body, labels)?;
+                    collect(&branch.body, labels, vars)?;
                 }
                 if let Some(body) = else_body {
-                    collect_labels(body, labels)?;
+                    collect(body, labels, vars)?;
                 }
             }
             _ => {}
@@ -77,8 +92,13 @@ fn collect_labels(stmts: &[Statement], labels: &mut HashSet<String>) -> Result<(
     Ok(())
 }
 
-/// Verify every `jump`/`call` target names a collected label.
-fn check_targets(stmts: &[Statement], labels: &HashSet<String>) -> Result<(), AnalyzeError> {
+/// Verify `jump`/`call` targets and variable uses against the collected
+/// inventories.
+fn check(
+    stmts: &[Statement],
+    labels: &HashSet<String>,
+    vars: &HashSet<String>,
+) -> Result<(), AnalyzeError> {
     for stmt in stmts {
         match stmt {
             Statement::Jump { label } | Statement::Call { label } => {
@@ -86,27 +106,88 @@ fn check_targets(stmts: &[Statement], labels: &HashSet<String>) -> Result<(), An
                     return Err(error(format!("unknown label `{label}`")));
                 }
             }
-            Statement::Label { body, .. } => check_targets(body, labels)?,
-            Statement::Menu { choices } => {
-                for choice in choices {
-                    check_targets(&choice.body, labels)?;
+            Statement::Assign { name, value, .. } => {
+                if !vars.contains(name.as_str()) {
+                    return Err(error(format!("undefined variable `{name}`")));
                 }
+                check_expr(value, vars)?;
             }
+            Statement::Let { value, .. } => check_expr(value, vars)?,
+            Statement::Expr { expr } => check_expr(expr, vars)?,
             Statement::If {
                 branches,
                 else_body,
             } => {
                 for branch in branches {
-                    check_targets(&branch.body, labels)?;
+                    check_expr(&branch.condition, vars)?;
+                    check(&branch.body, labels, vars)?;
                 }
                 if let Some(body) = else_body {
-                    check_targets(body, labels)?;
+                    check(body, labels, vars)?;
+                }
+            }
+            Statement::Label { body, .. } => check(body, labels, vars)?,
+            Statement::Menu { choices } => {
+                for choice in choices {
+                    check(&choice.body, labels, vars)?;
                 }
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+/// Recursively verify every variable read inside an expression.
+fn check_expr(expr: &Expr, vars: &HashSet<String>) -> Result<(), AnalyzeError> {
+    match expr {
+        Expr::Var(name) => {
+            if !vars.contains(name.as_str()) {
+                return Err(error(format!("undefined variable `{name}`")));
+            }
+            Ok(())
+        }
+        Expr::Unary { expr, .. } => check_expr(expr, vars),
+        Expr::Binary { left, right, .. } => {
+            check_expr(left, vars)?;
+            check_expr(right, vars)
+        }
+        Expr::Call { args, .. } => {
+            for arg in args {
+                check_expr(arg, vars)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// If an annotated `let` is initialized with a literal of an incompatible
+/// kind, describe the mismatch. `null` and non-literal initializers are not
+/// statically checked (spec §5: `int` promotes to `float`).
+fn type_mismatch(ty: Option<Type>, value: &Expr) -> Option<String> {
+    let ty = ty?;
+    let found = match value {
+        Expr::Int(_) => "int",
+        Expr::Float(_) => "float",
+        Expr::Bool(_) => "bool",
+        Expr::Str(_) => "string",
+        _ => return None,
+    };
+    let expected = type_name(ty);
+    if found == expected || (found == "int" && expected == "float") {
+        return None;
+    }
+    Some(format!("type mismatch: expected {expected}, found {found}"))
+}
+
+fn type_name(ty: Type) -> &'static str {
+    match ty {
+        Type::Int => "int",
+        Type::Float => "float",
+        Type::Bool => "bool",
+        Type::Str => "string",
+    }
 }
 
 #[cfg(test)]
@@ -230,5 +311,86 @@ mod tests {
     fn display_matches_message() {
         let err = analyze_source("label start:\n    jump ghost\n").expect_err("expected an error");
         assert_eq!(err.to_string(), err.message);
+    }
+
+    #[test]
+    fn accepts_let_with_assignment() {
+        let source = concat!(
+            "label start:\n",
+            "    let trust = 0\n",
+            "    trust += 1\n",
+            "    narrator \"ok.\"\n",
+        );
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn accepts_variable_declared_in_one_label_used_in_another() {
+        // Flat scope (§4.9): variables survive across labels.
+        let source = concat!(
+            "label start:\n",
+            "    let score = 0\n",
+            "    jump verdict\n",
+            "label verdict:\n",
+            "    if score > 5:\n",
+            "        mei \"high.\"\n",
+            "    else:\n",
+            "        mei \"low.\"\n",
+        );
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn accepts_let_referencing_another_variable() {
+        let source = concat!("label start:\n", "    let a = 1\n", "    let b = a + 1\n",);
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn accepts_int_promoted_to_annotated_float() {
+        let source = "label start:\n    let x: float = 5\n";
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn accepts_null_initializer() {
+        let source = "label start:\n    let x = null\n";
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn rejects_assignment_to_undefined_variable() {
+        let source = "label start:\n    trust = 5\n";
+        assert_eq!(error(source), "undefined variable `trust`");
+    }
+
+    #[test]
+    fn rejects_condition_on_undefined_variable() {
+        let source = "label start:\n    if ghost:\n        narrator \"?\"\n";
+        assert_eq!(error(source), "undefined variable `ghost`");
+    }
+
+    #[test]
+    fn rejects_duplicate_variable() {
+        let source = concat!("label start:\n", "    let x = 0\n", "    let x = 1\n",);
+        assert_eq!(error(source), "duplicate variable `x`");
+    }
+
+    #[test]
+    fn rejects_annotation_mismatch() {
+        let source = "label start:\n    let x: string = 5\n";
+        assert_eq!(error(source), "type mismatch: expected string, found int");
+    }
+
+    #[test]
+    fn rejects_float_literal_for_int_annotation() {
+        let source = "label start:\n    let x: int = 5.0\n";
+        assert_eq!(error(source), "type mismatch: expected int, found float");
+    }
+
+    #[test]
+    fn rejects_undefined_read_in_let_initializer() {
+        let source = "label start:\n    let b = ghost\n";
+        assert_eq!(error(source), "undefined variable `ghost`");
     }
 }
