@@ -26,12 +26,15 @@ runtime, no "please download 200 MB before you can play". The game is a binary t
 ## Quick start
 
 ```bash
-cargo install fabellum-cli     # or grab a binary from Releases
+# From a checkout of this repository:
+cargo install --path engine/crates/fabellum-cli
 fabellum new hello
-cd hello
-fabellum dev                   # hot-reloading preview at http://localhost:8080
-fabellum build --release --targets web,windows,linux
+fabellum run hello             # transpile, compile, and play
 ```
+
+`fabellum run` builds your story with the system Rust toolchain and plays it
+right in the terminal. Graphics, Web, and mobile targets are in active
+development — the script format is already designed for them.
 
 ## Your first scene
 
@@ -47,7 +50,7 @@ label start:
 
     menu:
         "Open the letter.":
-            $ trust += 1
+            trust += 1
             jump letter
         "Ask about the noise.":
             jump noise

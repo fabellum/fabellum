@@ -1,0 +1,65 @@
+# examples/demo-vn/story.fbl — a complete little story for the Fabellum demo.
+#
+# Exercises the full v0.1 feature set: scenes with variants and transitions,
+# character expressions, variables, menus, conditionals, and two endings.
+# Run it with: fabellum run examples/demo-vn
+
+label start:
+    scene street at night with fade
+    let trust = 0
+    narrator "The city hums after midnight."
+    narrator "You are late for the meeting — but not by much."
+
+    show mei neutral
+    mei "There you are. I was starting to worry."
+    mei "Did you bring the file?"
+
+    menu:
+        "Hand it over.":
+            trust += 1
+            jump hand_over
+        "Deflect with a joke.":
+            jump deflect
+
+label hand_over:
+    scene office with dissolve
+    narrator "The office is warm and quiet."
+    show mei happy
+    mei "Thank you. I knew I could count on you."
+    jump wrap_up
+
+label deflect:
+    scene office with dissolve
+    show mei annoyed
+    mei "Very funny. Just hand it over."
+    narrator "She stares until you comply."
+    trust -= 1
+    jump wrap_up
+
+label wrap_up:
+    show mei neutral
+    mei "One more thing. Tomorrow, 9 AM. Don't be late again."
+    hide mei
+    narrator "She leaves without another word."
+
+    if trust > 0:
+        narrator "The meeting went well. Maybe she trusts you after all."
+        jump good_end
+    else:
+        narrator "Something feels off. She didn't look you in the eye once."
+        jump bad_end
+
+label good_end:
+    scene rooftop at dawn with fade
+    narrator "You walk home as the sun rises."
+    narrator "THE END — a good night's work."
+    jump fin
+
+label bad_end:
+    scene rooftop at dawn with dissolve
+    narrator "You walk home under a rain that never quite stopped."
+    narrator "THE END — trust is fragile."
+    jump fin
+
+label fin:
+    narrator "Thanks for playing the Fabellum demo."
