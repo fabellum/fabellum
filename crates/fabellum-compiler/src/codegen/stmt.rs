@@ -4,7 +4,7 @@
 //! Statement emission: one `.fbl` statement → Rust lines.
 
 use super::expr::{rust_expr, rust_string};
-use super::{CodegenError, error, line};
+use super::{CodegenError, error, line, rust_ident};
 use crate::ast::{AssignOp, Branch, Choice, Statement};
 
 pub(super) fn generate_label(
@@ -14,7 +14,10 @@ pub(super) fn generate_label(
 ) -> Result<(), CodegenError> {
     line(
         out,
-        &format!("fn {name}(game: &mut Game, story: &mut Story) {{"),
+        &format!(
+            "fn {}(game: &mut Game, story: &mut Story) {{",
+            rust_ident(name)
+        ),
     );
     generate_block(out, body, 1)?;
     line(out, "}");
@@ -86,7 +89,7 @@ fn generate_statement(
             line(out, &format!("{pad}return;"));
         }
         Statement::Call { label } => {
-            line(out, &format!("{pad}{label}(game, story);"));
+            line(out, &format!("{pad}{}(game, story);", rust_ident(label)));
             line(out, &format!("{pad}if game.jump_pending() {{"));
             line(out, &format!("{pad}    return;"));
             line(out, &format!("{pad}}}"));
@@ -95,13 +98,20 @@ fn generate_statement(
             line(out, &format!("{pad}return;"));
         }
         Statement::Let { name, value, .. } => {
-            line(out, &format!("{pad}story.{name} = {};", rust_expr(value)?));
+            line(
+                out,
+                &format!("{}story.{} = {};", pad, rust_ident(name), rust_expr(value)?),
+            );
         }
         Statement::Assign { name, op, value } => {
             let operator = assign_op_symbol(*op);
             line(
                 out,
-                &format!("{pad}story.{name} {operator} {};", rust_expr(value)?),
+                &format!(
+                    "{pad}story.{} {operator} {};",
+                    rust_ident(name),
+                    rust_expr(value)?
+                ),
             );
         }
         Statement::Expr { expr } => {

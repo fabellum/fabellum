@@ -47,7 +47,10 @@ pub fn generate(program: &Program) -> Result<String, CodegenError> {
     } else {
         line(&mut out, "struct Story {");
         for (name, rust_ty) in &vars {
-            line(&mut out, &format!("    {name}: {},", rust_ty.name()));
+            line(
+                &mut out,
+                &format!("    {}: {},", rust_ident(name), rust_ty.name()),
+            );
         }
         line(&mut out, "}");
     }
@@ -71,7 +74,10 @@ pub fn generate(program: &Program) -> Result<String, CodegenError> {
         if let Statement::Label { name, .. } = stmt {
             line(
                 &mut out,
-                &format!("            \"{name}\" => {name}(&mut game, &mut story),"),
+                &format!(
+                    "            \"{name}\" => {}(&mut game, &mut story),",
+                    rust_ident(name)
+                ),
             );
         }
     }
@@ -85,6 +91,27 @@ pub fn generate(program: &Program) -> Result<String, CodegenError> {
 fn line(out: &mut String, text: &str) {
     out.push_str(text);
     out.push('\n');
+}
+
+/// Rust keywords and reserved words that cannot appear as plain identifiers
+/// in generated code.
+const RUST_RESERVED: &[&str] = &[
+    "as", "abstract", "async", "await", "become", "box", "break", "const", "continue", "crate",
+    "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "if", "impl", "in",
+    "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+    "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "typeof",
+    "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
+];
+
+/// Escapes a `.fbl` label or variable name for use as a Rust identifier:
+/// reserved words become raw identifiers (`r#fn`), except `self`, `Self`,
+/// `super`, and `crate`, which cannot be raw and get a `_` suffix instead.
+pub(super) fn rust_ident(name: &str) -> String {
+    match name {
+        "self" | "Self" | "super" | "crate" => format!("{name}_"),
+        _ if RUST_RESERVED.contains(&name) => format!("r#{name}"),
+        _ => name.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -417,5 +444,36 @@ fn main() {
             source
                 .contains("        if story.b {\n            game.narrator(\"both\");\n        }")
         );
+    }
+
+    #[test]
+    fn escapes_rust_keywords_as_raw_identifiers() {
+        let source = generate_source(
+            r#"label fn:
+    let match = 0
+    let type = "x"
+    jump end
+
+label end:
+    call fn
+    narrator "done"
+"#,
+        );
+        assert!(source.contains("fn r#fn(game: &mut Game, story: &mut Story) {"));
+        assert!(source.contains("    r#match: i64,"));
+        assert!(source.contains("    r#type: String,"));
+        assert!(source.contains("story.r#match = 0;"));
+        assert!(source.contains("story.r#type = \"x\";"));
+        assert!(source.contains("\"fn\" => r#fn(&mut game, &mut story),"));
+        assert!(source.contains("    r#fn(game, story);"));
+    }
+
+    #[test]
+    fn escapes_non_raw_keywords_with_suffix() {
+        let source =
+            generate_source("label self:\n    narrator \"x\"\nlabel start:\n    jump self\n");
+        assert!(source.contains("fn self_(game: &mut Game, story: &mut Story) {"));
+        assert!(source.contains("\"self\" => self_(&mut game, &mut story),"));
+        assert!(source.contains("game.jump(\"self\");"));
     }
 }

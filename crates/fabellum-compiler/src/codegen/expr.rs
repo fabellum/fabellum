@@ -3,7 +3,7 @@
 
 //! Expression and literal emission: AST values → Rust source text.
 
-use super::{CodegenError, error};
+use super::{CodegenError, error, rust_ident};
 use crate::ast::{BinOp, Expr, UnaryOp};
 
 /// Renders any expression as Rust source text.
@@ -17,7 +17,7 @@ pub(super) fn rust_expr(expr: &Expr) -> Result<String, CodegenError> {
         Expr::Float(value) => Ok(rust_float(*value)),
         Expr::Bool(value) => Ok(format!("{value}")),
         Expr::Str(text) => Ok(rust_string(text)),
-        Expr::Var(name) => Ok(format!("story.{name}")),
+        Expr::Var(name) => Ok(format!("story.{}", rust_ident(name))),
         Expr::Null => Err(error("null is not supported in expressions")),
         Expr::Unary { op, expr } => {
             let symbol = match op {
