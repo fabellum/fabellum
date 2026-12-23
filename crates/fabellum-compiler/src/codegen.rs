@@ -101,10 +101,11 @@ fn generate_main(out: &mut String, flavor: Flavor, program: &Program) {
             line(out, "}");
         }
         Flavor::Graphics => {
-            line(
-                out,
-                "#[fabellum_video::quad_main(fabellum_video::window_conf)]",
-            );
+            // The `quad_main` attribute only accepts a bare identifier (it
+            // forwards it to `macroquad::Window::from_config`), so the conf
+            // function must be imported first.
+            line(out, "use fabellum_video::window_conf;");
+            line(out, "#[fabellum_video::quad_main(window_conf)]");
             line(out, "async fn main() {");
             line(
                 out,
@@ -567,7 +568,8 @@ label end:
         let tokens = tokenize("label start:\n    narrator \"Hi.\"\n").expect("valid source");
         let program = parse(&tokens).expect("valid program");
         let source = generate_with(&program, Flavor::Graphics).expect("generation succeeds");
-        assert!(source.contains("#[fabellum_video::quad_main(fabellum_video::window_conf)]"));
+        assert!(source.contains("use fabellum_video::window_conf;"));
+        assert!(source.contains("#[fabellum_video::quad_main(window_conf)]"));
         assert!(source.contains("async fn main() {"));
         assert!(source.contains("Game::with_renderer(fabellum_video::Gpu::new())"));
         assert!(source.contains("\"start\" => start(&mut game, &mut story).await,"));
