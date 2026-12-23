@@ -61,7 +61,7 @@ character names, and variable names follow this rule.
 ### 2.5 Keywords
 
 Reserved words: `label`, `scene`, `show`, `hide`, `narrator`, `menu`, `if`, `elif`, `else`,
-`jump`, `call`, `return`, `let`, `with`, `at`, `true`, `false`, `null`.
+`jump`, `call`, `return`, `let`, `with`, `at`, `and`, `or`, `not`, `true`, `false`, `null`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
