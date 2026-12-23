@@ -1,0 +1,18 @@
+[package]
+name = "fabellum-cli"
+description = "Command-line interface for Fabellum, a visual novel engine"
+keywords = ["cli", "visual-novel", "game-engine"]
+categories = ["command-line-utilities"]
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+default-run = "fabellum"
+
+[[bin]]
+name = "fabellum"
+path = "src/main.rs"
+
+
+[lints]
+workspace = true

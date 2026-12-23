@@ -1,0 +1,25 @@
+# Fabellum Output License
+
+**Everything you create with Fabellum is yours.**
+
+*Output* means any material produced by or with Fabellum: game scripts
+(`.fbl` files), your game's source code, art, audio, fonts, builds,
+executables, and any other material distributed to players.
+
+Output is not part of Fabellum and is **not** covered by the engine's
+AGPL-3.0 license. You may:
+
+- use, modify, and distribute Output in source or binary form;
+- sell Output, with or without providing source code;
+- distribute Output under proprietary or closed-source terms;
+- price Output as you wish — no royalties, no revenue share.
+
+No attribution is required.
+
+The AGPL-3.0 (see [LICENSE](LICENSE)) applies only to Fabellum itself:
+the engine's source code, modifications you make to it, and works based
+on the engine. It does not apply to your Output.
+
+Fabellum Studio (the browser editor) and Fabellum Press (cloud builds)
+are separate products with their own terms. Using them is optional; the
+engine and ownership of your Output do not depend on them.
