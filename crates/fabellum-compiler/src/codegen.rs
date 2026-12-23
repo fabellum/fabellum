@@ -3,6 +3,9 @@
 
 //! Rust code generation: AST → Rust source (spec §7).
 
+mod expr;
+mod stmt;
+
 use crate::ast::{Program, Statement};
 use std::fmt;
 
@@ -42,7 +45,7 @@ pub fn generate(program: &Program) -> Result<String, CodegenError> {
     for stmt in program {
         match stmt {
             Statement::Label { name, body } => {
-                generate_label(&mut out, name, body)?;
+                stmt::generate_label(&mut out, name, body)?;
                 line(&mut out, "");
             }
             _ => return Err(error("statement outside a label is not supported")),
@@ -72,101 +75,6 @@ pub fn generate(program: &Program) -> Result<String, CodegenError> {
 fn line(out: &mut String, text: &str) {
     out.push_str(text);
     out.push('\n');
-}
-
-fn generate_label(out: &mut String, name: &str, body: &[Statement]) -> Result<(), CodegenError> {
-    line(
-        out,
-        &format!("fn {name}(game: &mut Game, story: &mut Story) {{"),
-    );
-    for stmt in body {
-        generate_statement(out, stmt)?;
-    }
-    line(out, "}");
-    Ok(())
-}
-
-fn generate_statement(out: &mut String, stmt: &Statement) -> Result<(), CodegenError> {
-    match stmt {
-        Statement::Scene { image, at, with } => {
-            let mut call = String::from("    game.scene(");
-            call.push_str(&rust_string(image));
-            call.push(')');
-            if let Some(variant) = at {
-                call.push_str(".at(");
-                call.push_str(&rust_string(variant));
-                call.push(')');
-            }
-            if let Some(transition) = with {
-                call.push_str(".with(");
-                call.push_str(&rust_string(transition));
-                call.push(')');
-            }
-            call.push(';');
-            line(out, &call);
-        }
-        Statement::Show {
-            character,
-            expression,
-        } => {
-            let expr = match expression {
-                Some(e) => format!("Some({})", rust_string(e)),
-                None => "None".to_string(),
-            };
-            line(
-                out,
-                &format!("    game.show({}, {expr});", rust_string(character)),
-            );
-        }
-        Statement::Hide { character } => {
-            line(out, &format!("    game.hide({});", rust_string(character)));
-        }
-        Statement::Narrator { text } => {
-            line(out, &format!("    game.narrator({});", rust_string(text)));
-        }
-        Statement::Say { speaker, text } => {
-            line(
-                out,
-                &format!(
-                    "    game.say({}, {});",
-                    rust_string(speaker),
-                    rust_string(text)
-                ),
-            );
-        }
-        Statement::Jump { label } => {
-            line(out, &format!("    game.jump({});", rust_string(label)));
-            line(out, "    return;");
-        }
-        Statement::Call { label } => {
-            line(out, &format!("    {label}(game, story);"));
-            line(out, "    if game.jump_pending() {");
-            line(out, "        return;");
-            line(out, "    }");
-        }
-        Statement::Return => {
-            line(out, "    return;");
-        }
-        _ => return Err(error("statement not supported yet")),
-    }
-    Ok(())
-}
-
-fn rust_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
-        }
-    }
-    out.push('"');
-    out
 }
 
 #[cfg(test)]
