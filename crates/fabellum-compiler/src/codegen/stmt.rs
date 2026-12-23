@@ -5,7 +5,7 @@
 
 use super::expr::{rust_expr, rust_string};
 use super::{CodegenError, error, line};
-use crate::ast::{AssignOp, Statement};
+use crate::ast::{AssignOp, Branch, Choice, Statement};
 
 pub(super) fn generate_label(
     out: &mut String,
@@ -16,17 +16,27 @@ pub(super) fn generate_label(
         out,
         &format!("fn {name}(game: &mut Game, story: &mut Story) {{"),
     );
-    for stmt in body {
-        generate_statement(out, stmt)?;
-    }
+    generate_block(out, body, 1)?;
     line(out, "}");
     Ok(())
 }
 
-pub(super) fn generate_statement(out: &mut String, stmt: &Statement) -> Result<(), CodegenError> {
+fn generate_block(out: &mut String, stmts: &[Statement], depth: usize) -> Result<(), CodegenError> {
+    for stmt in stmts {
+        generate_statement(out, stmt, depth)?;
+    }
+    Ok(())
+}
+
+fn generate_statement(
+    out: &mut String,
+    stmt: &Statement,
+    depth: usize,
+) -> Result<(), CodegenError> {
+    let pad = "    ".repeat(depth);
     match stmt {
         Statement::Scene { image, at, with } => {
-            let mut call = String::from("    game.scene(");
+            let mut call = String::from("game.scene(");
             call.push_str(&rust_string(image));
             call.push(')');
             if let Some(variant) = at {
@@ -40,7 +50,7 @@ pub(super) fn generate_statement(out: &mut String, stmt: &Statement) -> Result<(
                 call.push(')');
             }
             call.push(';');
-            line(out, &call);
+            line(out, &format!("{pad}{call}"));
         }
         Statement::Show {
             character,
@@ -52,53 +62,114 @@ pub(super) fn generate_statement(out: &mut String, stmt: &Statement) -> Result<(
             };
             line(
                 out,
-                &format!("    game.show({}, {expr});", rust_string(character)),
+                &format!("{pad}game.show({}, {expr});", rust_string(character)),
             );
         }
         Statement::Hide { character } => {
-            line(out, &format!("    game.hide({});", rust_string(character)));
+            line(out, &format!("{pad}game.hide({});", rust_string(character)));
         }
         Statement::Narrator { text } => {
-            line(out, &format!("    game.narrator({});", rust_string(text)));
+            line(out, &format!("{pad}game.narrator({});", rust_string(text)));
         }
         Statement::Say { speaker, text } => {
             line(
                 out,
                 &format!(
-                    "    game.say({}, {});",
+                    "{pad}game.say({}, {});",
                     rust_string(speaker),
                     rust_string(text)
                 ),
             );
         }
         Statement::Jump { label } => {
-            line(out, &format!("    game.jump({});", rust_string(label)));
-            line(out, "    return;");
+            line(out, &format!("{pad}game.jump({});", rust_string(label)));
+            line(out, &format!("{pad}return;"));
         }
         Statement::Call { label } => {
-            line(out, &format!("    {label}(game, story);"));
-            line(out, "    if game.jump_pending() {");
-            line(out, "        return;");
-            line(out, "    }");
+            line(out, &format!("{pad}{label}(game, story);"));
+            line(out, &format!("{pad}if game.jump_pending() {{"));
+            line(out, &format!("{pad}    return;"));
+            line(out, &format!("{pad}}}"));
         }
         Statement::Return => {
-            line(out, "    return;");
+            line(out, &format!("{pad}return;"));
         }
         Statement::Let { name, value, .. } => {
-            line(out, &format!("    story.{name} = {};", rust_expr(value)?));
+            line(out, &format!("{pad}story.{name} = {};", rust_expr(value)?));
         }
         Statement::Assign { name, op, value } => {
             let operator = assign_op_symbol(*op);
             line(
                 out,
-                &format!("    story.{name} {operator} {};", rust_expr(value)?),
+                &format!("{pad}story.{name} {operator} {};", rust_expr(value)?),
             );
         }
         Statement::Expr { expr } => {
-            line(out, &format!("    {};", rust_expr(expr)?));
+            line(out, &format!("{pad}{};", rust_expr(expr)?));
         }
-        _ => return Err(error("statement not supported yet")),
+        Statement::If {
+            branches,
+            else_body,
+        } => {
+            generate_if(out, branches, else_body.as_deref(), depth)?;
+        }
+        Statement::Menu { choices } => {
+            generate_menu(out, choices, depth)?;
+        }
+        Statement::Label { .. } => {
+            return Err(error("nested labels are not supported yet"));
+        }
     }
+    Ok(())
+}
+
+fn generate_if(
+    out: &mut String,
+    branches: &[Branch],
+    else_body: Option<&[Statement]>,
+    depth: usize,
+) -> Result<(), CodegenError> {
+    let pad = "    ".repeat(depth);
+    for (index, branch) in branches.iter().enumerate() {
+        let head = if index == 0 {
+            format!("{pad}if")
+        } else {
+            format!("{pad}}} else if")
+        };
+        line(out, &format!("{head} {} {{", rust_expr(&branch.condition)?));
+        generate_block(out, &branch.body, depth + 1)?;
+    }
+    if let Some(body) = else_body {
+        line(out, &format!("{pad}}} else {{"));
+        generate_block(out, body, depth + 1)?;
+    }
+    line(out, &format!("{pad}}}"));
+    Ok(())
+}
+
+fn generate_menu(out: &mut String, choices: &[Choice], depth: usize) -> Result<(), CodegenError> {
+    let pad = "    ".repeat(depth);
+    let mut call = String::from("match game.menu(&[");
+    for (index, choice) in choices.iter().enumerate() {
+        if index > 0 {
+            call.push_str(", ");
+        }
+        call.push_str(&rust_string(&choice.prompt));
+    }
+    call.push_str("]) {");
+    line(out, &format!("{pad}{call}"));
+    let last = choices.len().saturating_sub(1);
+    for (index, choice) in choices.iter().enumerate() {
+        let pattern = if index == last {
+            "_".to_string()
+        } else {
+            index.to_string()
+        };
+        line(out, &format!("{pad}    {pattern} => {{"));
+        generate_block(out, &choice.body, depth + 2)?;
+        line(out, &format!("{pad}    }}"));
+    }
+    line(out, &format!("{pad}}}"));
     Ok(())
 }
 
