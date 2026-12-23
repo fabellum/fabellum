@@ -3,84 +3,14 @@
 
 //! Lexer for Fabellum Script: source text → token stream.
 
+mod tokens;
+
+pub use tokens::Token;
+
+use tokens::keyword;
+
 use std::iter::Peekable;
 use std::str::Chars;
-
-/// A lexical token of Fabellum Script.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Token {
-    // Statement and control-flow keywords.
-    Label,
-    Scene,
-    Show,
-    Hide,
-    Narrator,
-    Menu,
-    If,
-    Elif,
-    Else,
-    Jump,
-    Call,
-    Return,
-    Let,
-    With,
-    At,
-    // Literal keywords.
-    True,
-    False,
-    Null,
-    // Operators (spec §5).
-    /// Arithmetic: `+`, `-`, `*`, `/`, `%`.
-    Plus,
-    Minus,
-    Star,
-    Slash,
-    Percent,
-    /// Assignment and compound assignment: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.
-    Assign,
-    PlusEq,
-    MinusEq,
-    StarEq,
-    SlashEq,
-    PercentEq,
-    /// Comparison: `==`, `!=`, `<`, `<=`, `>`, `>=`.
-    EqEq,
-    NotEq,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    /// Logical: `and`/`&&`, `or`/`||`, `not`/`!`.
-    And,
-    Or,
-    Not,
-    /// Grouping and argument lists: `(`, `)`, `,`.
-    LParen,
-    RParen,
-    Comma,
-    /// Ren'Py-compat expression prefix: `$`.
-    Dollar,
-    // Names and literals.
-    /// An identifier: character, variable, or label name.
-    Ident(String),
-    /// A string literal: `"text"` or `'text'`.
-    Str(String),
-    /// An integer literal: `42`, `1_000`.
-    Int(i64),
-    /// A float literal: `3.14`.
-    Float(f64),
-    // Punctuation and structure.
-    /// The `:` character.
-    Colon,
-    /// End of a logical line: `\n`.
-    Newline,
-    /// Start of an indented block.
-    Indent,
-    /// End of an indented block.
-    Dedent,
-    /// End of input.
-    Eof,
-}
 
 /// Tokenizes Fabellum Script source into a stream of [`Token`]s.
 #[must_use]
@@ -178,34 +108,6 @@ pub fn tokenize(input: &str) -> Vec<Token> {
     tokens
 }
 
-/// Maps a bare word to its keyword [`Token`], or `None` if it is an identifier.
-fn keyword(word: &str) -> Option<Token> {
-    match word {
-        "label" => Some(Token::Label),
-        "scene" => Some(Token::Scene),
-        "show" => Some(Token::Show),
-        "hide" => Some(Token::Hide),
-        "narrator" => Some(Token::Narrator),
-        "menu" => Some(Token::Menu),
-        "if" => Some(Token::If),
-        "elif" => Some(Token::Elif),
-        "else" => Some(Token::Else),
-        "jump" => Some(Token::Jump),
-        "call" => Some(Token::Call),
-        "return" => Some(Token::Return),
-        "let" => Some(Token::Let),
-        "with" => Some(Token::With),
-        "at" => Some(Token::At),
-        "and" => Some(Token::And),
-        "or" => Some(Token::Or),
-        "not" => Some(Token::Not),
-        "true" => Some(Token::True),
-        "false" => Some(Token::False),
-        "null" => Some(Token::Null),
-        _ => None,
-    }
-}
-
 /// Consumes an operator character plus an optional `=` suffix and pushes the
 /// corresponding token: `single` without the suffix, `compound` with it.
 fn push_operator(
@@ -224,6 +126,8 @@ fn push_operator(
 }
 
 /// Consumes a quoted string literal, including both quotes, and pushes `Str`.
+/// Decodes the escapes `\n`, `\"`, `\'`, `\\`; unknown escapes keep the
+/// backslash verbatim (the error cycle will reject them).
 fn push_string(chars: &mut Peekable<Chars<'_>>, tokens: &mut Vec<Token>, quote: char) {
     chars.next();
     let mut text = String::new();
@@ -231,6 +135,21 @@ fn push_string(chars: &mut Peekable<Chars<'_>>, tokens: &mut Vec<Token>, quote: 
         if ch == quote {
             chars.next();
             break;
+        }
+        if ch == '\\' {
+            chars.next();
+            match chars.next() {
+                Some('n') => text.push('\n'),
+                Some('"') => text.push('"'),
+                Some('\'') => text.push('\''),
+                Some('\\') => text.push('\\'),
+                Some(other) => {
+                    text.push('\\');
+                    text.push(other);
+                }
+                None => break,
+            }
+            continue;
         }
         text.push(ch);
         chars.next();
@@ -257,11 +176,45 @@ fn push_number(chars: &mut Peekable<Chars<'_>>, tokens: &mut Vec<Token>) {
             break;
         }
     }
+    if push_exponent(chars, &mut digits) {
+        is_float = true;
+    }
     if is_float {
         tokens.push(Token::Float(digits.parse().unwrap_or(0.0)));
     } else {
         tokens.push(Token::Int(digits.parse().unwrap_or(0)));
     }
+}
+
+/// Consumes an `e`/`E` exponent with an optional sign and digits, appending it
+/// to `digits`, and reports whether one was consumed. A malformed exponent
+/// (no digits) is left for the following tokens.
+fn push_exponent(chars: &mut Peekable<Chars<'_>>, digits: &mut String) -> bool {
+    if !matches!(chars.peek(), Some('e' | 'E')) {
+        return false;
+    }
+    let mut probe = chars.clone();
+    probe.next();
+    if probe.peek().is_some_and(|&c| c == '+' || c == '-') {
+        probe.next();
+    }
+    if !probe.peek().is_some_and(|&c| c.is_ascii_digit()) {
+        return false;
+    }
+    digits.push('e');
+    chars.next();
+    if let Some(sign) = chars.next_if(|&c| c == '+' || c == '-') {
+        digits.push(sign);
+    }
+    while let Some(&ch) = chars.peek() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    true
 }
 
 /// Skips a `#` comment up to, but not including, the newline or end of input.
@@ -682,5 +635,28 @@ mod tests {
                 Token::Eof,
             ]
         );
+    }
+
+    #[test]
+    fn lexes_string_escapes() {
+        let tokens = tokenize("\"a\\nb\\\"c\\\\d\"");
+        assert_eq!(
+            tokens,
+            vec![Token::Str("a\nb\"c\\d".to_owned()), Token::Eof]
+        );
+    }
+
+    #[test]
+    fn lexes_escaped_quote_in_single_quoted_string() {
+        let tokens = tokenize("'it\\'s'");
+        assert_eq!(tokens, vec![Token::Str("it's".to_owned()), Token::Eof]);
+    }
+
+    #[test]
+    fn lexes_float_exponents() {
+        assert_eq!(tokenize("1.0e3"), vec![Token::Float(1000.0), Token::Eof]);
+        assert_eq!(tokenize("2.5e-2"), vec![Token::Float(0.025), Token::Eof]);
+        assert_eq!(tokenize("1e3"), vec![Token::Float(1000.0), Token::Eof]);
+        assert_eq!(tokenize("1.0E3"), vec![Token::Float(1000.0), Token::Eof]);
     }
 }
