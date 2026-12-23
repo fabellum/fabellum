@@ -3,9 +3,11 @@
 
 //! Lexer for Fabellum Script: source text → token stream.
 
+mod error;
 mod scan;
 mod tokens;
 
+pub use error::LexError;
 pub use scan::tokenize;
 pub use tokens::Token;
 
@@ -13,9 +15,14 @@ pub use tokens::Token;
 mod tests {
     use super::*;
 
+    /// Lexes successfully or panics with a helpful message.
+    fn lex(input: &str) -> Vec<Token> {
+        tokenize(input).expect("unexpected lex error")
+    }
+
     #[test]
     fn lexes_a_label_header() {
-        let tokens = tokenize("label start:");
+        let tokens = lex("label start:");
         assert_eq!(
             tokens,
             vec![
@@ -29,7 +36,7 @@ mod tests {
 
     #[test]
     fn lexes_a_double_quoted_string() {
-        let tokens = tokenize("mei \"hello\"");
+        let tokens = lex("mei \"hello\"");
         assert_eq!(
             tokens,
             vec![
@@ -42,7 +49,7 @@ mod tests {
 
     #[test]
     fn lexes_a_single_quoted_string() {
-        let tokens = tokenize("mei 'hi'");
+        let tokens = lex("mei 'hi'");
         assert_eq!(
             tokens,
             vec![
@@ -55,28 +62,27 @@ mod tests {
 
     #[test]
     fn lexes_an_integer() {
-        assert_eq!(tokenize("123"), vec![Token::Int(123), Token::Eof]);
+        assert_eq!(lex("123"), vec![Token::Int(123), Token::Eof]);
     }
 
     #[test]
     fn lexes_an_integer_with_underscores() {
-        assert_eq!(tokenize("1_000"), vec![Token::Int(1000), Token::Eof]);
+        assert_eq!(lex("1_000"), vec![Token::Int(1000), Token::Eof]);
     }
 
     #[test]
     fn lexes_a_float() {
-        assert_eq!(tokenize("2.5"), vec![Token::Float(2.5), Token::Eof]);
+        assert_eq!(lex("2.5"), vec![Token::Float(2.5), Token::Eof]);
     }
 
     #[test]
     fn skips_a_line_comment() {
-        assert_eq!(tokenize("# a comment"), vec![Token::Eof]);
+        assert_eq!(lex("# a comment"), vec![Token::Eof]);
     }
 
     #[test]
     fn lexes_statement_keywords() {
-        let tokens =
-            tokenize("scene show hide narrator menu if elif else jump call return let with at");
+        let tokens = lex("scene show hide narrator menu if elif else jump call return let with at");
         assert_eq!(
             tokens,
             vec![
@@ -101,7 +107,7 @@ mod tests {
 
     #[test]
     fn lexes_literal_keywords() {
-        let tokens = tokenize("true false null");
+        let tokens = lex("true false null");
         assert_eq!(
             tokens,
             vec![Token::True, Token::False, Token::Null, Token::Eof]
@@ -110,7 +116,7 @@ mod tests {
 
     #[test]
     fn lexes_arithmetic_operators() {
-        let tokens = tokenize("a + b - c * d / e % f");
+        let tokens = lex("a + b - c * d / e % f");
         assert_eq!(
             tokens,
             vec![
@@ -142,7 +148,7 @@ mod tests {
         ];
         for (input, expected) in cases {
             assert_eq!(
-                tokenize(input),
+                lex(input),
                 vec![
                     Token::Ident("a".to_owned()),
                     expected,
@@ -156,7 +162,7 @@ mod tests {
 
     #[test]
     fn lexes_comparison_operators() {
-        let tokens = tokenize("a == b != c < d <= e > f >= g");
+        let tokens = lex("a == b != c < d <= e > f >= g");
         assert_eq!(
             tokens,
             vec![
@@ -180,7 +186,7 @@ mod tests {
 
     #[test]
     fn lexes_logical_keywords() {
-        let tokens = tokenize("a and b or not c");
+        let tokens = lex("a and b or not c");
         assert_eq!(
             tokens,
             vec![
@@ -197,7 +203,7 @@ mod tests {
 
     #[test]
     fn lexes_logical_aliases() {
-        let tokens = tokenize("a && b || !c");
+        let tokens = lex("a && b || !c");
         assert_eq!(
             tokens,
             vec![
@@ -214,7 +220,7 @@ mod tests {
 
     #[test]
     fn lexes_a_call() {
-        let tokens = tokenize("random(1, 10)");
+        let tokens = lex("random(1, 10)");
         assert_eq!(
             tokens,
             vec![
@@ -231,7 +237,7 @@ mod tests {
 
     #[test]
     fn lexes_newlines_between_statements() {
-        let tokens = tokenize("mei \"hi\"\njump end");
+        let tokens = lex("mei \"hi\"\njump end");
         assert_eq!(
             tokens,
             vec![
@@ -248,7 +254,7 @@ mod tests {
     #[test]
     fn lexes_a_trailing_newline() {
         assert_eq!(
-            tokenize("a\n"),
+            lex("a\n"),
             vec![Token::Ident("a".to_owned()), Token::Newline, Token::Eof,]
         );
     }
@@ -256,7 +262,7 @@ mod tests {
     #[test]
     fn treats_crlf_as_a_single_newline() {
         assert_eq!(
-            tokenize("a\r\nb"),
+            lex("a\r\nb"),
             vec![
                 Token::Ident("a".to_owned()),
                 Token::Newline,
@@ -269,7 +275,7 @@ mod tests {
     #[test]
     fn lexes_dollar_expression_sugar() {
         assert_eq!(
-            tokenize("$ trust += 1"),
+            lex("$ trust += 1"),
             vec![
                 Token::Dollar,
                 Token::Ident("trust".to_owned()),
@@ -279,7 +285,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            tokenize("$ unlock(\"gallery_art\")"),
+            lex("$ unlock(\"gallery_art\")"),
             vec![
                 Token::Dollar,
                 Token::Ident("unlock".to_owned()),
@@ -293,7 +299,7 @@ mod tests {
 
     #[test]
     fn lexes_indent_and_dedent() {
-        let tokens = tokenize("label start:\n    mei \"hi\"\njump end");
+        let tokens = lex("label start:\n    mei \"hi\"\njump end");
         assert_eq!(
             tokens,
             vec![
@@ -315,7 +321,7 @@ mod tests {
 
     #[test]
     fn lexes_nested_blocks_with_closing_dedents() {
-        let tokens = tokenize("menu:\n    \"a\":\n        trust += 1\n");
+        let tokens = lex("menu:\n    \"a\":\n        trust += 1\n");
         assert_eq!(
             tokens,
             vec![
@@ -340,7 +346,7 @@ mod tests {
 
     #[test]
     fn keeps_same_level_lines_flat() {
-        let tokens = tokenize("a\n    b\n    c\nd");
+        let tokens = lex("a\n    b\n    c\nd");
         assert_eq!(
             tokens,
             vec![
@@ -360,7 +366,7 @@ mod tests {
 
     #[test]
     fn counts_a_tab_as_four_columns() {
-        let tokens = tokenize("a\n\tb");
+        let tokens = lex("a\n\tb");
         assert_eq!(
             tokens,
             vec![
@@ -376,7 +382,7 @@ mod tests {
 
     #[test]
     fn suppresses_newlines_on_blank_and_comment_lines() {
-        let tokens = tokenize("a\n\n# c\n\nb");
+        let tokens = lex("a\n\n# c\n\nb");
         assert_eq!(
             tokens,
             vec![
@@ -390,7 +396,7 @@ mod tests {
 
     #[test]
     fn lexes_string_escapes() {
-        let tokens = tokenize("\"a\\nb\\\"c\\\\d\"");
+        let tokens = lex("\"a\\nb\\\"c\\\\d\"");
         assert_eq!(
             tokens,
             vec![Token::Str("a\nb\"c\\d".to_owned()), Token::Eof]
@@ -399,15 +405,56 @@ mod tests {
 
     #[test]
     fn lexes_escaped_quote_in_single_quoted_string() {
-        let tokens = tokenize("'it\\'s'");
+        let tokens = lex("'it\\'s'");
         assert_eq!(tokens, vec![Token::Str("it's".to_owned()), Token::Eof]);
     }
 
     #[test]
     fn lexes_float_exponents() {
-        assert_eq!(tokenize("1.0e3"), vec![Token::Float(1000.0), Token::Eof]);
-        assert_eq!(tokenize("2.5e-2"), vec![Token::Float(0.025), Token::Eof]);
-        assert_eq!(tokenize("1e3"), vec![Token::Float(1000.0), Token::Eof]);
-        assert_eq!(tokenize("1.0E3"), vec![Token::Float(1000.0), Token::Eof]);
+        assert_eq!(lex("1.0e3"), vec![Token::Float(1000.0), Token::Eof]);
+        assert_eq!(lex("2.5e-2"), vec![Token::Float(0.025), Token::Eof]);
+        assert_eq!(lex("1e3"), vec![Token::Float(1000.0), Token::Eof]);
+        assert_eq!(lex("1.0E3"), vec![Token::Float(1000.0), Token::Eof]);
+    }
+
+    #[test]
+    fn rejects_unknown_characters() {
+        let error = tokenize("a @ b").unwrap_err();
+        assert_eq!(error.message, "unexpected character `@`");
+        assert_eq!((error.line, error.column), (1, 3));
+    }
+
+    #[test]
+    fn rejects_lone_ampersand() {
+        let error = tokenize("a & b").unwrap_err();
+        assert_eq!(error.message, "lone `&`; expected `&&`");
+        assert_eq!((error.line, error.column), (1, 3));
+    }
+
+    #[test]
+    fn rejects_unterminated_string() {
+        let error = tokenize("mei \"abc").unwrap_err();
+        assert_eq!(error.message, "unterminated string literal");
+        assert_eq!((error.line, error.column), (1, 5));
+    }
+
+    #[test]
+    fn rejects_unknown_escape() {
+        let error = tokenize("\"a\\qb\"").unwrap_err();
+        assert_eq!(error.message, "unknown escape `\\q`");
+    }
+
+    #[test]
+    fn rejects_out_of_range_integer() {
+        assert!(tokenize("99999999999999999999").is_err());
+    }
+
+    #[test]
+    fn rejects_mismatched_dedent() {
+        let error = tokenize("label start:\n    a\n  b").unwrap_err();
+        assert_eq!(
+            error.message,
+            "unindent does not match any outer indentation level"
+        );
     }
 }
