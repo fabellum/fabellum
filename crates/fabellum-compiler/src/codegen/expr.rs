@@ -1,7 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Literal emission: AST values → Rust source text.
+//! Expression and literal emission: AST values → Rust source text.
+
+use super::{CodegenError, error};
+use crate::ast::{BinOp, Expr, UnaryOp};
+
+/// Renders any expression as Rust source text.
+///
+/// # Errors
+///
+/// Returns a [`CodegenError`] for expressions v0.1 cannot emit (e.g. `null`).
+pub(super) fn rust_expr(expr: &Expr) -> Result<String, CodegenError> {
+    match expr {
+        Expr::Int(value) => Ok(format!("{value}")),
+        Expr::Float(value) => Ok(rust_float(*value)),
+        Expr::Bool(value) => Ok(format!("{value}")),
+        Expr::Str(text) => Ok(rust_string(text)),
+        Expr::Var(name) => Ok(format!("story.{name}")),
+        Expr::Null => Err(error("null is not supported in expressions")),
+        Expr::Unary { op, expr } => {
+            let symbol = match op {
+                UnaryOp::Not => "!",
+                UnaryOp::Neg => "-",
+            };
+            Ok(format!("({symbol}{})", rust_expr(expr)?))
+        }
+        Expr::Binary { op, left, right } => {
+            let symbol = bin_op_symbol(*op);
+            Ok(format!(
+                "({} {symbol} {})",
+                rust_expr(left)?,
+                rust_expr(right)?
+            ))
+        }
+        Expr::Call { name, args } => {
+            let mut call = format!("{name}(");
+            for (index, arg) in args.iter().enumerate() {
+                if index > 0 {
+                    call.push_str(", ");
+                }
+                call.push_str(&rust_expr(arg)?);
+            }
+            call.push(')');
+            Ok(call)
+        }
+    }
+}
 
 /// Renders a Rust string literal, re-escaping content the lexer unescaped.
 pub(super) fn rust_string(text: &str) -> String {
@@ -19,4 +64,31 @@ pub(super) fn rust_string(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+fn rust_float(value: f64) -> String {
+    let rendered = format!("{value}");
+    if rendered.contains('.') || rendered.contains('e') {
+        rendered
+    } else {
+        format!("{rendered}.0")
+    }
+}
+
+fn bin_op_symbol(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Mod => "%",
+        BinOp::Eq => "==",
+        BinOp::NotEq => "!=",
+        BinOp::Lt => "<",
+        BinOp::Le => "<=",
+        BinOp::Gt => ">",
+        BinOp::Ge => ">=",
+        BinOp::And => "&&",
+        BinOp::Or => "||",
+    }
 }

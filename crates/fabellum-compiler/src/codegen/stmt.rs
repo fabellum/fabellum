@@ -3,9 +3,9 @@
 
 //! Statement emission: one `.fbl` statement → Rust lines.
 
-use super::expr::rust_string;
+use super::expr::{rust_expr, rust_string};
 use super::{CodegenError, error, line};
-use crate::ast::Statement;
+use crate::ast::{AssignOp, Statement};
 
 pub(super) fn generate_label(
     out: &mut String,
@@ -84,7 +84,31 @@ pub(super) fn generate_statement(out: &mut String, stmt: &Statement) -> Result<(
         Statement::Return => {
             line(out, "    return;");
         }
+        Statement::Let { name, value, .. } => {
+            line(out, &format!("    story.{name} = {};", rust_expr(value)?));
+        }
+        Statement::Assign { name, op, value } => {
+            let operator = assign_op_symbol(*op);
+            line(
+                out,
+                &format!("    story.{name} {operator} {};", rust_expr(value)?),
+            );
+        }
+        Statement::Expr { expr } => {
+            line(out, &format!("    {};", rust_expr(expr)?));
+        }
         _ => return Err(error("statement not supported yet")),
     }
     Ok(())
+}
+
+fn assign_op_symbol(op: AssignOp) -> &'static str {
+    match op {
+        AssignOp::Set => "=",
+        AssignOp::Add => "+=",
+        AssignOp::Sub => "-=",
+        AssignOp::Mul => "*=",
+        AssignOp::Div => "/=",
+        AssignOp::Mod => "%=",
+    }
 }
