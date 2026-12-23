@@ -3,6 +3,9 @@
 
 //! Lexer for Fabellum Script: source text → token stream.
 
+use std::iter::Peekable;
+use std::str::Chars;
+
 /// A lexical token of Fabellum Script.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
@@ -26,6 +29,37 @@ pub enum Token {
     True,
     False,
     Null,
+    // Operators (spec §5).
+    /// Arithmetic: `+`, `-`, `*`, `/`, `%`.
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    /// Assignment and compound assignment: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.
+    Assign,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
+    /// Comparison: `==`, `!=`, `<`, `<=`, `>`, `>=`.
+    EqEq,
+    NotEq,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    /// Logical: `and`/`&&`, `or`/`||`, `not`/`!`.
+    And,
+    Or,
+    Not,
+    /// Grouping and argument lists: `(`, `)`, `,`.
+    LParen,
+    RParen,
+    Comma,
+    /// Ren'Py-compat expression prefix: `$`.
+    Dollar,
     // Names and literals.
     /// An identifier: character, variable, or label name.
     Ident(String),
@@ -66,43 +100,8 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                 chars.next();
                 tokens.push(Token::Colon);
             }
-            '"' | '\'' => {
-                let quote = c;
-                chars.next();
-                let mut text = String::new();
-                while let Some(&ch) = chars.peek() {
-                    if ch == quote {
-                        chars.next();
-                        break;
-                    }
-                    text.push(ch);
-                    chars.next();
-                }
-                tokens.push(Token::Str(text));
-            }
-            c if c.is_ascii_digit() => {
-                let mut digits = String::new();
-                let mut is_float = false;
-                while let Some(&ch) = chars.peek() {
-                    if ch.is_ascii_digit() {
-                        digits.push(ch);
-                        chars.next();
-                    } else if ch == '_' {
-                        chars.next();
-                    } else if ch == '.' && !is_float {
-                        digits.push('.');
-                        is_float = true;
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                if is_float {
-                    tokens.push(Token::Float(digits.parse().unwrap_or(0.0)));
-                } else {
-                    tokens.push(Token::Int(digits.parse().unwrap_or(0)));
-                }
-            }
+            quote @ ('"' | '\'') => push_string(&mut chars, &mut tokens, quote),
+            _ if c.is_ascii_digit() => push_number(&mut chars, &mut tokens),
             c if c.is_alphabetic() || c == '_' => {
                 let mut word = String::new();
                 while let Some(&ch) = chars.peek() {
@@ -117,6 +116,38 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                     Some(token) => tokens.push(token),
                     None => tokens.push(Token::Ident(word)),
                 }
+            }
+            '+' => push_operator(&mut chars, &mut tokens, Token::Plus, Token::PlusEq),
+            '-' => push_operator(&mut chars, &mut tokens, Token::Minus, Token::MinusEq),
+            '*' => push_operator(&mut chars, &mut tokens, Token::Star, Token::StarEq),
+            '/' => push_operator(&mut chars, &mut tokens, Token::Slash, Token::SlashEq),
+            '%' => push_operator(&mut chars, &mut tokens, Token::Percent, Token::PercentEq),
+            '=' => push_operator(&mut chars, &mut tokens, Token::Assign, Token::EqEq),
+            '<' => push_operator(&mut chars, &mut tokens, Token::Lt, Token::Le),
+            '>' => push_operator(&mut chars, &mut tokens, Token::Gt, Token::Ge),
+            '!' => push_operator(&mut chars, &mut tokens, Token::Not, Token::NotEq),
+            '&' | '|' => {
+                chars.next();
+                if chars.peek() == Some(&c) {
+                    chars.next();
+                    tokens.push(if c == '&' { Token::And } else { Token::Or });
+                }
+            }
+            '(' => {
+                chars.next();
+                tokens.push(Token::LParen);
+            }
+            ')' => {
+                chars.next();
+                tokens.push(Token::RParen);
+            }
+            ',' => {
+                chars.next();
+                tokens.push(Token::Comma);
+            }
+            '$' => {
+                chars.next();
+                tokens.push(Token::Dollar);
             }
             _ => {
                 chars.next();
@@ -146,10 +177,71 @@ fn keyword(word: &str) -> Option<Token> {
         "let" => Some(Token::Let),
         "with" => Some(Token::With),
         "at" => Some(Token::At),
+        "and" => Some(Token::And),
+        "or" => Some(Token::Or),
+        "not" => Some(Token::Not),
         "true" => Some(Token::True),
         "false" => Some(Token::False),
         "null" => Some(Token::Null),
         _ => None,
+    }
+}
+
+/// Consumes an operator character plus an optional `=` suffix and pushes the
+/// corresponding token: `single` without the suffix, `compound` with it.
+fn push_operator(
+    chars: &mut Peekable<Chars<'_>>,
+    tokens: &mut Vec<Token>,
+    single: Token,
+    compound: Token,
+) {
+    chars.next();
+    if chars.peek() == Some(&'=') {
+        chars.next();
+        tokens.push(compound);
+    } else {
+        tokens.push(single);
+    }
+}
+
+/// Consumes a quoted string literal, including both quotes, and pushes `Str`.
+fn push_string(chars: &mut Peekable<Chars<'_>>, tokens: &mut Vec<Token>, quote: char) {
+    chars.next();
+    let mut text = String::new();
+    while let Some(&ch) = chars.peek() {
+        if ch == quote {
+            chars.next();
+            break;
+        }
+        text.push(ch);
+        chars.next();
+    }
+    tokens.push(Token::Str(text));
+}
+
+/// Consumes an integer or float literal, `_` allowed as a digit separator,
+/// and pushes `Int` or `Float`.
+fn push_number(chars: &mut Peekable<Chars<'_>>, tokens: &mut Vec<Token>) {
+    let mut digits = String::new();
+    let mut is_float = false;
+    while let Some(&ch) = chars.peek() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            chars.next();
+        } else if ch == '_' {
+            chars.next();
+        } else if ch == '.' && !is_float {
+            digits.push('.');
+            is_float = true;
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    if is_float {
+        tokens.push(Token::Float(digits.parse().unwrap_or(0.0)));
+    } else {
+        tokens.push(Token::Int(digits.parse().unwrap_or(0)));
     }
 }
 
@@ -249,6 +341,152 @@ mod tests {
         assert_eq!(
             tokens,
             vec![Token::True, Token::False, Token::Null, Token::Eof]
+        );
+    }
+
+    #[test]
+    fn lexes_arithmetic_operators() {
+        let tokens = tokenize("a + b - c * d / e % f");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("a".to_owned()),
+                Token::Plus,
+                Token::Ident("b".to_owned()),
+                Token::Minus,
+                Token::Ident("c".to_owned()),
+                Token::Star,
+                Token::Ident("d".to_owned()),
+                Token::Slash,
+                Token::Ident("e".to_owned()),
+                Token::Percent,
+                Token::Ident("f".to_owned()),
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_assignment_operators() {
+        let cases = [
+            ("a = 1", Token::Assign),
+            ("a += 1", Token::PlusEq),
+            ("a -= 1", Token::MinusEq),
+            ("a *= 1", Token::StarEq),
+            ("a /= 1", Token::SlashEq),
+            ("a %= 1", Token::PercentEq),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                tokenize(input),
+                vec![
+                    Token::Ident("a".to_owned()),
+                    expected,
+                    Token::Int(1),
+                    Token::Eof,
+                ],
+                "input: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn lexes_comparison_operators() {
+        let tokens = tokenize("a == b != c < d <= e > f >= g");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("a".to_owned()),
+                Token::EqEq,
+                Token::Ident("b".to_owned()),
+                Token::NotEq,
+                Token::Ident("c".to_owned()),
+                Token::Lt,
+                Token::Ident("d".to_owned()),
+                Token::Le,
+                Token::Ident("e".to_owned()),
+                Token::Gt,
+                Token::Ident("f".to_owned()),
+                Token::Ge,
+                Token::Ident("g".to_owned()),
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_logical_keywords() {
+        let tokens = tokenize("a and b or not c");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("a".to_owned()),
+                Token::And,
+                Token::Ident("b".to_owned()),
+                Token::Or,
+                Token::Not,
+                Token::Ident("c".to_owned()),
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_logical_aliases() {
+        let tokens = tokenize("a && b || !c");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("a".to_owned()),
+                Token::And,
+                Token::Ident("b".to_owned()),
+                Token::Or,
+                Token::Not,
+                Token::Ident("c".to_owned()),
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_a_call() {
+        let tokens = tokenize("random(1, 10)");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("random".to_owned()),
+                Token::LParen,
+                Token::Int(1),
+                Token::Comma,
+                Token::Int(10),
+                Token::RParen,
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_dollar_expression_sugar() {
+        assert_eq!(
+            tokenize("$ trust += 1"),
+            vec![
+                Token::Dollar,
+                Token::Ident("trust".to_owned()),
+                Token::PlusEq,
+                Token::Int(1),
+                Token::Eof,
+            ]
+        );
+        assert_eq!(
+            tokenize("$ unlock(\"gallery_art\")"),
+            vec![
+                Token::Dollar,
+                Token::Ident("unlock".to_owned()),
+                Token::LParen,
+                Token::Str("gallery_art".to_owned()),
+                Token::RParen,
+                Token::Eof,
+            ]
         );
     }
 }
