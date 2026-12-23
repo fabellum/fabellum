@@ -3,6 +3,7 @@
 
 //! Recursive-descent parser: token stream → AST.
 
+mod block;
 mod expr;
 
 use crate::ast::{AssignOp, Expr, Program, Statement, Type};
@@ -123,36 +124,13 @@ impl Parser<'_> {
             Some(Token::Jump) => self.parse_jump(),
             Some(Token::Call) => self.parse_call(),
             Some(Token::Return) => self.parse_return(),
+            Some(Token::Menu) => self.parse_menu(),
+            Some(Token::If) => self.parse_if(),
             Some(Token::Let) => self.parse_let(),
             Some(Token::Dollar) => self.parse_dollar(),
             Some(Token::Ident(_)) => self.parse_ident_statement(),
             _ => Err(Self::error("expected a statement")),
         }
-    }
-
-    fn parse_label(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let name = self.expect_ident()?;
-        self.expect(&Token::Colon, "`:`")?;
-        let body = self.parse_block()?;
-        Ok(Statement::Label { name, body })
-    }
-
-    /// Parses an indented block: newline, `Indent`, statements, `Dedent`.
-    fn parse_block(&mut self) -> Result<Vec<Statement>, ParseError> {
-        self.expect(&Token::Newline, "a newline after the block header")?;
-        self.expect(&Token::Indent, "an indented block")?;
-        let mut body = Vec::new();
-        while !self.at_end() && self.peek() != Some(&Token::Dedent) {
-            body.push(self.parse_statement()?);
-        }
-        if body.is_empty() {
-            return Err(Self::error("expected an indented block"));
-        }
-        if self.peek() == Some(&Token::Dedent) {
-            self.pos += 1;
-        }
-        Ok(body)
     }
 
     fn parse_scene(&mut self) -> Result<Statement, ParseError> {
@@ -302,7 +280,7 @@ fn assign_op(token: &Token) -> Option<AssignOp> {
 
 #[cfg(test)]
 mod tests {
-    use crate::ast::{AssignOp, BinOp, Expr, Statement, Type, UnaryOp};
+    use crate::ast::{AssignOp, BinOp, Branch, Choice, Expr, Statement, Type, UnaryOp};
     use crate::lexer::tokenize;
 
     use super::parse;
@@ -767,5 +745,140 @@ mod tests {
     #[test]
     fn rejects_unbalanced_paren() {
         assert_eq!(error("let x = (1 + 2"), "expected `)`");
+    }
+
+    #[test]
+    fn parses_menu_with_choices() {
+        assert_eq!(
+            ast(
+                "menu:\n    \"Open.\":\n        trust += 1\n        jump letter\n    \"Ask.\":\n        jump noise\n"
+            ),
+            vec![Statement::Menu {
+                choices: vec![
+                    Choice {
+                        prompt: "Open.".to_owned(),
+                        body: vec![
+                            Statement::Assign {
+                                name: "trust".to_owned(),
+                                op: AssignOp::Add,
+                                value: Expr::Int(1),
+                            },
+                            Statement::Jump {
+                                label: "letter".to_owned(),
+                            },
+                        ],
+                    },
+                    Choice {
+                        prompt: "Ask.".to_owned(),
+                        body: vec![Statement::Jump {
+                            label: "noise".to_owned(),
+                        }],
+                    },
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_if_else() {
+        assert_eq!(
+            ast("if trust > 3:\n    mei \"yes\"\nelse:\n    mei \"no\"\n"),
+            vec![Statement::If {
+                branches: vec![Branch {
+                    condition: Expr::Binary {
+                        op: BinOp::Gt,
+                        left: Box::new(Expr::Var("trust".to_owned())),
+                        right: Box::new(Expr::Int(3)),
+                    },
+                    body: vec![Statement::Say {
+                        speaker: "mei".to_owned(),
+                        text: "yes".to_owned(),
+                    }],
+                }],
+                else_body: Some(vec![Statement::Say {
+                    speaker: "mei".to_owned(),
+                    text: "no".to_owned(),
+                }]),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_if_elif_else() {
+        assert_eq!(
+            ast("if a:\n    return\nelif b:\n    return\nelse:\n    return\n"),
+            vec![Statement::If {
+                branches: vec![
+                    Branch {
+                        condition: Expr::Var("a".to_owned()),
+                        body: vec![Statement::Return],
+                    },
+                    Branch {
+                        condition: Expr::Var("b".to_owned()),
+                        body: vec![Statement::Return],
+                    },
+                ],
+                else_body: Some(vec![Statement::Return]),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_if_without_else() {
+        assert_eq!(
+            ast("if trust:\n    return\n"),
+            vec![Statement::If {
+                branches: vec![Branch {
+                    condition: Expr::Var("trust".to_owned()),
+                    body: vec![Statement::Return],
+                }],
+                else_body: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_if_with_logical_condition() {
+        assert_eq!(
+            ast("if trust > 0 and not silent:\n    jump ok\n"),
+            vec![Statement::If {
+                branches: vec![Branch {
+                    condition: Expr::Binary {
+                        op: BinOp::And,
+                        left: Box::new(Expr::Binary {
+                            op: BinOp::Gt,
+                            left: Box::new(Expr::Var("trust".to_owned())),
+                            right: Box::new(Expr::Int(0)),
+                        }),
+                        right: Box::new(Expr::Unary {
+                            op: UnaryOp::Not,
+                            expr: Box::new(Expr::Var("silent".to_owned())),
+                        }),
+                    },
+                    body: vec![Statement::Jump {
+                        label: "ok".to_owned(),
+                    }],
+                }],
+                else_body: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_menu_without_choices() {
+        assert_eq!(error("menu:\n"), "expected an indented block");
+    }
+
+    #[test]
+    fn rejects_choice_without_block() {
+        assert_eq!(error("menu:\n    \"a\":\n"), "expected an indented block");
+    }
+
+    #[test]
+    fn rejects_else_without_colon() {
+        assert_eq!(
+            error("if true:\n    return\nelse\n    return\n"),
+            "expected `:`"
+        );
     }
 }
