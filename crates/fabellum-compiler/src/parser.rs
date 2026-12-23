@@ -3,7 +3,9 @@
 
 //! Recursive-descent parser: token stream → AST.
 
-use crate::ast::{Program, Statement};
+mod expr;
+
+use crate::ast::{AssignOp, Expr, Program, Statement, Type};
 use crate::lexer::Token;
 use std::fmt;
 
@@ -121,7 +123,9 @@ impl Parser<'_> {
             Some(Token::Jump) => self.parse_jump(),
             Some(Token::Call) => self.parse_call(),
             Some(Token::Return) => self.parse_return(),
-            Some(Token::Ident(_)) => self.parse_say(),
+            Some(Token::Let) => self.parse_let(),
+            Some(Token::Dollar) => self.parse_dollar(),
+            Some(Token::Ident(_)) => self.parse_ident_statement(),
             _ => Err(Self::error("expected a statement")),
         }
     }
@@ -216,18 +220,89 @@ impl Parser<'_> {
         Ok(Statement::Return)
     }
 
-    /// Character dialogue: a non-keyword name followed by a string.
-    fn parse_say(&mut self) -> Result<Statement, ParseError> {
-        let speaker = self.expect_ident()?;
-        let text = self.expect_str()?;
+    fn parse_let(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let name = self.expect_ident()?;
+        let ty = if self.peek() == Some(&Token::Colon) {
+            self.pos += 1;
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        self.expect(&Token::Assign, "`=`")?;
+        let value = self.parse_expr()?;
         self.end_statement()?;
-        Ok(Statement::Say { speaker, text })
+        Ok(Statement::Let { name, ty, value })
     }
+
+    fn parse_type(&mut self) -> Result<Type, ParseError> {
+        match self.expect_ident()?.as_str() {
+            "int" => Ok(Type::Int),
+            "float" => Ok(Type::Float),
+            "bool" => Ok(Type::Bool),
+            "string" => Ok(Type::Str),
+            other => Err(Self::error(format!("unknown type `{other}`"))),
+        }
+    }
+
+    /// `$ expr` — Ren'Py-compatible sugar for expression statements.
+    fn parse_dollar(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        if matches!(self.peek(), Some(Token::Ident(_))) {
+            return self.parse_ident_statement();
+        }
+        let expr = self.parse_expr()?;
+        self.end_statement()?;
+        Ok(Statement::Expr { expr })
+    }
+
+    /// A statement starting with an identifier: dialogue, assignment, or a call.
+    fn parse_ident_statement(&mut self) -> Result<Statement, ParseError> {
+        let name = self.expect_ident()?;
+        let op = self.peek().and_then(assign_op);
+        match (self.peek(), op) {
+            (Some(Token::Str(_)), None) => {
+                let text = self.expect_str()?;
+                self.end_statement()?;
+                Ok(Statement::Say {
+                    speaker: name,
+                    text,
+                })
+            }
+            (Some(_), Some(op)) => {
+                self.bump();
+                let value = self.parse_expr()?;
+                self.end_statement()?;
+                Ok(Statement::Assign { name, op, value })
+            }
+            (Some(Token::LParen), None) => {
+                let args = self.parse_args()?;
+                self.end_statement()?;
+                Ok(Statement::Expr {
+                    expr: Expr::Call { name, args },
+                })
+            }
+            _ => Err(Self::error("expected a string after the speaker name")),
+        }
+    }
+}
+
+/// Maps an assignment-operator token to its [`AssignOp`], or `None`.
+fn assign_op(token: &Token) -> Option<AssignOp> {
+    Some(match token {
+        Token::Assign => AssignOp::Set,
+        Token::PlusEq => AssignOp::Add,
+        Token::MinusEq => AssignOp::Sub,
+        Token::StarEq => AssignOp::Mul,
+        Token::SlashEq => AssignOp::Div,
+        Token::PercentEq => AssignOp::Mod,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::ast::Statement;
+    use crate::ast::{AssignOp, BinOp, Expr, Statement, Type, UnaryOp};
     use crate::lexer::tokenize;
 
     use super::parse;
@@ -406,5 +481,291 @@ mod tests {
     #[test]
     fn rejects_unknown_statement() {
         assert_eq!(error("42"), "expected a statement");
+    }
+
+    #[test]
+    fn parses_let_without_annotation() {
+        assert_eq!(
+            ast("let trust = 0"),
+            vec![Statement::Let {
+                name: "trust".to_owned(),
+                ty: None,
+                value: Expr::Int(0),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_let_with_annotation() {
+        assert_eq!(
+            ast("let name: string = \"mei\""),
+            vec![Statement::Let {
+                name: "name".to_owned(),
+                ty: Some(Type::Str),
+                value: Expr::Str("mei".to_owned()),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_assignment() {
+        assert_eq!(
+            ast("trust = 5"),
+            vec![Statement::Assign {
+                name: "trust".to_owned(),
+                op: AssignOp::Set,
+                value: Expr::Int(5),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_compound_assignment() {
+        assert_eq!(
+            ast("trust -= 1"),
+            vec![Statement::Assign {
+                name: "trust".to_owned(),
+                op: AssignOp::Sub,
+                value: Expr::Int(1),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_bare_call_statement() {
+        assert_eq!(
+            ast("unlock(\"gallery_art\")"),
+            vec![Statement::Expr {
+                expr: Expr::Call {
+                    name: "unlock".to_owned(),
+                    args: vec![Expr::Str("gallery_art".to_owned())],
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_dollar_call() {
+        assert_eq!(
+            ast("$ unlock(\"gallery_art\")"),
+            vec![Statement::Expr {
+                expr: Expr::Call {
+                    name: "unlock".to_owned(),
+                    args: vec![Expr::Str("gallery_art".to_owned())],
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_dollar_assignment() {
+        assert_eq!(
+            ast("$ trust += 1"),
+            vec![Statement::Assign {
+                name: "trust".to_owned(),
+                op: AssignOp::Add,
+                value: Expr::Int(1),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_arithmetic_precedence() {
+        assert_eq!(
+            ast("let x = 1 + 2 * 3"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Binary {
+                    op: BinOp::Add,
+                    left: Box::new(Expr::Int(1)),
+                    right: Box::new(Expr::Binary {
+                        op: BinOp::Mul,
+                        left: Box::new(Expr::Int(2)),
+                        right: Box::new(Expr::Int(3)),
+                    }),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_parenthesized_expression() {
+        assert_eq!(
+            ast("let x = (1 + 2) * 3"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Binary {
+                    op: BinOp::Mul,
+                    left: Box::new(Expr::Binary {
+                        op: BinOp::Add,
+                        left: Box::new(Expr::Int(1)),
+                        right: Box::new(Expr::Int(2)),
+                    }),
+                    right: Box::new(Expr::Int(3)),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_comparison_below_arithmetic() {
+        assert_eq!(
+            ast("let x = 1 + 2 == 3"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Binary {
+                    op: BinOp::Eq,
+                    left: Box::new(Expr::Binary {
+                        op: BinOp::Add,
+                        left: Box::new(Expr::Int(1)),
+                        right: Box::new(Expr::Int(2)),
+                    }),
+                    right: Box::new(Expr::Int(3)),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_logical_precedence() {
+        assert_eq!(
+            ast("let x = true or false and true"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Binary {
+                    op: BinOp::Or,
+                    left: Box::new(Expr::Bool(true)),
+                    right: Box::new(Expr::Binary {
+                        op: BinOp::And,
+                        left: Box::new(Expr::Bool(false)),
+                        right: Box::new(Expr::Bool(true)),
+                    }),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_not_binds_tighter_than_comparison() {
+        assert_eq!(
+            ast("let x = not trust > 3"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Binary {
+                    op: BinOp::Gt,
+                    left: Box::new(Expr::Unary {
+                        op: UnaryOp::Not,
+                        expr: Box::new(Expr::Var("trust".to_owned())),
+                    }),
+                    right: Box::new(Expr::Int(3)),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_unary_minus() {
+        assert_eq!(
+            ast("let x = -7"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Unary {
+                    op: UnaryOp::Neg,
+                    expr: Box::new(Expr::Int(7)),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_call_with_arguments() {
+        assert_eq!(
+            ast("let x = random(1, 10)"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Call {
+                    name: "random".to_owned(),
+                    args: vec![Expr::Int(1), Expr::Int(10)],
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_call_without_arguments() {
+        assert_eq!(
+            ast("let x = is_ready()"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Call {
+                    name: "is_ready".to_owned(),
+                    args: Vec::new(),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_literal_kinds() {
+        assert_eq!(
+            ast("let a = 3.5"),
+            vec![Statement::Let {
+                name: "a".to_owned(),
+                ty: None,
+                value: Expr::Float(3.5),
+            }]
+        );
+        assert_eq!(
+            ast("let b = true"),
+            vec![Statement::Let {
+                name: "b".to_owned(),
+                ty: None,
+                value: Expr::Bool(true),
+            }]
+        );
+        assert_eq!(
+            ast("let c = null"),
+            vec![Statement::Let {
+                name: "c".to_owned(),
+                ty: None,
+                value: Expr::Null,
+            }]
+        );
+        assert_eq!(
+            ast("let d = \"s\""),
+            vec![Statement::Let {
+                name: "d".to_owned(),
+                ty: None,
+                value: Expr::Str("s".to_owned()),
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_incomplete_expression() {
+        assert_eq!(error("let x = 1 +"), "expected an expression");
+    }
+
+    #[test]
+    fn rejects_missing_initializer() {
+        assert_eq!(error("let x"), "expected `=`");
+    }
+
+    #[test]
+    fn rejects_unknown_type() {
+        assert_eq!(error("let x: banana = 1"), "unknown type `banana`");
+    }
+
+    #[test]
+    fn rejects_unbalanced_paren() {
+        assert_eq!(error("let x = (1 + 2"), "expected `)`");
     }
 }

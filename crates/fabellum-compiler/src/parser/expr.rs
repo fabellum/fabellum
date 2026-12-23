@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Expression parsing: precedence climbing over the token stream (spec §5).
+//!
+//! Precedence, tightest first: `not`/`!` and unary `-`, `*` `/` `%`,
+//! `+` `-`, comparisons, `and`/`&&`, `or`/`||`.
+
+use crate::ast::{BinOp, Expr, UnaryOp};
+use crate::lexer::Token;
+
+use super::{ParseError, Parser};
+
+impl Parser<'_> {
+    /// Parses a full expression (lowest-precedence level: `or`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed expressions.
+    pub(super) fn parse_expr(&mut self) -> Result<Expr, ParseError> {
+        self.parse_or()
+    }
+
+    /// Parses a parenthesized argument list: `(expr, ...)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed argument lists.
+    pub(super) fn parse_args(&mut self) -> Result<Vec<Expr>, ParseError> {
+        self.expect(&Token::LParen, "`(`")?;
+        let mut args = Vec::new();
+        if self.peek() == Some(&Token::RParen) {
+            self.pos += 1;
+            return Ok(args);
+        }
+        loop {
+            args.push(self.parse_expr()?);
+            match self.peek() {
+                Some(Token::Comma) => self.pos += 1,
+                Some(Token::RParen) => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return Err(Self::error("expected `,` or `)`")),
+            }
+        }
+        Ok(args)
+    }
+
+    fn parse_or(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_and()?;
+        while matches!(self.peek(), Some(Token::Or)) {
+            self.bump();
+            let right = self.parse_and()?;
+            left = Expr::Binary {
+                op: BinOp::Or,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_and(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_comparison()?;
+        while matches!(self.peek(), Some(Token::And)) {
+            self.bump();
+            let right = self.parse_comparison()?;
+            left = Expr::Binary {
+                op: BinOp::And,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_comparison(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_addition()?;
+        loop {
+            let op = match self.peek() {
+                Some(Token::EqEq) => BinOp::Eq,
+                Some(Token::NotEq) => BinOp::NotEq,
+                Some(Token::Lt) => BinOp::Lt,
+                Some(Token::Le) => BinOp::Le,
+                Some(Token::Gt) => BinOp::Gt,
+                Some(Token::Ge) => BinOp::Ge,
+                _ => break,
+            };
+            self.bump();
+            let right = self.parse_addition()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_addition(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_multiplication()?;
+        loop {
+            let op = match self.peek() {
+                Some(Token::Plus) => BinOp::Add,
+                Some(Token::Minus) => BinOp::Sub,
+                _ => break,
+            };
+            self.bump();
+            let right = self.parse_multiplication()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_multiplication(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_unary()?;
+        loop {
+            let op = match self.peek() {
+                Some(Token::Star) => BinOp::Mul,
+                Some(Token::Slash) => BinOp::Div,
+                Some(Token::Percent) => BinOp::Mod,
+                _ => break,
+            };
+            self.bump();
+            let right = self.parse_unary()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, ParseError> {
+        let op = match self.peek() {
+            Some(Token::Not) => UnaryOp::Not,
+            Some(Token::Minus) => UnaryOp::Neg,
+            _ => return self.parse_primary(),
+        };
+        self.bump();
+        let expr = self.parse_unary()?;
+        Ok(Expr::Unary {
+            op,
+            expr: Box::new(expr),
+        })
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, ParseError> {
+        let token = self.bump().cloned();
+        match token {
+            Some(Token::Int(n)) => Ok(Expr::Int(n)),
+            Some(Token::Float(n)) => Ok(Expr::Float(n)),
+            Some(Token::Str(s)) => Ok(Expr::Str(s)),
+            Some(Token::True) => Ok(Expr::Bool(true)),
+            Some(Token::False) => Ok(Expr::Bool(false)),
+            Some(Token::Null) => Ok(Expr::Null),
+            Some(Token::LParen) => {
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen, "`)`")?;
+                Ok(expr)
+            }
+            Some(Token::Ident(name)) => {
+                if self.peek() == Some(&Token::LParen) {
+                    let args = self.parse_args()?;
+                    Ok(Expr::Call { name, args })
+                } else {
+                    Ok(Expr::Var(name))
+                }
+            }
+            _ => Err(Self::error("expected an expression")),
+        }
+    }
+}
