@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Command-line interface for Fabellum: `new`, `dev`, `build`, `package`.
-//!
-//! Placeholder for now — the real commands arrive with the first release.
+//! `fabellum` — the Fabellum CLI. Delegates to [`fabellum_cli::execute`].
 
 fn main() {
-    const VERSION: &str = env!("CARGO_PKG_VERSION");
-    println!("fabellum v{VERSION} — Stories, compiled.");
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    std::process::exit(fabellum_cli::execute(&argv));
 }

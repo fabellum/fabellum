@@ -13,6 +13,12 @@ default-run = "fabellum"
 name = "fabellum"
 path = "src/main.rs"
 
+[[bin]]
+name = "fbl"
+path = "src/bin/fbl.rs"
+
+[dependencies]
+fabellum-compiler = { path = "../fabellum-compiler" }
 
 [lints]
 workspace = true

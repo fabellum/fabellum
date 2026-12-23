@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Fabellum CLI library: `new`, `build`, `run` — stories, compiled.
+//!
+//! Both binaries (`fabellum` and its `fbl` alias) delegate to [`execute`],
+//! which maps one parsed invocation onto the project/build/play modules.
+
+pub mod args;
+pub mod build;
+pub mod play;
+pub mod project;
+
+use std::path::Path;
+
+/// Runs one CLI invocation and returns the process exit code.
+///
+/// Exit codes: `0` success, `1` project/build failure, `2` usage error.
+#[must_use]
+pub fn execute(argv: &[String]) -> i32 {
+    match args::parse(argv) {
+        Err(err) => {
+            eprintln!("error: {}\n\n{}", err.message, args::USAGE);
+            2
+        }
+        Ok(args::Command::Help) => {
+            println!("{}", args::USAGE);
+            0
+        }
+        Ok(args::Command::Version) => {
+            const VERSION: &str = env!("CARGO_PKG_VERSION");
+            println!("fabellum v{VERSION} — Stories, compiled.");
+            0
+        }
+        Ok(args::Command::New { name }) => match project::scaffold(Path::new(&name)) {
+            Ok(()) => {
+                println!(
+                    "Created {name}/ — edit {name}/story.fbl, then run `fabellum run {name}`."
+                );
+                0
+            }
+            Err(err) => {
+                eprintln!("error: {}", err.message);
+                1
+            }
+        },
+        Ok(args::Command::Build { path, release }) => {
+            let dir = Path::new(path.as_deref().unwrap_or("."));
+            match build::build(dir, release) {
+                Ok(()) => {
+                    println!("Built {}.", dir.display());
+                    0
+                }
+                Err(err) => {
+                    eprintln!("error: {}", err.message);
+                    1
+                }
+            }
+        }
+        Ok(args::Command::Run { path, release }) => {
+            let dir = Path::new(path.as_deref().unwrap_or("."));
+            match play::play(dir, release) {
+                Ok(code) => code,
+                Err(err) => {
+                    eprintln!("error: {}", err.message);
+                    1
+                }
+            }
+        }
+    }
+}
