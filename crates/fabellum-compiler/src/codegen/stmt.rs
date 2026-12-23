@@ -4,6 +4,7 @@
 //! Statement emission: one `.fbl` statement → Rust lines.
 
 use super::expr::{rust_standalone, rust_string};
+use super::render;
 use super::{CodegenError, error, line, rust_ident};
 use crate::ast::{AssignOp, Branch, Choice, Expr, Statement};
 
@@ -18,7 +19,7 @@ pub(super) fn generate_label(
     line(
         out,
         &format!(
-            "fn {}({game}: &mut Game, {story}: &mut Story) {{",
+            "async fn {}<R: Renderer>({game}: &mut Game<R>, {story}: &mut Story) {{",
             rust_ident(name)
         ),
     );
@@ -134,58 +135,20 @@ fn generate_statement(
 ) -> Result<(), CodegenError> {
     let pad = "    ".repeat(depth);
     match stmt {
-        Statement::Scene { image, at, with } => {
-            let mut call = String::from("game.scene(");
-            call.push_str(&rust_string(image));
-            call.push(')');
-            if let Some(variant) = at {
-                call.push_str(".at(");
-                call.push_str(&rust_string(variant));
-                call.push(')');
-            }
-            if let Some(transition) = with {
-                call.push_str(".with(");
-                call.push_str(&rust_string(transition));
-                call.push(')');
-            }
-            call.push(';');
-            line(out, &format!("{pad}{call}"));
-        }
-        Statement::Show {
-            character,
-            expression,
-        } => {
-            let expr = match expression {
-                Some(e) => format!("Some({})", rust_string(e)),
-                None => "None".to_string(),
-            };
-            line(
-                out,
-                &format!("{pad}game.show({}, {expr});", rust_string(character)),
-            );
-        }
-        Statement::Hide { character } => {
-            line(out, &format!("{pad}game.hide({});", rust_string(character)));
-        }
-        Statement::Narrator { text } => {
-            line(out, &format!("{pad}game.narrator({});", rust_string(text)));
-        }
-        Statement::Say { speaker, text } => {
-            line(
-                out,
-                &format!(
-                    "{pad}game.say({}, {});",
-                    rust_string(speaker),
-                    rust_string(text)
-                ),
-            );
-        }
+        Statement::Scene { .. }
+        | Statement::Show { .. }
+        | Statement::Hide { .. }
+        | Statement::Narrator { .. }
+        | Statement::Say { .. } => render::generate(out, stmt, &pad)?,
         Statement::Jump { label } => {
             line(out, &format!("{pad}game.jump({});", rust_string(label)));
             line(out, &format!("{pad}return;"));
         }
         Statement::Call { label } => {
-            line(out, &format!("{pad}{}(game, story);", rust_ident(label)));
+            line(
+                out,
+                &format!("{pad}{}(game, story).await;", rust_ident(label)),
+            );
             line(out, &format!("{pad}if game.jump_pending() {{"));
             line(out, &format!("{pad}    return;"));
             line(out, &format!("{pad}}}"));
@@ -270,7 +233,7 @@ fn generate_menu(out: &mut String, choices: &[Choice], depth: usize) -> Result<(
         }
         call.push_str(&rust_string(&choice.prompt));
     }
-    call.push_str("]) {");
+    call.push_str("]).await {");
     line(out, &format!("{pad}{call}"));
     let last = choices.len().saturating_sub(1);
     for (index, choice) in choices.iter().enumerate() {

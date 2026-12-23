@@ -3,35 +3,49 @@
 
 //! Rendering seam: how story text reaches the player.
 
-/// Receives everything the story shows; implemented by the terminal renderer
-/// and by test or embedding recorders.
+use std::future::Future;
+
+/// Receives everything the story shows; implemented by the terminal renderer,
+/// the graphics renderer (`fabellum-video`), and test or embedding recorders.
+///
+/// Methods are async: a graphics renderer suspends between frames (waiting
+/// for a click or a menu pick), while the terminal renderer completes every
+/// call without suspending.
 pub trait Renderer {
     /// Shows narration text.
-    fn narrate(&mut self, text: &str);
+    fn narrate(&mut self, text: &str) -> impl Future<Output = ()>;
     /// Shows one character's line.
-    fn say(&mut self, speaker: &str, text: &str);
+    fn say(&mut self, speaker: &str, text: &str) -> impl Future<Output = ()>;
     /// Shows a scene with optional variant and transition.
-    fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>);
+    fn scene(
+        &mut self,
+        image: &str,
+        variant: Option<&str>,
+        transition: Option<&str>,
+    ) -> impl Future<Output = ()>;
     /// Puts `character` on stage with an optional expression.
-    fn show(&mut self, character: &str, expression: Option<&str>);
+    fn show(&mut self, character: &str, expression: Option<&str>) -> impl Future<Output = ()>;
     /// Takes `character` off stage.
-    fn hide(&mut self, character: &str);
+    fn hide(&mut self, character: &str) -> impl Future<Output = ()>;
     /// Presents the menu and returns the chosen index.
-    fn choose(&mut self, prompts: &[&str]) -> usize;
+    fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize>;
 }
 
 /// Renders to the terminal: text to stdout, choices from stdin.
+///
+/// Nothing here truly suspends — stdin blocks inside the poll — so terminal
+/// stories run under [`crate::exec::block_on`].
 #[derive(Default)]
 pub struct TerminalRenderer;
 
 impl Renderer for TerminalRenderer {
-    fn narrate(&mut self, text: &str) {
+    async fn narrate(&mut self, text: &str) {
         println!("{text}");
     }
-    fn say(&mut self, speaker: &str, text: &str) {
+    async fn say(&mut self, speaker: &str, text: &str) {
         println!("{speaker}: {text}");
     }
-    fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
+    async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         let mut line = format!("[scene: {image}");
         if let Some(variant) = variant {
             line.push_str(" at ");
@@ -44,31 +58,37 @@ impl Renderer for TerminalRenderer {
         line.push(']');
         println!("{line}");
     }
-    fn show(&mut self, character: &str, expression: Option<&str>) {
-        match expression {
-            Some(expression) => println!("[show {character} ({expression})]"),
-            None => println!("[show {character}]"),
-        }
+    async fn show(&mut self, character: &str, expression: Option<&str>) {
+        let message = match expression {
+            Some(expression) => format!("[show {character} ({expression})]"),
+            None => format!("[show {character}]"),
+        };
+        println!("{message}");
     }
-    fn hide(&mut self, character: &str) {
+    async fn hide(&mut self, character: &str) {
         println!("[hide {character}]");
     }
-    fn choose(&mut self, prompts: &[&str]) -> usize {
-        for (index, prompt) in prompts.iter().enumerate() {
-            println!("{}. {prompt}", index + 1);
-        }
-        loop {
-            print!("> ");
-            let mut input = String::new();
-            match std::io::stdin().read_line(&mut input) {
-                // EOF or an I/O error means the player closed the game.
-                Ok(0) | Err(_) => std::process::exit(0),
-                Ok(_) => {
-                    if let Some(index) = parse_selection(&input, prompts.len()) {
-                        return index;
-                    }
-                    println!("Enter a number from 1 to {}.", prompts.len());
+    fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize> {
+        std::future::ready(read_choice(prompts))
+    }
+}
+
+/// Prints the menu and reads one choice from stdin, re-prompting on bad input.
+/// EOF or an I/O error means the player closed the game, so it exits.
+fn read_choice(prompts: &[&str]) -> usize {
+    for (index, prompt) in prompts.iter().enumerate() {
+        println!("{}. {prompt}", index + 1);
+    }
+    loop {
+        print!("> ");
+        let mut input = String::new();
+        match std::io::stdin().read_line(&mut input) {
+            Ok(0) | Err(_) => std::process::exit(0),
+            Ok(_) => {
+                if let Some(index) = parse_selection(&input, prompts.len()) {
+                    return index;
                 }
+                println!("Enter a number from 1 to {}.", prompts.len());
             }
         }
     }

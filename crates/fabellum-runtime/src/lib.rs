@@ -6,11 +6,16 @@
 //! Transpiled stories drive a [`game::Game`]: commands (`begin`, `jump`,
 //! `narrator`, `say`, `scene`, `show`, `hide`, `menu`) mutate the flow and
 //! render through a [`render::Renderer`]; queries (`take_label`,
-//! `jump_pending`) read the dispatcher state (CQRS). The v0.1 renderer draws
-//! text in the terminal; graphics arrive in a later phase.
+//! `jump_pending`) read the dispatcher state (CQRS). Renderer commands are
+//! async: the terminal renderer completes them without suspending (terminal
+//! stories run under [`block_on`]), while graphics renderers suspend between
+//! frames.
 
+pub mod exec;
 pub mod game;
 pub mod render;
+
+pub use crate::exec::block_on;
 
 /// Items transpiled stories use without importing paths.
 pub mod prelude {

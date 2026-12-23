@@ -4,24 +4,36 @@
 //! `Game`: the object transpiled stories drive — commands mutate the flow,
 //! queries read it (CQRS).
 
-use crate::render::Renderer;
+use crate::render::{Renderer, TerminalRenderer};
 
 /// Drives a transpiled story: dispatches labels, renders text, reads choices.
-pub struct Game {
+///
+/// Renderer-facing commands are `async` (a graphics renderer suspends between
+/// frames); flow commands (`begin`, `jump`) and queries stay synchronous.
+/// `R` is the renderer — terminal, graphics, or a test recorder.
+pub struct Game<R> {
     pending_label: Option<String>,
-    renderer: Box<dyn Renderer>,
+    renderer: R,
 }
 
-impl Game {
+impl Game<TerminalRenderer> {
     /// Creates a game that renders to the terminal.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_renderer(Box::new(crate::render::TerminalRenderer))
+        Self::with_renderer(TerminalRenderer)
     }
+}
 
+impl Default for Game<TerminalRenderer> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<R: Renderer> Game<R> {
     /// Creates a game that renders through `renderer` (tests, embedders).
     #[must_use]
-    pub fn with_renderer(renderer: Box<dyn Renderer>) -> Self {
+    pub fn with_renderer(renderer: R) -> Self {
         Self {
             pending_label: None,
             renderer,
@@ -40,12 +52,10 @@ impl Game {
         self.pending_label = Some(label.to_string());
     }
 
-    /// Starts a scene; `.at(...)`/`.with(...)` refine it, and the scene
-    /// commits when the builder drops (end of the generated statement).
-    ///
-    /// Deliberately not `#[must_use]`: the generated statement drops the
-    /// builder on purpose — that drop is the commit.
-    pub fn scene(&mut self, image: &str) -> SceneCall<'_> {
+    /// Starts a scene; `.at(...)`/`.with(...)` refine it and `.play().await`
+    /// commits it to the renderer.
+    #[must_use = "a scene is only shown when awaited with `.play()`"]
+    pub fn scene(&mut self, image: &str) -> SceneCall<'_, R> {
         SceneCall {
             game: self,
             image: image.to_string(),
@@ -55,28 +65,28 @@ impl Game {
     }
 
     /// Shows narration text.
-    pub fn narrator(&mut self, text: &str) {
-        self.renderer.narrate(text);
+    pub async fn narrator(&mut self, text: &str) {
+        self.renderer.narrate(text).await;
     }
 
     /// Shows one character's line.
-    pub fn say(&mut self, speaker: &str, text: &str) {
-        self.renderer.say(speaker, text);
+    pub async fn say(&mut self, speaker: &str, text: &str) {
+        self.renderer.say(speaker, text).await;
     }
 
     /// Puts `character` on stage with an optional expression.
-    pub fn show(&mut self, character: &str, expression: Option<&str>) {
-        self.renderer.show(character, expression);
+    pub async fn show(&mut self, character: &str, expression: Option<&str>) {
+        self.renderer.show(character, expression).await;
     }
 
     /// Takes `character` off stage.
-    pub fn hide(&mut self, character: &str) {
-        self.renderer.hide(character);
+    pub async fn hide(&mut self, character: &str) {
+        self.renderer.hide(character).await;
     }
 
     /// Presents the menu and returns the player's choice index.
-    pub fn menu(&mut self, prompts: &[&str]) -> usize {
-        self.renderer.choose(prompts)
+    pub async fn menu(&mut self, prompts: &[&str]) -> usize {
+        self.renderer.choose(prompts).await
     }
 
     // --- Queries ---
@@ -93,26 +103,20 @@ impl Game {
         self.pending_label.is_some()
     }
 
-    fn commit_scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
-        self.renderer.scene(image, variant, transition);
+    async fn commit_scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
+        self.renderer.scene(image, variant, transition).await;
     }
 }
 
-impl Default for Game {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Builder returned by [`Game::scene`]; commits the scene on drop.
-pub struct SceneCall<'a> {
-    game: &'a mut Game,
+/// Builder returned by [`Game::scene`]; `.play().await` commits the scene.
+pub struct SceneCall<'a, R> {
+    game: &'a mut Game<R>,
     image: String,
     variant: Option<String>,
     transition: Option<String>,
 }
 
-impl SceneCall<'_> {
+impl<R: Renderer> SceneCall<'_, R> {
     /// Sets the scene variant (time of day, weather, ...).
     pub fn at(&mut self, variant: &str) -> &mut Self {
         self.variant = Some(variant.to_string());
@@ -124,23 +128,26 @@ impl SceneCall<'_> {
         self.transition = Some(transition.to_string());
         self
     }
-}
 
-impl Drop for SceneCall<'_> {
-    fn drop(&mut self) {
-        self.game.commit_scene(
-            &self.image,
-            self.variant.as_deref(),
-            self.transition.as_deref(),
-        );
+    /// Commits the scene to the renderer.
+    pub async fn play(&mut self) {
+        self.game
+            .commit_scene(
+                &self.image,
+                self.variant.as_deref(),
+                self.transition.as_deref(),
+            )
+            .await;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Game;
+    use crate::exec::block_on;
     use crate::render::Renderer;
     use std::cell::RefCell;
+    use std::future::Future;
     use std::rc::Rc;
 
     #[derive(Debug, PartialEq)]
@@ -164,49 +171,51 @@ mod tests {
     }
 
     impl Renderer for Recorder {
-        fn narrate(&mut self, text: &str) {
+        async fn narrate(&mut self, text: &str) {
             self.events
                 .borrow_mut()
                 .push(Event::Narrate(text.to_string()));
         }
-        fn say(&mut self, speaker: &str, text: &str) {
+        async fn say(&mut self, speaker: &str, text: &str) {
             self.events
                 .borrow_mut()
                 .push(Event::Say(speaker.to_string(), text.to_string()));
         }
-        fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
+        async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
             self.events.borrow_mut().push(Event::Scene {
                 image: image.to_string(),
                 variant: variant.map(str::to_string),
                 transition: transition.map(str::to_string),
             });
         }
-        fn show(&mut self, character: &str, expression: Option<&str>) {
+        async fn show(&mut self, character: &str, expression: Option<&str>) {
             self.events.borrow_mut().push(Event::Show(
                 character.to_string(),
                 expression.map(str::to_string),
             ));
         }
-        fn hide(&mut self, character: &str) {
+        async fn hide(&mut self, character: &str) {
             self.events
                 .borrow_mut()
                 .push(Event::Hide(character.to_string()));
         }
-        fn choose(&mut self, prompts: &[&str]) -> usize {
-            self.events.borrow_mut().push(Event::Choose(
-                prompts.iter().map(|prompt| (*prompt).to_string()).collect(),
-            ));
-            self.picks.pop_front().unwrap_or(0)
+        fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize> {
+            std::future::ready({
+                self.events.borrow_mut().push(Event::Choose(
+                    prompts.iter().map(|prompt| (*prompt).to_string()).collect(),
+                ));
+                self.picks.pop_front().unwrap_or(0)
+            })
         }
     }
 
-    fn record(picks: &[usize]) -> (Game, Rc<RefCell<Vec<Event>>>) {
+    fn record(picks: &[usize]) -> (Game<Recorder>, Rc<RefCell<Vec<Event>>>) {
         let events = Rc::new(RefCell::new(Vec::new()));
         let recorder = Recorder {
             events: Rc::clone(&events),
             picks: picks.to_vec().into(),
         };
-        (Game::with_renderer(Box::new(recorder)), events)
+        (Game::with_renderer(recorder), events)
     }
 
     #[test]
@@ -231,8 +240,10 @@ mod tests {
     #[test]
     fn text_commands_render_events() {
         let (mut game, events) = record(&[]);
-        game.narrator("Hi.");
-        game.say("mei", "Hello.");
+        block_on(async {
+            game.narrator("Hi.").await;
+            game.say("mei", "Hello.").await;
+        });
         assert_eq!(
             *events.borrow(),
             vec![
@@ -243,10 +254,12 @@ mod tests {
     }
 
     #[test]
-    fn scene_builder_commits_once_on_drop() {
+    fn scene_commits_when_played() {
         let (mut game, events) = record(&[]);
-        game.scene("room").at("dusk").with("fade");
-        game.scene("hall");
+        block_on(async {
+            game.scene("room").at("dusk").with("fade").play().await;
+            game.scene("hall").play().await;
+        });
         assert_eq!(
             *events.borrow(),
             vec![
@@ -265,11 +278,22 @@ mod tests {
     }
 
     #[test]
+    fn scene_without_play_commits_nothing() {
+        let (mut game, events) = record(&[]);
+        {
+            let _call = game.scene("room");
+        }
+        assert!(events.borrow().is_empty());
+    }
+
+    #[test]
     fn show_and_hide_render_events() {
         let (mut game, events) = record(&[]);
-        game.show("mei", Some("neutral"));
-        game.show("mei", None);
-        game.hide("mei");
+        block_on(async {
+            game.show("mei", Some("neutral")).await;
+            game.show("mei", None).await;
+            game.hide("mei").await;
+        });
         assert_eq!(
             *events.borrow(),
             vec![
@@ -283,7 +307,8 @@ mod tests {
     #[test]
     fn menu_passes_prompts_and_returns_choice() {
         let (mut game, events) = record(&[1]);
-        assert_eq!(game.menu(&["Ask her name.", "Stay silent."]), 1);
+        let picked = block_on(game.menu(&["Ask her name.", "Stay silent."]));
+        assert_eq!(picked, 1);
         assert_eq!(
             *events.borrow(),
             vec![Event::Choose(vec![

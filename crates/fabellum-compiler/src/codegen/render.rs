@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Emission of renderer-facing commands: scene, character, and dialogue text.
+
+use super::expr::rust_string;
+use super::{CodegenError, error, line};
+use crate::ast::Statement;
+
+/// Emits one renderer-facing command as an awaited `Game` call: `scene`
+/// commits through `.play()`, the rest await directly.
+pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<(), CodegenError> {
+    match stmt {
+        Statement::Scene { image, at, with } => {
+            let mut call = String::from("game.scene(");
+            call.push_str(&rust_string(image));
+            call.push(')');
+            if let Some(variant) = at {
+                call.push_str(".at(");
+                call.push_str(&rust_string(variant));
+                call.push(')');
+            }
+            if let Some(transition) = with {
+                call.push_str(".with(");
+                call.push_str(&rust_string(transition));
+                call.push(')');
+            }
+            call.push_str(".play().await;");
+            line(out, &format!("{pad}{call}"));
+        }
+        Statement::Show {
+            character,
+            expression,
+        } => {
+            let expr = match expression {
+                Some(e) => format!("Some({})", rust_string(e)),
+                None => "None".to_string(),
+            };
+            line(
+                out,
+                &format!("{pad}game.show({}, {expr}).await;", rust_string(character)),
+            );
+        }
+        Statement::Hide { character } => {
+            line(
+                out,
+                &format!("{pad}game.hide({}).await;", rust_string(character)),
+            );
+        }
+        Statement::Narrator { text } => {
+            line(
+                out,
+                &format!("{pad}game.narrator({}).await;", rust_string(text)),
+            );
+        }
+        Statement::Say { speaker, text } => {
+            line(
+                out,
+                &format!(
+                    "{pad}game.say({}, {}).await;",
+                    rust_string(speaker),
+                    rust_string(text)
+                ),
+            );
+        }
+        _ => return Err(error("not a render command")),
+    }
+    Ok(())
+}

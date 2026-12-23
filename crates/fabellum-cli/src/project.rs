@@ -201,7 +201,7 @@ mod tests {
         let program = fabellum_compiler::parser::parse(&tokens).expect("template parses");
         fabellum_compiler::analyze::analyze(&program).expect("template analyzes");
         let source = fabellum_compiler::codegen::generate(&program).expect("template generates");
-        assert!(source.contains("fn start("), "{source}");
+        assert!(source.contains("async fn start<R: Renderer>("), "{source}");
     }
 
     #[test]
