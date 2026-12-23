@@ -48,6 +48,26 @@ pub(super) fn rust_expr(expr: &Expr) -> Result<String, CodegenError> {
     }
 }
 
+/// Renders an expression in a standalone statement position (`if` condition,
+/// assignment right-hand side, expression statement).
+///
+/// [`rust_expr`] parenthesizes unary and binary operators for precedence; at
+/// the top level that pair is redundant and rustc's `unused_parens` lint
+/// flags it in every generated game, so strip the outermost matched pair.
+/// Inner precedence parens stay — the lint only fires on the redundant
+/// outermost layer. Stripping is safe because only unary and binary
+/// renderings start with `(`, and their wrapping pair always matches.
+pub(super) fn rust_standalone(expr: &Expr) -> Result<String, CodegenError> {
+    let rendered = rust_expr(expr)?;
+    if let Some(inner) = rendered
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return Ok(inner.to_string());
+    }
+    Ok(rendered)
+}
+
 /// Renders a Rust string literal, re-escaping content the lexer unescaped.
 pub(super) fn rust_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);

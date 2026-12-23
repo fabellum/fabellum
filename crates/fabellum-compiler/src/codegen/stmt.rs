@@ -3,25 +3,121 @@
 
 //! Statement emission: one `.fbl` statement → Rust lines.
 
-use super::expr::{rust_expr, rust_string};
+use super::expr::{rust_standalone, rust_string};
 use super::{CodegenError, error, line, rust_ident};
-use crate::ast::{AssignOp, Branch, Choice, Statement};
+use crate::ast::{AssignOp, Branch, Choice, Expr, Statement};
 
 pub(super) fn generate_label(
     out: &mut String,
     name: &str,
     body: &[Statement],
 ) -> Result<(), CodegenError> {
+    let usage = block_usage(body);
+    let game = if usage.game { "game" } else { "_game" };
+    let story = if usage.story { "story" } else { "_story" };
     line(
         out,
         &format!(
-            "fn {}(game: &mut Game, story: &mut Story) {{",
+            "fn {}({game}: &mut Game, {story}: &mut Story) {{",
             rust_ident(name)
         ),
     );
     generate_block(out, body, 1)?;
     line(out, "}");
     Ok(())
+}
+
+/// Which generated parameters (`game`, `story`) a body actually references.
+struct Usage {
+    game: bool,
+    story: bool,
+}
+
+fn block_usage(stmts: &[Statement]) -> Usage {
+    let mut usage = Usage {
+        game: false,
+        story: false,
+    };
+    for stmt in stmts {
+        let used = statement_usage(stmt);
+        usage.game |= used.game;
+        usage.story |= used.story;
+    }
+    usage
+}
+
+fn statement_usage(stmt: &Statement) -> Usage {
+    match stmt {
+        Statement::Scene { .. }
+        | Statement::Show { .. }
+        | Statement::Hide { .. }
+        | Statement::Narrator { .. }
+        | Statement::Say { .. }
+        | Statement::Jump { .. } => Usage {
+            game: true,
+            story: false,
+        },
+        Statement::Call { .. } => Usage {
+            game: true,
+            story: true,
+        },
+        Statement::Menu { choices } => {
+            let mut usage = Usage {
+                game: true,
+                story: false,
+            };
+            for choice in choices {
+                let nested = block_usage(&choice.body);
+                usage.game |= nested.game;
+                usage.story |= nested.story;
+            }
+            usage
+        }
+        Statement::If {
+            branches,
+            else_body,
+        } => {
+            let mut usage = Usage {
+                game: false,
+                story: false,
+            };
+            for branch in branches {
+                usage.story |= expr_uses_story(&branch.condition);
+                let nested = block_usage(&branch.body);
+                usage.game |= nested.game;
+                usage.story |= nested.story;
+            }
+            if let Some(body) = else_body {
+                let nested = block_usage(body);
+                usage.game |= nested.game;
+                usage.story |= nested.story;
+            }
+            usage
+        }
+        // Let/Assign always write `story.<name>`, whatever the value is.
+        Statement::Let { .. } | Statement::Assign { .. } => Usage {
+            game: false,
+            story: true,
+        },
+        Statement::Expr { expr } => Usage {
+            game: false,
+            story: expr_uses_story(expr),
+        },
+        Statement::Return | Statement::Label { .. } => Usage {
+            game: false,
+            story: false,
+        },
+    }
+}
+
+fn expr_uses_story(expr: &Expr) -> bool {
+    match expr {
+        Expr::Var(_) => true,
+        Expr::Unary { expr, .. } => expr_uses_story(expr),
+        Expr::Binary { left, right, .. } => expr_uses_story(left) || expr_uses_story(right),
+        Expr::Call { args, .. } => args.iter().any(expr_uses_story),
+        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Null => false,
+    }
 }
 
 fn generate_block(out: &mut String, stmts: &[Statement], depth: usize) -> Result<(), CodegenError> {
@@ -100,7 +196,12 @@ fn generate_statement(
         Statement::Let { name, value, .. } => {
             line(
                 out,
-                &format!("{}story.{} = {};", pad, rust_ident(name), rust_expr(value)?),
+                &format!(
+                    "{}story.{} = {};",
+                    pad,
+                    rust_ident(name),
+                    rust_standalone(value)?
+                ),
             );
         }
         Statement::Assign { name, op, value } => {
@@ -110,12 +211,12 @@ fn generate_statement(
                 &format!(
                     "{pad}story.{} {operator} {};",
                     rust_ident(name),
-                    rust_expr(value)?
+                    rust_standalone(value)?
                 ),
             );
         }
         Statement::Expr { expr } => {
-            line(out, &format!("{pad}{};", rust_expr(expr)?));
+            line(out, &format!("{pad}{};", rust_standalone(expr)?));
         }
         Statement::If {
             branches,
@@ -146,7 +247,10 @@ fn generate_if(
         } else {
             format!("{pad}}} else if")
         };
-        line(out, &format!("{head} {} {{", rust_expr(&branch.condition)?));
+        line(
+            out,
+            &format!("{head} {} {{", rust_standalone(&branch.condition)?),
+        );
         generate_block(out, &branch.body, depth + 1)?;
     }
     if let Some(body) = else_body {

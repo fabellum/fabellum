@@ -137,7 +137,7 @@ use fabellum_runtime::prelude::*;
 #[derive(Default)]
 struct Story {}
 
-fn start(game: &mut Game, story: &mut Story) {
+fn start(game: &mut Game, _story: &mut Story) {
     game.narrator("Hi.");
 }
 
@@ -197,12 +197,12 @@ fn start(game: &mut Game, story: &mut Story) {
     game.narrator("We talked.");
 }
 
-fn greet(game: &mut Game, story: &mut Story) {
+fn greet(game: &mut Game, _story: &mut Story) {
     game.say("mei", "Hi there.");
     return;
 }
 
-fn end(game: &mut Game, story: &mut Story) {
+fn end(game: &mut Game, _story: &mut Story) {
     game.narrator("The end.");
 }
 
@@ -221,6 +221,16 @@ fn main() {
 }
 "#
         );
+    }
+
+    #[test]
+    fn underlines_unused_label_parameters() {
+        let source = generate_source(
+            "label start:\n    narrator \"Hi.\"\n    jump quiet\nlabel quiet:\n    let x = 1\nlabel idle:\n    return\n",
+        );
+        assert!(source.contains("fn start(game: &mut Game, _story: &mut Story) {"));
+        assert!(source.contains("fn quiet(_game: &mut Game, story: &mut Story) {"));
+        assert!(source.contains("fn idle(_game: &mut Game, _story: &mut Story) {"));
     }
 
     #[test]
@@ -268,7 +278,7 @@ struct Story {
 fn start(game: &mut Game, story: &mut Story) {
     story.trust = 0;
     story.title = "Prologue";
-    story.trust = (story.trust + 1);
+    story.trust = story.trust + 1;
     story.trust += 2;
     game.narrator("done");
 }
@@ -304,9 +314,9 @@ fn main() {
         assert!(source.contains("calc: bool,"));
         assert!(source.contains("mixed: f64,"));
         assert!(source.contains("negated: bool,"));
-        assert!(source.contains("story.calc = (story.ok && (story.ratio > 1.0));"));
-        assert!(source.contains("story.mixed = (5 + 2.5);"));
-        assert!(source.contains("story.negated = (!story.ok);"));
+        assert!(source.contains("story.calc = story.ok && (story.ratio > 1.0);"));
+        assert!(source.contains("story.mixed = 5 + 2.5;"));
+        assert!(source.contains("story.negated = !story.ok;"));
         assert!(source.contains("story.ratio = 2.0;"));
     }
 
@@ -350,9 +360,9 @@ struct Story {
 
 fn start(game: &mut Game, story: &mut Story) {
     story.trust = 0;
-    if (story.trust > 5) {
+    if story.trust > 5 {
         game.say("mei", "Trusted.");
-    } else if (story.trust > 2) {
+    } else if story.trust > 2 {
         game.say("mei", "Kind of.");
     } else {
         game.jump("end");
@@ -402,7 +412,7 @@ use fabellum_runtime::prelude::*;
 #[derive(Default)]
 struct Story {}
 
-fn start(game: &mut Game, story: &mut Story) {
+fn start(game: &mut Game, _story: &mut Story) {
     match game.menu(&["Open the door.", "Walk away."]) {
         0 => {
             game.jump("door");
@@ -472,7 +482,7 @@ label end:
     fn escapes_non_raw_keywords_with_suffix() {
         let source =
             generate_source("label self:\n    narrator \"x\"\nlabel start:\n    jump self\n");
-        assert!(source.contains("fn self_(game: &mut Game, story: &mut Story) {"));
+        assert!(source.contains("fn self_(game: &mut Game, _story: &mut Story) {"));
         assert!(source.contains("\"self\" => self_(&mut game, &mut story),"));
         assert!(source.contains("game.jump(\"self\");"));
     }
