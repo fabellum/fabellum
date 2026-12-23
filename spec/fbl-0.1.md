@@ -60,8 +60,9 @@ character names, and variable names follow this rule.
 
 ### 2.5 Keywords
 
-Reserved words: `label`, `scene`, `show`, `hide`, `narrator`, `menu`, `if`, `elif`, `else`,
-`jump`, `call`, `return`, `let`, `with`, `at`, `and`, `or`, `not`, `true`, `false`, `null`.
+Reserved words: `label`, `scene`, `show`, `hide`, `narrator`, `music`, `sound`, `menu`, `if`,
+`elif`, `else`, `jump`, `call`, `return`, `let`, `with`, `at`, `and`, `or`, `not`, `true`,
+`false`, `null`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -236,6 +237,23 @@ What happens when control reaches the end of a block (a `label`, or a `menu` cho
 A `return` with no active `call` also ends the playthrough. This keeps flow explicit: use `jump`
 to move between sections and `call`/`return` for reusable detours.
 
+### 4.11 `music` / `sound`
+
+`music "track"` starts looping background music at `track`, a path relative to the game
+directory (e.g. `assets/audio/theme.ogg`). Playing a new track replaces the current one;
+repeating the track that is already playing does nothing. `music stop` stops the music.
+
+`sound "path"` plays a one-shot sound effect at `path`.
+
+```fbl
+label start:
+    scene street at night
+    music "assets/audio/theme.ogg"
+    sound "assets/audio/click.ogg"
+```
+
+Renderers without audio ignore these statements; the terminal renderer announces them.
+
 ## 5. Expressions
 
 v0.1 expressions support:
@@ -319,6 +337,9 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `mei "text"`          | `mei "text"`               | identical                               |
 | `"text"` (narration)  | `narrator "text"`          | Fabellum makes narration explicit       |
 | `menu:` + choices     | `menu:` + choices          | identical structure                     |
+| `play music "song"`   | `music "song"`             | looping background music                |
+| `stop music`          | `music stop`               | stops the music                         |
+| `play sound "click"`  | `sound "click"`            | one-shot sound effect                   |
 | `$ trust += 1`        | `trust += 1` / `$ trust += 1` | `$` kept as sugar                    |
 | `jump label`          | `jump label`               | identical                               |
 | `call label` / `return` | `call label` / `return`  | identical                               |
@@ -337,8 +358,8 @@ A dedicated `.rpy` importer is a planned later step; the language is shaped now 
 
 ## 9. Out of scope for v0.1
 
-Deferred to later versions: loops (`while`), audio (`play`/`queue`/`stop`), voice, localization
-tables, save/load, gallery/achievements, image and transform definitions, custom windows/styles,
+Deferred to later versions: loops (`while`), voice, localization tables, save/load,
+gallery/achievements, image and transform definitions, custom windows/styles,
 `init`/`define`/`default` blocks, and arbitrary code blocks. The core in §4–§6 is what v0.1
 guarantees.
 

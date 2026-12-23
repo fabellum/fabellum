@@ -29,6 +29,20 @@ pub trait Renderer {
     fn hide(&mut self, character: &str) -> impl Future<Output = ()>;
     /// Presents the menu and returns the chosen index.
     fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize>;
+    /// Starts looping background music at `track`; renderers without audio
+    /// ignore it (default no-op).
+    fn play_music(&mut self, _track: &str) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
+    /// Stops the background music (default no-op).
+    fn stop_music(&mut self) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
+    /// Plays a one-shot sound effect at `path`; renderers without audio
+    /// ignore it (default no-op).
+    fn play_sound(&mut self, _path: &str) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
 }
 
 /// Renders to the terminal: text to stdout, choices from stdin.
@@ -70,6 +84,15 @@ impl Renderer for TerminalRenderer {
     }
     fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize> {
         std::future::ready(read_choice(prompts))
+    }
+    async fn play_music(&mut self, track: &str) {
+        println!("[music: {track}]");
+    }
+    async fn stop_music(&mut self) {
+        println!("[music: stop]");
+    }
+    async fn play_sound(&mut self, path: &str) {
+        println!("[sound: {path}]");
     }
 }
 

@@ -29,6 +29,7 @@
 //! assert real art was picked up.
 
 mod assets;
+mod audio;
 mod backdrop;
 mod gpu;
 mod menu;

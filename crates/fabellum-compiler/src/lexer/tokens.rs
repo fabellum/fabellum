@@ -22,6 +22,8 @@ pub enum Token {
     Let,
     With,
     At,
+    Music,
+    Sound,
     // Literal keywords.
     True,
     False,
@@ -97,6 +99,8 @@ pub(super) fn keyword(word: &str) -> Option<Token> {
         "let" => Some(Token::Let),
         "with" => Some(Token::With),
         "at" => Some(Token::At),
+        "music" => Some(Token::Music),
+        "sound" => Some(Token::Sound),
         "and" => Some(Token::And),
         "or" => Some(Token::Or),
         "not" => Some(Token::Not),

@@ -5,6 +5,7 @@
 //! through macroquad, driving the story frame by frame.
 
 use fabellum_runtime::render::Renderer;
+use macroquad::audio::play_sound_once;
 use macroquad::color::Color;
 use macroquad::color::colors::{BLACK, WHITE, YELLOW};
 use macroquad::input::{
@@ -17,6 +18,7 @@ use macroquad::texture::{DrawTextureParams, Texture2D, draw_texture_ex};
 use macroquad::window::{clear_background, next_frame, screen_height, screen_width};
 
 use crate::assets::{TextureBook, character_candidates, scene_candidates};
+use crate::audio::{MusicChannel, SoundBook};
 use crate::backdrop::{placeholder_color, scene_color};
 use crate::menu::{ROW_HEIGHT, row_at, top_of};
 use crate::textbox::wrap_text;
@@ -54,6 +56,8 @@ pub struct Gpu {
     bg: Color,
     scene_texture: Option<Texture2D>,
     textures: TextureBook,
+    sounds: SoundBook,
+    music: MusicChannel,
     speaker: String,
     text: String,
     sprites: Vec<Sprite>,
@@ -74,6 +78,8 @@ impl Gpu {
             bg: BLACK,
             scene_texture: None,
             textures: TextureBook::new(autoclose),
+            sounds: SoundBook::new(autoclose),
+            music: MusicChannel::default(),
             speaker: String::new(),
             text: String::new(),
             sprites: Vec::new(),
@@ -303,5 +309,19 @@ impl Renderer for Gpu {
         self.menu = prompts.iter().map(|prompt| (*prompt).to_string()).collect();
         self.hover = None;
         self.wait_choice().await
+    }
+
+    async fn play_music(&mut self, track: &str) {
+        self.music.play(&mut self.sounds, track).await;
+    }
+
+    async fn stop_music(&mut self) {
+        self.music.stop();
+    }
+
+    async fn play_sound(&mut self, path: &str) {
+        if let Some(sound) = self.sounds.load(path).await {
+            play_sound_once(&sound);
+        }
     }
 }

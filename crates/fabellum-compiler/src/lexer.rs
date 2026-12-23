@@ -106,6 +106,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_audio_keywords() {
+        let tokens = lex("music sound");
+        assert_eq!(tokens, vec![Token::Music, Token::Sound, Token::Eof]);
+    }
+
+    #[test]
     fn lexes_literal_keywords() {
         let tokens = lex("true false null");
         assert_eq!(

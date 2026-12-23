@@ -121,6 +121,8 @@ impl Parser<'_> {
             Some(Token::Show) => self.parse_show(),
             Some(Token::Hide) => self.parse_hide(),
             Some(Token::Narrator) => self.parse_narrator(),
+            Some(Token::Music) => self.parse_music(),
+            Some(Token::Sound) => self.parse_sound(),
             Some(Token::Jump) => self.parse_jump(),
             Some(Token::Call) => self.parse_call(),
             Some(Token::Return) => self.parse_return(),
@@ -176,6 +178,26 @@ impl Parser<'_> {
         let text = self.expect_str()?;
         self.end_statement()?;
         Ok(Statement::Narrator { text })
+    }
+
+    /// `music "track"` starts looping background music; `music stop` stops it.
+    fn parse_music(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let track = match self.bump() {
+            Some(Token::Str(track)) => Some(track.clone()),
+            Some(Token::Ident(word)) if word == "stop" => None,
+            _ => return Err(Self::error("expected a track path or `stop` after `music`")),
+        };
+        self.end_statement()?;
+        Ok(Statement::Music { track })
+    }
+
+    /// `sound "path"` plays a one-shot sound effect.
+    fn parse_sound(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let path = self.expect_str()?;
+        self.end_statement()?;
+        Ok(Statement::Sound { path })
     }
 
     fn parse_jump(&mut self) -> Result<Statement, ParseError> {
@@ -404,6 +426,35 @@ mod tests {
                     expression: None,
                 }],
             }]
+        );
+    }
+
+    #[test]
+    fn parses_music_and_sound_statements() {
+        let stmts =
+            ast("label start:\n    music \"theme.ogg\"\n    sound \"click.ogg\"\n    music stop\n");
+        assert_eq!(
+            stmts,
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![
+                    Statement::Music {
+                        track: Some("theme.ogg".to_owned()),
+                    },
+                    Statement::Sound {
+                        path: "click.ogg".to_owned(),
+                    },
+                    Statement::Music { track: None },
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_music_without_a_track() {
+        assert_eq!(
+            error("label start:\n    music 42\n"),
+            "expected a track path or `stop` after `music`"
         );
     }
 

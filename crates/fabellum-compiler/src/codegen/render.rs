@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Emission of renderer-facing commands: scene, character, and dialogue text.
+//! Emission of renderer-facing commands: scene, character, dialogue, audio.
 
 use super::expr::rust_string;
 use super::{CodegenError, error, line};
@@ -61,6 +61,19 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
                     rust_string(speaker),
                     rust_string(text)
                 ),
+            );
+        }
+        Statement::Music { track } => {
+            let call = match track {
+                Some(track) => format!("game.play_music({}).await;", rust_string(track)),
+                None => "game.stop_music().await;".to_string(),
+            };
+            line(out, &format!("{pad}{call}"));
+        }
+        Statement::Sound { path } => {
+            line(
+                out,
+                &format!("{pad}game.play_sound({}).await;", rust_string(path)),
             );
         }
         _ => return Err(error("not a render command")),

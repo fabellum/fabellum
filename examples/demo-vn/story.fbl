@@ -1,11 +1,12 @@
 # examples/demo-vn/story.fbl — a complete little story for the Fabellum demo.
 #
 # Exercises the full v0.1 feature set: scenes with variants and transitions,
-# character expressions, variables, menus, conditionals, and two endings.
-# Run it with: fabellum run examples/demo-vn
+# character expressions, variables, menus, conditionals, music and sound
+# effects, and two endings. Run it with: fabellum run examples/demo-vn
 
 label start:
     scene street at night with fade
+    music "assets/audio/theme.wav"
     let trust = 0
     narrator "The city hums after midnight."
     narrator "You are late for the meeting — but not by much."
@@ -16,6 +17,7 @@ label start:
 
     menu:
         "Hand it over.":
+            sound "assets/audio/click.wav"
             trust += 1
             jump hand_over
         "Deflect with a joke.":
@@ -62,4 +64,5 @@ label bad_end:
     jump fin
 
 label fin:
+    music stop
     narrator "Thanks for playing the Fabellum demo."

@@ -72,6 +72,41 @@ fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) {
     }
 }
 
+/// Writes a short square-wave WAV (mono, 16-bit, 22 050 Hz); e2e fixtures need
+/// real audio files to prove the game picks up actual sound data.
+fn write_wav(path: &Path, samples: u32) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("create asset dir");
+    }
+    let amplitude = 8_000i16;
+    let mut data = Vec::new();
+    for index in 0..samples {
+        let value = if index % 50 < 25 {
+            amplitude
+        } else {
+            -amplitude
+        };
+        data.extend_from_slice(&value.to_le_bytes());
+    }
+    let data_len = u32::try_from(data.len()).expect("wav data fits in u32");
+    let mut wav = Vec::with_capacity(44 + data.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&22_050u32.to_le_bytes()); // sample rate
+    wav.extend_from_slice(&44_100u32.to_le_bytes()); // byte rate
+    wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.extend_from_slice(&data);
+    std::fs::write(path, &wav).expect("write wav");
+}
+
 #[test]
 fn new_creates_a_playable_project() {
     let scratch = Scratch::new("new");
@@ -117,6 +152,23 @@ fn run_plays_the_story_to_the_end() {
     let played = stdout_text(&out);
     assert!(played.contains("Welcome to Fabellum."), "{played}");
     assert!(played.contains("This is your first story."), "{played}");
+}
+
+#[test]
+fn a_story_with_audio_runs_in_the_terminal() {
+    let scratch = Scratch::new("audio");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    music \"theme.ogg\"\n    sound \"click.ogg\"\n    narrator \"Hello.\"\n    music stop\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("[music: theme.ogg]"), "{played}");
+    assert!(played.contains("[sound: click.ogg]"), "{played}");
+    assert!(played.contains("[music: stop]"), "{played}");
 }
 
 #[test]
@@ -229,6 +281,40 @@ fn a_graphics_game_loads_real_assets() {
     assert!(
         played.contains("loaded assets/scenes/street.png"),
         "the real backdrop was not picked up: {played}"
+    );
+}
+
+#[test]
+fn a_graphics_game_loads_real_audio() {
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-audio");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    music \"assets/audio/theme.wav\"\n    sound \"assets/audio/click.wav\"\n    narrator \"Hello, night.\"\n",
+    )
+    .expect("write story");
+    write_wav(&dir.join("demo/assets/audio/theme.wav"), 11_025);
+    write_wav(&dir.join("demo/assets/audio/click.wav"), 2_205);
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(
+        played.contains("loaded assets/audio/theme.wav"),
+        "the music track was not picked up: {played}"
+    );
+    assert!(
+        played.contains("loaded assets/audio/click.wav"),
+        "the sound effect was not picked up: {played}"
     );
 }
 

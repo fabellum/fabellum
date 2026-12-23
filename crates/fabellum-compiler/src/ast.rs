@@ -24,6 +24,10 @@ pub enum Statement {
     },
     /// `hide character`.
     Hide { character: String },
+    /// `music "track"` starts looping background music; `music stop` stops it.
+    Music { track: Option<String> },
+    /// `sound "path"` plays a one-shot sound effect.
+    Sound { path: String },
     /// `narrator "text"`.
     Narrator { text: String },
     /// `speaker "text"` — character dialogue.

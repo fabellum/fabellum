@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 fabellum-runtime = { path = "../fabellum-runtime" }
-macroquad = "0.4"
+macroquad = { version = "0.4", features = ["audio"] }
 
 [lints]
 workspace = true

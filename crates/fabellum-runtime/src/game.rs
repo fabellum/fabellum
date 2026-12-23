@@ -89,6 +89,21 @@ impl<R: Renderer> Game<R> {
         self.renderer.choose(prompts).await
     }
 
+    /// Starts looping background music at `track`.
+    pub async fn play_music(&mut self, track: &str) {
+        self.renderer.play_music(track).await;
+    }
+
+    /// Stops the background music.
+    pub async fn stop_music(&mut self) {
+        self.renderer.stop_music().await;
+    }
+
+    /// Plays a one-shot sound effect at `path`.
+    pub async fn play_sound(&mut self, path: &str) {
+        self.renderer.play_sound(path).await;
+    }
+
     // --- Queries ---
 
     /// Takes the pending label, if any, clearing it (dispatcher step).
@@ -162,6 +177,8 @@ mod tests {
         Show(String, Option<String>),
         Hide(String),
         Choose(Vec<String>),
+        Music(Option<String>),
+        Sound(String),
     }
 
     #[derive(Default)]
@@ -206,6 +223,19 @@ mod tests {
                 ));
                 self.picks.pop_front().unwrap_or(0)
             })
+        }
+        async fn play_music(&mut self, track: &str) {
+            self.events
+                .borrow_mut()
+                .push(Event::Music(Some(track.to_string())));
+        }
+        async fn stop_music(&mut self) {
+            self.events.borrow_mut().push(Event::Music(None));
+        }
+        async fn play_sound(&mut self, path: &str) {
+            self.events
+                .borrow_mut()
+                .push(Event::Sound(path.to_string()));
         }
     }
 
@@ -315,6 +345,24 @@ mod tests {
                 "Ask her name.".to_string(),
                 "Stay silent.".to_string(),
             ])]
+        );
+    }
+
+    #[test]
+    fn audio_commands_render_events() {
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.play_music("theme.ogg").await;
+            game.play_sound("click.ogg").await;
+            game.stop_music().await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                Event::Music(Some("theme.ogg".to_string())),
+                Event::Sound("click.ogg".to_string()),
+                Event::Music(None),
+            ]
         );
     }
 

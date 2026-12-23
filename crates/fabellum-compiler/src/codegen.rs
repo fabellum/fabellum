@@ -281,6 +281,22 @@ fn main() {
     }
 
     #[test]
+    fn generates_audio_commands() {
+        let source = generate_source(
+            "label start:\n    music \"theme.ogg\"\n    sound \"click.ogg\"\n    music stop\n",
+        );
+        assert!(
+            source.contains("game.play_music(\"theme.ogg\").await;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("game.play_sound(\"click.ogg\").await;"),
+            "{source}"
+        );
+        assert!(source.contains("game.stop_music().await;"), "{source}");
+    }
+
+    #[test]
     fn underlines_unused_label_parameters() {
         let source = generate_source(
             "label start:\n    narrator \"Hi.\"\n    jump quiet\nlabel quiet:\n    let x = 1\nlabel idle:\n    return\n",

@@ -54,6 +54,8 @@ fn statement_usage(stmt: &Statement) -> Usage {
         | Statement::Hide { .. }
         | Statement::Narrator { .. }
         | Statement::Say { .. }
+        | Statement::Music { .. }
+        | Statement::Sound { .. }
         | Statement::Jump { .. } => Usage {
             game: true,
             story: false,
@@ -139,7 +141,9 @@ fn generate_statement(
         | Statement::Show { .. }
         | Statement::Hide { .. }
         | Statement::Narrator { .. }
-        | Statement::Say { .. } => render::generate(out, stmt, &pad)?,
+        | Statement::Say { .. }
+        | Statement::Music { .. }
+        | Statement::Sound { .. } => render::generate(out, stmt, &pad)?,
         Statement::Jump { label } => {
             line(out, &format!("{pad}game.jump({});", rust_string(label)));
             line(out, &format!("{pad}return;"));
