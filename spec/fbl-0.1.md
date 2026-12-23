@@ -1,0 +1,371 @@
+# Fabellum Script v0.1 — Specification (Draft)
+
+> **Status: Draft v0.1** — open for review. Syntax and semantics may change before 1.0.
+> This is the open specification of the Fabellum Script format (`.fbl`).
+
+## 1. Overview
+
+Fabellum Script (`.fbl`) is the language for writing stories in Fabellum. It is a small,
+readable, indentation-based scripting language designed for visual novels and narrative games.
+
+Design goals:
+
+- **Readable and diffable.** Plain text; friendly to version control and code review.
+- **Native speed.** `.fbl` is transpiled to Rust, which `rustc` compiles into a native binary.
+  The story becomes real Rust code that calls the `fabellum-runtime` library.
+- **Familiar to Ren'Py developers.** The syntax is deliberately inspired by Ren'Py (`.rpy`), so
+  porting an existing story is mostly a mechanical mapping. A `.rpy` → `.fbl` importer is planned
+  (see §8); the language is shaped now to keep that path open.
+- **Minimal and typed.** Fewer concepts than a general-purpose language; variables are typed
+  (inferred or annotated).
+
+This document specifies **v0.1** — the minimum viable core, enough to write and play a branching
+visual novel. Everything beyond the core is listed in §9 as out of scope for this version.
+
+## 2. Lexical structure
+
+### 2.1 Comments
+
+`#` starts a comment that runs to the end of the line.
+
+```fbl
+# This is a comment.
+scene study  # trailing comment
+```
+
+### 2.2 Statements and blocks (indentation)
+
+Fabellum Script is **indentation-based**, like Ren'Py and Python. A block is introduced by a
+header line ending in `:` and consists of the indented lines that follow. Indentation must be
+consistent; **4 spaces** per level is the convention (tabs are accepted but discouraged).
+
+```fbl
+label start:
+    scene study
+    narrator "A quiet room."
+```
+
+### 2.3 Identifiers
+
+Identifiers start with a letter or `_`, followed by letters, digits, or `_`. Label names,
+character names, and variable names follow this rule.
+
+### 2.4 Literals
+
+- **Strings:** `"double"` or `'single'` quotes. Escape with `\` (`\n`, `\"`, `\\`).
+- **Integers:** `0`, `42`, `-7`, `1_000` (underscores allowed as digit separators).
+- **Floats:** `3.14`, `-0.5`, `1.0e3`.
+- **Booleans:** `true`, `false`.
+- **Null:** `null` (absence of a value).
+
+### 2.5 Keywords
+
+Reserved words: `label`, `scene`, `show`, `hide`, `narrator`, `menu`, `if`, `elif`, `else`,
+`jump`, `call`, `return`, `let`, `with`, `at`, `true`, `false`, `null`.
+
+A line that begins with an identifier that is **not** a keyword, followed by a string, is
+character dialogue (§4.4).
+
+## 3. Program structure
+
+A Fabellum project consists of one or more `.fbl` files. **Labels are project-wide** and must be
+unique across files (like Ren'Py). Execution begins at the label named `start` (the entry point
+may be overridden in project settings).
+
+```fbl
+# story.fbl
+label start:
+    jump chapter1
+
+# chapters/ch1.fbl
+label chapter1:
+    scene room
+    narrator "..."
+```
+
+## 4. Core statements
+
+### 4.1 `label`
+
+Introduces a named block — a jump target and a section of the story.
+
+```fbl
+label start:
+    ...
+```
+
+### 4.2 `scene`
+
+Sets the background image.
+
+```fbl
+scene <image> [at <variant>] [with <transition>]
+```
+
+`scene study at dusk with fade` sets the background to image `study`; `at dusk` selects a
+variant/position; `with fade` plays a transition while the change happens. Image loading and
+variants are a `fabellum-runtime` concern — the spec fixes the syntax.
+
+### 4.3 `show` / `hide`
+
+Displays or removes a character sprite.
+
+```fbl
+show <character> <expression>
+hide <character>
+```
+
+`show mei happy` displays character `mei` with expression `happy`; `hide mei` removes them.
+Sprites and expressions are resolved by the runtime; the spec fixes the syntax.
+
+### 4.4 Character dialogue
+
+A line beginning with a character identifier (not a keyword) followed by a string is that
+character's dialogue.
+
+```fbl
+mei "You're late."
+```
+
+### 4.4a `narrator`
+
+Narration with no visible speaker.
+
+```fbl
+narrator "The rain hadn't stopped for three days."
+```
+
+### 4.5 `menu`
+
+Presents choices; the story continues down the chosen branch.
+
+```fbl
+menu:
+    "Open the letter.":
+        trust += 1
+        jump letter
+    "Ask about the noise.":
+        jump noise
+```
+
+Each choice is a `"prompt":` header followed by an indented block. After a choice's block
+completes, execution continues with the statement following the `menu` — unless a `jump`, `call`,
+or `return` redirects.
+
+### 4.6 `if` / `elif` / `else`
+
+Conditional branching.
+
+```fbl
+if trust > 3:
+    mei "I trust you."
+elif trust < 0:
+    mei "I don't trust you."
+else:
+    mei "..."
+```
+
+### 4.7 `jump`
+
+Unconditional transfer of control to a label.
+
+```fbl
+jump letter
+```
+
+### 4.8 `call` / `return`
+
+`call <label>` transfers control to a label and records a return point (the statement after the
+`call`). `return` transfers control back to that point. This is how reusable scenes and recurring
+interactions work — the called block runs, then the story resumes where it left off.
+
+```fbl
+label start:
+    call greet
+    narrator "We finally sat down to talk."
+    jump end
+
+label greet:
+    mei "Hello there!"
+    return
+
+label end:
+    narrator "To be continued..."
+```
+
+Falling off the end of a `call`ed block acts as an implicit `return` (§4.10). In the generated
+Rust, a `call`ed label becomes a function and `return` is an ordinary Rust `return`.
+
+### 4.9 Variables: declaration and assignment
+
+`let` declares a variable; its type is inferred from the initializer (an annotation is allowed).
+
+```fbl
+let trust = 0              # inferred: int
+let name: string = "mei"   # annotated
+```
+
+Assignment and compound assignment mutate an existing variable (no `let`):
+
+```fbl
+trust = 5
+trust += 1
+trust -= 2
+```
+
+As Ren'Py-compat sugar, an expression statement may be prefixed with `$`:
+
+```fbl
+$ trust += 1
+$ unlock("gallery_art")
+```
+
+`$ expr` is equivalent to the bare `expr` statement. Use `$` for Ren'Py muscle memory and for
+engine-API calls; `let` for declarations.
+
+### 4.10 Control flow at the end of a block
+
+What happens when control reaches the end of a block (a `label`, or a `menu` choice) without a
+`jump`, `call`, or `return`:
+
+- If the block was entered by a `call` (there is a recorded return point), this acts as an
+  implicit **`return`** — the story resumes after the `call`.
+- Otherwise (a top-level block reached by `jump` or the entry point), the current playthrough
+  **ends**.
+
+A `return` with no active `call` also ends the playthrough. This keeps flow explicit: use `jump`
+to move between sections and `call`/`return` for reusable detours.
+
+## 5. Expressions
+
+v0.1 expressions support:
+
+- **Arithmetic:** `+`, `-`, `*`, `/`, `%` (on `int`/`float`; `+` also concatenates `string`).
+- **Comparison:** `==`, `!=`, `<`, `<=`, `>`, `>=`.
+- **Logical:** `and`, `or`, `not` (aliases: `&&`, `||`, `!`).
+- **Variables and literals** (§2.4).
+- **Parentheses** for grouping.
+- **Function calls** to the engine API: `name(arg, ...)`, e.g. `random(1, 10)`, `unlock("x")`.
+  The set of built-in functions is an extension point; v0.1 fixes the call syntax.
+
+Operator precedence (highest → lowest): `not`/`!`, then `*` `/` `%`, then `+` `-`, then
+comparisons, then `and`/`&&`, then `or`/`||`. Parentheses override.
+
+**Types:** `int`, `float`, `bool`, `string`, `null`. An `int`/`float` mix promotes to `float`.
+`string + string` concatenates; `+` on mismatched types is a compile-time error.
+
+## 6. Transitions
+
+The `with <transition>` clause plays a transition when the scene changes or a character appears.
+Standard transition names in v0.1: `fade`, `dissolve`, `wipe`, `slide`, `none`. Rendering is a
+`fabellum-runtime` concern; the spec fixes the names and the clause.
+
+## 7. Compilation model (overview)
+
+`.fbl` is **transpiled to Rust**. In broad strokes:
+
+- Each `label` becomes a Rust function (or a `match` arm keyed on story position).
+- `scene` / `show` / `hide` / dialogue / `narrator` become calls into `fabellum-runtime`.
+- `menu` becomes code that presents the choices and branches (e.g. a `match` on the chosen index).
+- `if` / `elif` / `else` become Rust `if` / `else`.
+- Variables become typed Rust state (inferred types map to Rust types).
+- `jump` becomes control flow to the target label.
+- `call` / `return` become ordinary Rust function calls and `return` (a `call`ed label is a
+  function; the Rust call stack is the return-point stack).
+
+Illustrative — `.fbl`:
+
+```fbl
+label start:
+    scene study at dusk with fade
+    narrator "The rain hadn't stopped for three days."
+    show mei happy
+    mei "You're late."
+    menu:
+        "Open the letter.":
+            trust += 1
+            jump letter
+        "Ask about the noise.":
+            jump noise
+```
+
+generates Rust equivalent to (illustrative only — the spec guarantees semantics, not output shape):
+
+```rust
+use fabellum_runtime::prelude::*;
+
+fn start(game: &mut Game) {
+    game.scene("study").at("dusk").with("fade");
+    game.narrator("The rain hadn't stopped for three days.");
+    game.show("mei", "happy");
+    game.say("mei", "You're late.");
+    match game.menu(&["Open the letter.", "Ask about the noise."]) {
+        0 => { game.trust += 1; game.jump("letter"); }
+        _ => { game.jump("noise"); }
+    }
+}
+```
+
+## 8. Ren'Py compatibility (design note)
+
+Fabellum aims to make porting from Ren'Py easy. The syntax borrows Ren'Py's most recognizable
+constructions so that `.rpy` → `.fbl` is mostly mechanical:
+
+| Ren'Py (`.rpy`)       | Fabellum (`.fbl`)          | Notes                                   |
+| --------------------- | -------------------------- | --------------------------------------- |
+| `label start:`        | `label start:`             | identical                               |
+| `scene bg at dusk`    | `scene bg at dusk`         | identical                               |
+| `show mei happy`      | `show mei happy`           | identical                               |
+| `mei "text"`          | `mei "text"`               | identical                               |
+| `"text"` (narration)  | `narrator "text"`          | Fabellum makes narration explicit       |
+| `menu:` + choices     | `menu:` + choices          | identical structure                     |
+| `$ trust += 1`        | `trust += 1` / `$ trust += 1` | `$` kept as sugar                    |
+| `jump label`          | `jump label`               | identical                               |
+| `call label` / `return` | `call label` / `return`  | identical                               |
+| `if cond:`            | `if cond:`                 | identical                               |
+
+Known gaps (not in v0.1, by design):
+
+- Ren'Py's arbitrary **`python` blocks** have no `.fbl` equivalent — `.fbl` is minimal and typed,
+  not a Python superset. Complex logic belongs in the engine API or (later) host integration.
+- Ren'Py is **dynamically typed**; `.fbl` is typed (inferred). Importing may require annotations
+  or accepting inference.
+- `init` / `define` / `default` blocks, `image`/`transform` definitions, and styles are not in
+  v0.1; they may return in later versions or be handled by the importer.
+
+A dedicated `.rpy` importer is a planned later step; the language is shaped now to keep it open.
+
+## 9. Out of scope for v0.1
+
+Deferred to later versions: loops (`while`), audio (`play`/`queue`/`stop`), voice, localization
+tables, save/load, gallery/achievements, image and transform definitions, custom windows/styles,
+`init`/`define`/`default` blocks, and arbitrary code blocks. The core in §4–§6 is what v0.1
+guarantees.
+
+## 10. Example
+
+A complete minimal story (also shipped as `examples/hello.fbl`):
+
+```fbl
+label start:
+    scene room with fade
+    narrator "You wake up in a quiet room."
+    show mei neutral
+    mei "You're awake."
+    menu:
+        "Ask her name.":
+            jump ask
+        "Stay silent.":
+            jump silent
+
+label ask:
+    narrator "She smiles but says nothing."
+    jump end
+
+label silent:
+    narrator "The silence grows heavy."
+    jump end
+
+label end:
+    narrator "To be continued..."
+```

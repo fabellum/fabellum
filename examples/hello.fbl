@@ -1,0 +1,26 @@
+# examples/hello.fbl — a minimal playable story.
+#
+# The smallest complete Fabellum Script: one scene, one character, one choice.
+# Every branch jumps, so there is no accidental fall-through.
+
+label start:
+    scene room with fade
+    narrator "You wake up in a quiet room."
+    show mei neutral
+    mei "You're awake."
+    menu:
+        "Ask her name.":
+            jump ask
+        "Stay silent.":
+            jump silent
+
+label ask:
+    narrator "She smiles but says nothing."
+    jump end
+
+label silent:
+    narrator "The silence grows heavy."
+    jump end
+
+label end:
+    narrator "To be continued..."

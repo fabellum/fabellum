@@ -1,0 +1,36 @@
+# examples/branching.fbl — variables, conditionals, and a choice.
+#
+# Shows the parts of v0.1 that make a story branch: a variable (let + +=/-=),
+# a menu, and an if/else that reacts to the variable.
+
+label start:
+    scene study at dusk with fade
+    narrator "The rain hadn't stopped for three days."
+    let trust = 0
+
+    show mei happy
+    mei "You're late."
+
+    menu:
+        "Open the letter.":
+            trust += 1
+            jump letter
+        "Ask about the noise.":
+            trust -= 1
+            jump noise
+
+label letter:
+    narrator "You unfold the letter."
+    mei "(She never mentioned a letter.)"
+    jump verdict
+
+label noise:
+    narrator "You listen for the source of the sound."
+    jump verdict
+
+label verdict:
+    if trust > 0:
+        mei "I trust you."
+    else:
+        mei "Something feels off."
+    narrator "To be continued..."
