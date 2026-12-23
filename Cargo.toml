@@ -12,6 +12,11 @@ repository = "https://github.com/fabellum/fabellum"
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
-all = "forbid"
-pedantic = "forbid"
-cargo = "forbid"
+# Groups sit at priority -1 so individual lints (priority 0) can override
+# them — clippy's lint_groups_priority requires this when a member lint is
+# configured separately. The `cargo` group is absent on purpose: its only
+# firing lint here is multiple_crate_versions, downgraded to warn because
+# the latest-versions policy tolerates dep-graph duplicates.
+all = { level = "forbid", priority = -1 }
+pedantic = { level = "forbid", priority = -1 }
+multiple_crate_versions = "warn"
