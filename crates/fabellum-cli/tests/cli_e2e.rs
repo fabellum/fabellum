@@ -48,6 +48,30 @@ fn stdout_text(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+/// Writes a solid-color RGB PNG; e2e fixtures need real image files to prove
+/// the game loads actual art instead of placeholders.
+fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("create asset dir");
+    }
+    let mut file = std::fs::File::create(path).expect("create png");
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("png header");
+    let pixel = [rgb[0], rgb[1], rgb[2]];
+    let pixels_in_image = usize::try_from(width * height).unwrap_or(0);
+    let pixels: Vec<u8> = pixel
+        .iter()
+        .copied()
+        .cycle()
+        .take(pixel.len() * pixels_in_image)
+        .collect();
+    if let Err(err) = writer.write_image_data(&pixels) {
+        panic!("png pixels: {err:?}");
+    }
+}
+
 #[test]
 fn new_creates_a_playable_project() {
     let scratch = Scratch::new("new");
@@ -172,6 +196,71 @@ fn graphics_build_produces_a_playable_game() {
         .output()
         .expect("run the game");
     assert!(play.status.success(), "{}", stderr_text(&play));
+}
+
+#[test]
+fn a_graphics_game_loads_real_assets() {
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-assets");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    scene street\n    narrator \"Hello, night.\"\n",
+    )
+    .expect("write story");
+    write_png(
+        &dir.join("demo/assets/scenes/street.png"),
+        64,
+        64,
+        [30, 34, 66],
+    );
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(
+        played.contains("loaded assets/scenes/street.png"),
+        "the real backdrop was not picked up: {played}"
+    );
+}
+
+#[test]
+fn run_plays_a_graphics_game_from_its_own_directory() {
+    // `fabellum run` must start the game inside the game directory so the
+    // `assets/` convention resolves; smoke mode announces every loaded asset.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-run");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    scene street\n    narrator \"Hi.\"\n",
+    )
+    .expect("write story");
+    write_png(
+        &dir.join("demo/assets/scenes/street.png"),
+        64,
+        64,
+        [30, 34, 66],
+    );
+    let out = fabellum()
+        .current_dir(&dir)
+        .args(["run", "demo", "--graphics"])
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run fabellum");
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stderr_text(&out);
+    assert!(
+        played.contains("loaded assets/scenes/street.png"),
+        "the game did not run from its own directory: {played}"
+    );
 }
 
 #[test]

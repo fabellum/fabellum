@@ -22,3 +22,6 @@ fabellum-compiler = { path = "../fabellum-compiler" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+png = "0.18"

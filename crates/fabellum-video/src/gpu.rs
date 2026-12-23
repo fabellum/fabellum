@@ -10,10 +10,13 @@ use macroquad::color::colors::{BLACK, WHITE, YELLOW};
 use macroquad::input::{
     KeyCode, MouseButton, is_key_pressed, is_mouse_button_pressed, mouse_position,
 };
+use macroquad::math::vec2;
 use macroquad::shapes::draw_rectangle;
 use macroquad::text::draw_text;
+use macroquad::texture::{DrawTextureParams, Texture2D, draw_texture_ex};
 use macroquad::window::{clear_background, next_frame, screen_height, screen_width};
 
+use crate::assets::{TextureBook, character_candidates, scene_candidates};
 use crate::backdrop::{placeholder_color, scene_color};
 use crate::menu::{ROW_HEIGHT, row_at, top_of};
 use crate::textbox::wrap_text;
@@ -38,15 +41,19 @@ const NUMBER_CODES: [KeyCode; 9] = [
     KeyCode::Key9,
 ];
 
-/// A character currently on stage (placeholder art until assets land).
+/// A character currently on stage: real sprite art when `assets/characters/`
+/// has it, a placeholder rectangle otherwise.
 struct Sprite {
     name: String,
     expression: Option<String>,
+    texture: Option<Texture2D>,
 }
 
 /// The [`Renderer`] backend generated graphics games run on.
 pub struct Gpu {
     bg: Color,
+    scene_texture: Option<Texture2D>,
+    textures: TextureBook,
     speaker: String,
     text: String,
     sprites: Vec<Sprite>,
@@ -62,8 +69,11 @@ impl Gpu {
     /// mode (waits auto-advance, menus pick option 0, long waits exit 1).
     #[must_use]
     pub fn new() -> Self {
+        let autoclose = std::env::var_os("FBL_AUTOCLOSE").is_some();
         Self {
             bg: BLACK,
+            scene_texture: None,
+            textures: TextureBook::new(autoclose),
             speaker: String::new(),
             text: String::new(),
             sprites: Vec::new(),
@@ -71,7 +81,7 @@ impl Gpu {
             hover: None,
             fade: 0.0,
             frames: 0,
-            autoclose: std::env::var_os("FBL_AUTOCLOSE").is_some(),
+            autoclose,
         }
     }
 
@@ -148,6 +158,13 @@ impl Gpu {
 
     fn draw(&self) {
         clear_background(self.bg);
+        if let Some(texture) = &self.scene_texture {
+            let params = DrawTextureParams {
+                dest_size: Some(vec2(screen_width(), screen_height())),
+                ..Default::default()
+            };
+            draw_texture_ex(texture, 0.0, 0.0, WHITE, params);
+        }
         self.draw_sprites();
         self.draw_menu();
         self.draw_textbox();
@@ -162,13 +179,21 @@ impl Gpu {
         let mut x = (screen_width() - total) / 2.0;
         let top = screen_height() - TEXTBOX_HEIGHT - SPRITE_HEIGHT - 20.0;
         for sprite in &self.sprites {
-            let color = placeholder_color(&sprite.name);
-            draw_rectangle(x, top, SPRITE_WIDTH, SPRITE_HEIGHT, color);
-            let label = match &sprite.expression {
-                Some(expression) => format!("{} ({expression})", sprite.name),
-                None => sprite.name.clone(),
-            };
-            draw_text(&label, x, top - 10.0, 20.0, WHITE);
+            if let Some(texture) = &sprite.texture {
+                let params = DrawTextureParams {
+                    dest_size: Some(vec2(SPRITE_WIDTH, SPRITE_HEIGHT)),
+                    ..Default::default()
+                };
+                draw_texture_ex(texture, x, top, WHITE, params);
+            } else {
+                let color = placeholder_color(&sprite.name);
+                draw_rectangle(x, top, SPRITE_WIDTH, SPRITE_HEIGHT, color);
+                let label = match &sprite.expression {
+                    Some(expression) => format!("{} ({expression})", sprite.name),
+                    None => sprite.name.clone(),
+                };
+                draw_text(&label, x, top - 10.0, 20.0, WHITE);
+            }
             x += SPRITE_SLOT;
         }
     }
@@ -242,8 +267,9 @@ impl Renderer for Gpu {
         self.wait_advance().await;
     }
 
-    async fn scene(&mut self, image: &str, _variant: Option<&str>, transition: Option<&str>) {
+    async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         self.bg = scene_color(image);
+        self.scene_texture = self.textures.load(&scene_candidates(image, variant)).await;
         self.sprites.clear();
         self.menu.clear();
         self.hover = None;
@@ -256,9 +282,14 @@ impl Renderer for Gpu {
     }
 
     async fn show(&mut self, character: &str, expression: Option<&str>) {
+        let texture = self
+            .textures
+            .load(&character_candidates(character, expression))
+            .await;
         self.sprites.push(Sprite {
             name: character.to_string(),
             expression: expression.map(str::to_string),
+            texture,
         });
         self.pump(8).await;
     }

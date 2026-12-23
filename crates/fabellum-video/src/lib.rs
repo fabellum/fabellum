@@ -23,10 +23,12 @@
 //! # Smoke mode
 //!
 //! Setting `FBL_AUTOCLOSE` (to any value) turns on headless-ish smoke mode:
-//! dialogue auto-advances every ~20 frames, menus always pick option 0, and
-//! any wait exceeding 600 frames exits with code 1. End-to-end tests use it
-//! to validate graphics builds without a player.
+//! dialogue auto-advances every ~20 frames, menus always pick option 0, any
+//! wait exceeding 600 frames exits with code 1, and every asset loaded from
+//! `assets/` is announced on stderr (`fabellum: loaded <path>`) so tests can
+//! assert real art was picked up.
 
+mod assets;
 mod backdrop;
 mod gpu;
 mod menu;
