@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Abstract syntax tree for Fabellum Script (spec `fbl-0.1`).
+
+/// A parsed `.fbl` program: top-level statements.
+pub type Program = Vec<Statement>;
+
+/// A single statement of a `.fbl` program.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Statement {
+    /// `label name:` with an indented body.
+    Label { name: String, body: Vec<Statement> },
+    /// `scene image [at variant] [with transition]`.
+    Scene {
+        image: String,
+        at: Option<String>,
+        with: Option<String>,
+    },
+    /// `show character [expression]`.
+    Show {
+        character: String,
+        expression: Option<String>,
+    },
+    /// `hide character`.
+    Hide { character: String },
+    /// `narrator "text"`.
+    Narrator { text: String },
+    /// `speaker "text"` — character dialogue.
+    Say { speaker: String, text: String },
+    /// `menu:` with `"prompt":` choice blocks.
+    Menu { choices: Vec<Choice> },
+    /// An `if`/`elif`/`else` chain.
+    If {
+        branches: Vec<Branch>,
+        else_body: Option<Vec<Statement>>,
+    },
+    /// `jump label`.
+    Jump { label: String },
+    /// `call label`.
+    Call { label: String },
+    /// `return`.
+    Return,
+    /// `let name [: type] = value`.
+    Let {
+        name: String,
+        ty: Option<Type>,
+        value: Expr,
+    },
+    /// `name = value`, `name += value`, and other assignment forms.
+    Assign {
+        name: String,
+        op: AssignOp,
+        value: Expr,
+    },
+    /// A bare expression statement, optionally prefixed with `$`.
+    Expr { expr: Expr },
+}
+
+/// One `menu` choice: a prompt string and its indented body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// The choice text shown to the player.
+    pub prompt: String,
+    /// Statements executed when the choice is taken.
+    pub body: Vec<Statement>,
+}
+
+/// One `if`/`elif` branch: a condition and its body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Branch {
+    /// The branch condition.
+    pub condition: Expr,
+    /// Statements executed when the condition holds.
+    pub body: Vec<Statement>,
+}
+
+/// A variable type annotation in `let name: type = ...`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Type {
+    /// `int`
+    Int,
+    /// `float`
+    Float,
+    /// `bool`
+    Bool,
+    /// `string`
+    Str,
+}
+
+/// Assignment operators: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignOp {
+    /// `=`
+    Set,
+    /// `+=`
+    Add,
+    /// `-=`
+    Sub,
+    /// `*=`
+    Mul,
+    /// `/=`
+    Div,
+    /// `%=`
+    Mod,
+}
+
+/// Binary operators (spec §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    /// `+`
+    Add,
+    /// `-`
+    Sub,
+    /// `*`
+    Mul,
+    /// `/`
+    Div,
+    /// `%`
+    Mod,
+    /// `==`
+    Eq,
+    /// `!=`
+    NotEq,
+    /// `<`
+    Lt,
+    /// `<=`
+    Le,
+    /// `>`
+    Gt,
+    /// `>=`
+    Ge,
+    /// `and` / `&&`
+    And,
+    /// `or` / `||`
+    Or,
+}
+
+/// Prefix operators: `not` / `!` and unary `-`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOp {
+    /// `not` / `!`
+    Not,
+    /// Unary `-`
+    Neg,
+}
+
+/// An expression (spec §5).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    /// Integer literal: `42`, `-7`.
+    Int(i64),
+    /// Float literal: `3.14`.
+    Float(f64),
+    /// String literal: `"text"`.
+    Str(String),
+    /// Boolean literal: `true` / `false`.
+    Bool(bool),
+    /// The `null` literal.
+    Null,
+    /// A variable reference.
+    Var(String),
+    /// Prefix operation: `not x`, `-x`.
+    Unary { op: UnaryOp, expr: Box<Expr> },
+    /// Binary operation: `a + b`, `a and b`.
+    Binary {
+        op: BinOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    /// Engine-API call: `random(1, 10)`.
+    Call { name: String, args: Vec<Expr> },
+}
