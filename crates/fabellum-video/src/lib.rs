@@ -26,7 +26,9 @@
 //! dialogue auto-advances every ~20 frames, menus always pick option 0, any
 //! wait exceeding 600 frames exits with code 1, and every asset loaded from
 //! `assets/` is announced on stderr (`fabellum: loaded <path>`) so tests can
-//! assert real art was picked up.
+//! assert real art was picked up. Scene transitions are announced too
+//! (`fabellum: transition <name>`), and unknown transition names warn and
+//! fall back to an instant switch.
 
 mod assets;
 mod audio;
@@ -34,6 +36,7 @@ mod backdrop;
 mod gpu;
 mod menu;
 mod textbox;
+mod transition;
 
 pub use crate::gpu::Gpu;
 pub use macroquad::main as quad_main;

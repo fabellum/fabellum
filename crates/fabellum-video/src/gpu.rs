@@ -22,8 +22,9 @@ use crate::audio::{MusicChannel, SoundBook};
 use crate::backdrop::{placeholder_color, scene_color};
 use crate::menu::{ROW_HEIGHT, row_at, top_of};
 use crate::textbox::wrap_text;
+use crate::transition::{Transition, TransitionState, play_transition, resolve_transition};
 
-const FADE_STEP: f32 = 0.05;
+const TRANSITION_FRAMES: f32 = 30.0;
 const SPRITE_WIDTH: f32 = 180.0;
 const SPRITE_HEIGHT: f32 = 380.0;
 const SPRITE_SLOT: f32 = 260.0;
@@ -63,7 +64,7 @@ pub struct Gpu {
     sprites: Vec<Sprite>,
     menu: Vec<String>,
     hover: Option<usize>,
-    fade: f32,
+    transition: Option<TransitionState>,
     frames: u64,
     autoclose: bool,
 }
@@ -85,7 +86,7 @@ impl Gpu {
             sprites: Vec::new(),
             menu: Vec::new(),
             hover: None,
-            fade: 0.0,
+            transition: None,
             frames: 0,
             autoclose,
         }
@@ -150,21 +151,20 @@ impl Gpu {
         }
     }
 
-    /// Renders `frames` frames, easing out any scene fade.
+    /// Renders `frames` frames.
     async fn pump(&mut self, frames: u64) {
         for _ in 0..frames {
             self.draw();
             next_frame().await;
-            if self.fade > 0.0 {
-                self.fade = (self.fade - FADE_STEP).max(0.0);
-            }
         }
         self.frames = 0;
     }
 
     fn draw(&self) {
         clear_background(self.bg);
-        if let Some(texture) = &self.scene_texture {
+        if let Some(state) = &self.transition {
+            state.draw();
+        } else if let Some(texture) = &self.scene_texture {
             let params = DrawTextureParams {
                 dest_size: Some(vec2(screen_width(), screen_height())),
                 ..Default::default()
@@ -174,10 +174,6 @@ impl Gpu {
         self.draw_sprites();
         self.draw_menu();
         self.draw_textbox();
-        if self.fade > 0.0 {
-            let overlay = Color::new(0.0, 0.0, 0.0, self.fade);
-            draw_rectangle(0.0, 0.0, screen_width(), screen_height(), overlay);
-        }
     }
 
     fn draw_sprites(&self) {
@@ -275,15 +271,20 @@ impl Renderer for Gpu {
 
     async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         self.bg = scene_color(image);
-        self.scene_texture = self.textures.load(&scene_candidates(image, variant)).await;
+        let next = self.textures.load(&scene_candidates(image, variant)).await;
         self.sprites.clear();
         self.menu.clear();
         self.hover = None;
-        if transition.is_some() {
-            self.fade = 1.0;
-            self.pump(20).await;
-        } else {
+        let kind = resolve_transition(transition, self.autoclose);
+        if kind == Transition::None {
+            self.scene_texture = next;
             self.pump(2).await;
+        } else {
+            let from = self.scene_texture.take();
+            self.scene_texture.clone_from(&next);
+            self.transition = Some(TransitionState::new(from, next, kind, TRANSITION_FRAMES));
+            play_transition(&mut self.transition).await;
+            self.frames = 0;
         }
     }
 

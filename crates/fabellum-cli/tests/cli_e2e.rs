@@ -319,6 +319,50 @@ fn a_graphics_game_loads_real_audio() {
 }
 
 #[test]
+fn a_graphics_game_plays_transitions() {
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-transitions");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    scene street\n    narrator \"One.\"\n    scene office with wipe\n    narrator \"Two.\"\n    scene rooftop with dissolve\n    narrator \"Three.\"\n",
+    )
+    .expect("write story");
+    write_png(
+        &dir.join("demo/assets/scenes/street.png"),
+        64,
+        64,
+        [30, 34, 66],
+    );
+    write_png(
+        &dir.join("demo/assets/scenes/office.png"),
+        64,
+        64,
+        [66, 40, 30],
+    );
+    write_png(
+        &dir.join("demo/assets/scenes/rooftop.png"),
+        64,
+        64,
+        [40, 66, 30],
+    );
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(played.contains("transition wipe"), "{played}");
+    assert!(played.contains("transition dissolve"), "{played}");
+}
+
+#[test]
 fn run_plays_a_graphics_game_from_its_own_directory() {
     // `fabellum run` must start the game inside the game directory so the
     // `assets/` convention resolves; smoke mode announces every loaded asset.
