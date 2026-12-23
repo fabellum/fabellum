@@ -6,6 +6,7 @@
 //! Pipeline: `.fbl` → tokens → AST → semantic layer/IR → generated Rust
 //! source, which `rustc`/`cargo` compiles into a native binary.
 
+pub mod analyze;
 pub mod ast;
 pub mod lexer;
 pub mod parser;
