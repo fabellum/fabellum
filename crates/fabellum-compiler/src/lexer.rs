@@ -72,6 +72,8 @@ pub enum Token {
     // Punctuation and structure.
     /// The `:` character.
     Colon,
+    /// End of a logical line: `\n`.
+    Newline,
     /// End of input.
     Eof,
 }
@@ -84,8 +86,12 @@ pub fn tokenize(input: &str) -> Vec<Token> {
 
     while let Some(&c) = chars.peek() {
         match c {
-            ' ' | '\t' => {
+            ' ' | '\t' | '\r' => {
                 chars.next();
+            }
+            '\n' => {
+                chars.next();
+                tokens.push(Token::Newline);
             }
             '#' => {
                 // Line comment: skip until end of line or end of input.
@@ -460,6 +466,43 @@ mod tests {
                 Token::Comma,
                 Token::Int(10),
                 Token::RParen,
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_newlines_between_statements() {
+        let tokens = tokenize("mei \"hi\"\njump end");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Ident("mei".to_owned()),
+                Token::Str("hi".to_owned()),
+                Token::Newline,
+                Token::Jump,
+                Token::Ident("end".to_owned()),
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn lexes_a_trailing_newline() {
+        assert_eq!(
+            tokenize("a\n"),
+            vec![Token::Ident("a".to_owned()), Token::Newline, Token::Eof,]
+        );
+    }
+
+    #[test]
+    fn treats_crlf_as_a_single_newline() {
+        assert_eq!(
+            tokenize("a\r\nb"),
+            vec![
+                Token::Ident("a".to_owned()),
+                Token::Newline,
+                Token::Ident("b".to_owned()),
                 Token::Eof,
             ]
         );
