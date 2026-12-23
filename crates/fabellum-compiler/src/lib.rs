@@ -3,4 +3,7 @@
 
 //! Compiler for Fabellum Script (`.fbl` files).
 //!
-//! Pipeline: `.fbl` → IR → native binaries.
+//! Pipeline: `.fbl` → tokens → AST → semantic layer/IR → generated Rust
+//! source, which `rustc`/`cargo` compiles into a native binary.
+
+pub mod lexer;
