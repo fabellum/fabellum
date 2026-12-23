@@ -4,6 +4,7 @@
 //! Transpilation and cargo build of a story project.
 
 use crate::project::{self, ProjectError};
+use fabellum_compiler::codegen::Flavor;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,16 +45,16 @@ fn stage<T, E: fmt::Display>(result: Result<T, E>) -> Result<T, BuildError> {
 }
 
 /// Runs the full compiler pipeline on `.fbl` source: tokens → AST →
-/// semantic analysis → generated Rust source.
+/// semantic analysis → generated Rust source in the given [`Flavor`].
 ///
 /// # Errors
 ///
 /// Returns [`BuildError`] carrying the first failing stage's message.
-pub fn transpile(source: &str) -> Result<String, BuildError> {
+pub fn transpile(source: &str, flavor: Flavor) -> Result<String, BuildError> {
     let tokens = stage(fabellum_compiler::lexer::tokenize(source))?;
     let program = stage(fabellum_compiler::parser::parse(&tokens))?;
     stage(fabellum_compiler::analyze::analyze(&program))?;
-    stage(fabellum_compiler::codegen::generate(&program))
+    stage(fabellum_compiler::codegen::generate_with(&program, flavor))
 }
 
 /// Absolute path of the `fabellum-runtime` crate, derived from this CLI's
@@ -67,11 +68,35 @@ pub fn runtime_path() -> PathBuf {
     }
 }
 
+/// Absolute path of the `fabellum-video` crate, derived from this CLI's
+/// manifest directory at compile time.
+#[must_use]
+pub fn video_path() -> PathBuf {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    match manifest_dir.parent() {
+        Some(crates_dir) => crates_dir.join("fabellum-video"),
+        None => manifest_dir.join("fabellum-video"),
+    }
+}
+
 /// The cargo manifest for a generated story project named `package`,
 /// depending on the runtime at `runtime`.
+///
+/// With `graphics`, the manifest also pulls in the video backend at `video`
+/// and macroquad directly: the generated `quad_main` attribute expands to
+/// `macroquad::Window::from_config`, which needs `macroquad` in scope.
 #[must_use]
-pub fn cargo_manifest(package: &str, runtime: &Path) -> String {
+pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: bool) -> String {
     let runtime = runtime.display().to_string();
+    let video = video.display().to_string();
+    let backend = if graphics {
+        format!(
+            "fabellum-video = {{ path = {video:?} }}\n\
+             macroquad = \"0.4\"\n"
+        )
+    } else {
+        String::new()
+    };
     format!(
         "[package]\n\
          name = \"{package}\"\n\
@@ -80,6 +105,7 @@ pub fn cargo_manifest(package: &str, runtime: &Path) -> String {
          \n\
          [dependencies]\n\
          fabellum-runtime = {{ path = {runtime:?} }}\n\
+         {backend}\
          \n\
          [workspace]\n"
     )
@@ -92,7 +118,7 @@ pub fn cargo_manifest(package: &str, runtime: &Path) -> String {
 /// Returns [`BuildError`] when the story is missing or unreadable, the
 /// pipeline rejects it, files cannot be written, cargo is unavailable, or
 /// compilation fails.
-pub fn build(game_dir: &Path, release: bool) -> Result<(), BuildError> {
+pub fn build(game_dir: &Path, release: bool, graphics: bool) -> Result<(), BuildError> {
     let entry = game_dir.join(project::ENTRY);
     if !entry.is_file() {
         return Err(error(format!(
@@ -103,15 +129,23 @@ pub fn build(game_dir: &Path, release: bool) -> Result<(), BuildError> {
     }
     let source = std::fs::read_to_string(&entry)
         .map_err(|err| error(format!("cannot read {}: {err}", entry.display())))?;
-    let generated = transpile(&source)?;
+    let flavor = if graphics {
+        Flavor::Graphics
+    } else {
+        Flavor::Terminal
+    };
+    let generated = transpile(&source, flavor)?;
     let package = project::package_name(game_dir)?;
     let generated_dir = project::gen_dir(game_dir);
     let src = generated_dir.join("src");
     std::fs::create_dir_all(&src)
         .map_err(|err| error(format!("cannot create {}: {err}", src.display())))?;
     let manifest = generated_dir.join("Cargo.toml");
-    std::fs::write(&manifest, cargo_manifest(&package, &runtime_path()))
-        .map_err(|err| error(format!("cannot write {}: {err}", manifest.display())))?;
+    std::fs::write(
+        &manifest,
+        cargo_manifest(&package, &runtime_path(), &video_path(), graphics),
+    )
+    .map_err(|err| error(format!("cannot write {}: {err}", manifest.display())))?;
     let main = src.join("main.rs");
     std::fs::write(&main, generated)
         .map_err(|err| error(format!("cannot write {}: {err}", main.display())))?;
@@ -132,25 +166,36 @@ pub fn build(game_dir: &Path, release: bool) -> Result<(), BuildError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cargo_manifest, runtime_path, transpile};
+    use super::{cargo_manifest, runtime_path, transpile, video_path};
+    use fabellum_compiler::codegen::Flavor;
     use std::path::Path;
 
     #[test]
     fn transpile_accepts_a_valid_story() {
-        let source = transpile("label start:\n    narrator \"hi\"\n").expect("valid story");
+        let source =
+            transpile("label start:\n    narrator \"hi\"\n", Flavor::Terminal).expect("valid");
         assert!(source.contains("async fn start<R: Renderer>("), "{source}");
         assert!(source.starts_with("// Generated by Fabellum."), "{source}");
     }
 
     #[test]
+    fn graphics_flavor_generates_a_macroquad_main() {
+        let source =
+            transpile("label start:\n    narrator \"hi\"\n", Flavor::Graphics).expect("valid");
+        assert!(source.contains("fabellum_video::window_conf"), "{source}");
+        assert!(source.contains("quad_main"), "{source}");
+    }
+
+    #[test]
     fn transpile_reports_syntax_errors() {
-        let err = transpile("this is not fbl at all").expect_err("syntax error");
+        let err = transpile("this is not fbl at all", Flavor::Terminal).expect_err("syntax error");
         assert_ne!(err.message, "");
     }
 
     #[test]
     fn transpile_reports_semantic_errors() {
-        let err = transpile("label start:\n    jump nowhere\n").expect_err("unknown target");
+        let err = transpile("label start:\n    jump nowhere\n", Flavor::Terminal)
+            .expect_err("unknown target");
         assert_ne!(err.message, "");
     }
 
@@ -161,8 +206,19 @@ mod tests {
     }
 
     #[test]
+    fn video_path_points_at_the_crate() {
+        let manifest = video_path().join("Cargo.toml");
+        assert!(manifest.is_file(), "missing {}", manifest.display());
+    }
+
+    #[test]
     fn manifest_detaches_from_workspaces_and_names_the_runtime() {
-        let manifest = cargo_manifest("demo", Path::new("/somewhere/runtime"));
+        let manifest = cargo_manifest(
+            "demo",
+            Path::new("/somewhere/runtime"),
+            Path::new("/v"),
+            false,
+        );
         assert!(manifest.contains("name = \"demo\""), "{manifest}");
         assert!(
             manifest.contains("fabellum-runtime = { path = \"/somewhere/runtime\" }"),
@@ -173,10 +229,32 @@ mod tests {
     }
 
     #[test]
+    fn graphics_manifest_adds_video_and_macroquad() {
+        let manifest = cargo_manifest("demo", Path::new("/r"), Path::new("/v"), true);
+        assert!(
+            manifest.contains("fabellum-video = { path = \"/v\" }"),
+            "{manifest}"
+        );
+        assert!(manifest.contains("macroquad = \"0.4\""), "{manifest}");
+        let plain = cargo_manifest("demo", Path::new("/r"), Path::new("/v"), false);
+        assert!(!plain.contains("fabellum-video"), "{plain}");
+        assert!(!plain.contains("macroquad"), "{plain}");
+    }
+
+    #[test]
     fn manifest_escapes_windows_style_paths() {
-        let manifest = cargo_manifest("demo", Path::new(r"C:\games\runtime"));
+        let manifest = cargo_manifest(
+            "demo",
+            Path::new(r"C:\games\runtime"),
+            Path::new(r"C:\games\video"),
+            true,
+        );
         assert!(
             manifest.contains(r#"path = "C:\\games\\runtime""#),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains(r#"path = "C:\\games\\video""#),
             "{manifest}"
         );
     }

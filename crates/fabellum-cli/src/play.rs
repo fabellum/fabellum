@@ -13,8 +13,8 @@ use std::process::Command;
 /// # Errors
 ///
 /// Returns [`BuildError`] when the build fails or the game cannot be started.
-pub fn play(game_dir: &Path, release: bool) -> Result<i32, BuildError> {
-    build(game_dir, release)?;
+pub fn play(game_dir: &Path, release: bool, graphics: bool) -> Result<i32, BuildError> {
+    build(game_dir, release, graphics)?;
     let binary = project::binary(game_dir, release)?;
     let status = Command::new(&binary).status().map_err(|err| BuildError {
         message: format!("cannot start the game: {err}"),

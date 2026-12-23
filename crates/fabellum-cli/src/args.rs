@@ -10,10 +10,18 @@ use std::fmt;
 pub enum Command {
     /// `fabellum new <name>` — create a story project.
     New { name: String },
-    /// `fabellum build [path] [--release]` — transpile and compile a story.
-    Build { path: Option<String>, release: bool },
-    /// `fabellum run [path] [--release]` — build a story, then play it.
-    Run { path: Option<String>, release: bool },
+    /// `fabellum build [path] [--release] [--graphics]` — transpile and compile a story.
+    Build {
+        path: Option<String>,
+        release: bool,
+        graphics: bool,
+    },
+    /// `fabellum run [path] [--release] [--graphics]` — build a story, then play it.
+    Run {
+        path: Option<String>,
+        release: bool,
+        graphics: bool,
+    },
     /// `fabellum --version` / `fabellum -V`.
     Version,
     /// `fabellum help` / `--help` / `-h`.
@@ -54,6 +62,7 @@ Usage:
 
 Options:
   --release   Build an optimized binary (build and run only)
+  --graphics  Build a graphics game in a macroquad window (build and run only)
 ";
 
 /// Parses `args` (the command line without the program name).
@@ -84,20 +93,30 @@ fn parse_new(rest: &[String]) -> Result<Command, ArgsError> {
 }
 
 fn parse_project(command: &str, rest: &[String]) -> Result<Command, ArgsError> {
-    let (path, release) = parse_options(rest)?;
+    let (path, release, graphics) = parse_options(rest)?;
     if command == "build" {
-        Ok(Command::Build { path, release })
+        Ok(Command::Build {
+            path,
+            release,
+            graphics,
+        })
     } else {
-        Ok(Command::Run { path, release })
+        Ok(Command::Run {
+            path,
+            release,
+            graphics,
+        })
     }
 }
 
-fn parse_options(rest: &[String]) -> Result<(Option<String>, bool), ArgsError> {
+fn parse_options(rest: &[String]) -> Result<(Option<String>, bool, bool), ArgsError> {
     let mut path: Option<String> = None;
     let mut release = false;
+    let mut graphics = false;
     for arg in rest {
         match arg.as_str() {
             "--release" => release = true,
+            "--graphics" => graphics = true,
             other if other.starts_with('-') && other.len() > 1 => {
                 return Err(error(format!("unknown option '{other}'")));
             }
@@ -109,7 +128,7 @@ fn parse_options(rest: &[String]) -> Result<(Option<String>, bool), ArgsError> {
             }
         }
     }
-    Ok((path, release))
+    Ok((path, release, graphics))
 }
 
 #[cfg(test)]
@@ -144,7 +163,8 @@ mod tests {
             parse(&args(&["build"])).expect("valid"),
             Command::Build {
                 path: None,
-                release: false
+                release: false,
+                graphics: false
             }
         );
     }
@@ -155,14 +175,16 @@ mod tests {
             parse(&args(&["build", "game", "--release"])).expect("valid"),
             Command::Build {
                 path: Some("game".to_string()),
-                release: true
+                release: true,
+                graphics: false
             }
         );
         assert_eq!(
             parse(&args(&["build", "--release", "game"])).expect("valid"),
             Command::Build {
                 path: Some("game".to_string()),
-                release: true
+                release: true,
+                graphics: false
             }
         );
     }
@@ -173,7 +195,28 @@ mod tests {
             parse(&args(&["run", "game"])).expect("valid"),
             Command::Run {
                 path: Some("game".to_string()),
-                release: false
+                release: false,
+                graphics: false
+            }
+        );
+    }
+
+    #[test]
+    fn graphics_flag_selects_the_video_backend() {
+        assert_eq!(
+            parse(&args(&["build", "--graphics"])).expect("valid"),
+            Command::Build {
+                path: None,
+                release: false,
+                graphics: true
+            }
+        );
+        assert_eq!(
+            parse(&args(&["run", "game", "--graphics"])).expect("valid"),
+            Command::Run {
+                path: Some("game".to_string()),
+                release: false,
+                graphics: true
             }
         );
     }
@@ -207,7 +250,7 @@ mod tests {
 
     #[test]
     fn usage_covers_every_command() {
-        for word in ["new", "build", "run", "--version", "help"] {
+        for word in ["new", "build", "run", "--version", "help", "--graphics"] {
             assert!(USAGE.contains(word), "USAGE misses {word}");
         }
     }

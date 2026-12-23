@@ -152,6 +152,29 @@ fn version_and_help_succeed() {
 }
 
 #[test]
+fn graphics_build_produces_a_playable_game() {
+    // Fixed directory on purpose: no pid suffix and no cleanup, so the
+    // macroquad build cache under .fabellum survives across test runs and
+    // later runs stay incremental.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    scene street\n    narrator \"Hello, night.\"\n",
+    )
+    .expect("write story");
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+}
+
+#[test]
 fn the_fbl_alias_behaves_like_fabellum() {
     let scratch = Scratch::new("alias");
     let out = Command::new(env!("CARGO_BIN_EXE_fbl"))
