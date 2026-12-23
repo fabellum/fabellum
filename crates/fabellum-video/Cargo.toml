@@ -1,0 +1,16 @@
+[package]
+name = "fabellum-video"
+description = "macroquad graphics backend for Fabellum visual novels: windows, scenes, dialogue, menus"
+keywords = ["visual-novel", "game-engine", "graphics"]
+categories = ["game-engines", "rendering"]
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+fabellum-runtime = { path = "../fabellum-runtime" }
+macroquad = "0.4"
+
+[lints]
+workspace = true

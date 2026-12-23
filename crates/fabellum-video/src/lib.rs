@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! `fabellum-video`: the macroquad graphics backend for Fabellum stories.
+//!
+//! [`Gpu`] implements [`fabellum_runtime::render::Renderer`], so transpiled
+//! stories drive it through the same [`fabellum_runtime::game::Game`] the
+//! terminal uses. Generated graphics games enter through the re-exported
+//! [`quad_main`] attribute with [`window_conf`]:
+//!
+//! ```no_run
+//! use fabellum_video::window_conf;
+//!
+//! #[fabellum_video::quad_main(window_conf)]
+//! async fn main() {
+//!     let mut game = fabellum_runtime::game::Game::with_renderer(
+//!         fabellum_video::Gpu::new(),
+//!     );
+//!     game.begin("start");
+//! }
+//! ```
+//!
+//! # Smoke mode
+//!
+//! Setting `FBL_AUTOCLOSE` (to any value) turns on headless-ish smoke mode:
+//! dialogue auto-advances every ~20 frames, menus always pick option 0, and
+//! any wait exceeding 600 frames exits with code 1. End-to-end tests use it
+//! to validate graphics builds without a player.
+
+mod backdrop;
+mod gpu;
+mod menu;
+mod textbox;
+
+pub use crate::gpu::Gpu;
+pub use macroquad::main as quad_main;
+
+/// Window configuration for generated games: 960×600, titled "Fabellum".
+#[must_use]
+pub fn window_conf() -> macroquad::conf::Conf {
+    macroquad::conf::Conf {
+        miniquad_conf: macroquad::miniquad::conf::Conf {
+            window_width: 960,
+            window_height: 600,
+            window_title: "Fabellum".to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
