@@ -493,6 +493,19 @@ fn main() {
     }
 
     #[test]
+    fn emits_engine_calls_verbatim() {
+        let source = generate_source(
+            "label start:\n    $ unlock(\"gallery_art\")\n    if is_unlocked(\"gallery_art\"):\n        narrator \"seen\"\n    else:\n        narrator \"hidden\"\n",
+        );
+        assert!(source.contains("    unlock(\"gallery_art\");"), "{source}");
+        assert!(
+            source.contains("    if is_unlocked(\"gallery_art\") {"),
+            "{source}"
+        );
+        assert!(source.contains("    } else {"), "{source}");
+    }
+
+    #[test]
     fn generates_save_and_load() {
         let source = generate_source(
             "label start:\n    let trust = 0\n    save \"s1\"\n    trust += 5\n    load \"s1\"\n",

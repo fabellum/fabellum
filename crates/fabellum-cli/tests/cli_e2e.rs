@@ -870,6 +870,41 @@ fn the_save_overlay_loads_a_slot_and_warns_when_missing() {
 }
 
 #[test]
+fn achievements_persist_across_runs() {
+    let scratch = Scratch::new("achievements");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    \
+         $ unlock(\"first_visit\")\n    \
+         if is_unlocked(\"first_visit\"):\n        \
+         narrator \"gate-open\"\n    \
+         else:\n        \
+         narrator \"gate-shut\"\n    \
+         if is_unlocked(\"never-seen\"):\n        \
+         narrator \"never\"\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("gate-open"), "{played}");
+    assert!(!played.contains("gate-shut"), "{played}");
+    assert!(!played.contains("never"), "{played}");
+    let notes = stderr_text(&out);
+    assert!(notes.contains("fabellum: unlocked first_visit"), "{notes}");
+    assert!(scratch.path().join("demo/achievements.json").is_file());
+    // Second run: the store persists — the gate still opens, but the
+    // achievement is announced only once.
+    let again = run(scratch.path(), &["run", "demo"]);
+    assert!(again.status.success(), "{}", stderr_text(&again));
+    let played = stdout_text(&again);
+    assert!(played.contains("gate-open"), "{played}");
+    let notes = stderr_text(&again);
+    assert!(!notes.contains("fabellum: unlocked first_visit"), "{notes}");
+}
+
+#[test]
 fn the_fbl_alias_behaves_like_fabellum() {
     let scratch = Scratch::new("alias");
     let out = Command::new(env!("CARGO_BIN_EXE_fbl"))

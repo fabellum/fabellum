@@ -11,6 +11,7 @@
 //! stories run under [`block_on`]), while graphics renderers suspend between
 //! frames.
 
+pub mod achievements;
 pub mod exec;
 pub mod game;
 pub mod render;
@@ -20,6 +21,7 @@ pub use crate::exec::block_on;
 
 /// Items transpiled stories use without importing paths.
 pub mod prelude {
+    pub use crate::achievements::{is_unlocked, unlock};
     pub use crate::game::Game;
     pub use crate::render::{Renderer, Style, Transform};
 }
