@@ -146,6 +146,7 @@ name = "fabellum-video"
 version = "0.1.0"
 dependencies = [
  "fabellum-runtime",
+ "fontdue",
  "macroquad",
 ]
 

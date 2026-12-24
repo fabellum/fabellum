@@ -12,6 +12,16 @@ pub(crate) const SPRITE_HEIGHT: f32 = 380.0;
 pub(crate) const SPRITE_SLOT: f32 = 260.0;
 pub(crate) const TEXTBOX_HEIGHT: f32 = 150.0;
 
+/// Vertical distance between dialogue lines, at the base text size.
+pub(crate) const LINE_HEIGHT: f32 = 28.0;
+
+/// Margin from the textbox top to the top of the first ink, scaled by the
+/// style's size ratio.
+const INK_TOP: f32 = 6.0;
+
+/// Baseline-to-baseline distance from the speaker name to the first line.
+const SPEAKER_GAP: f32 = 30.0;
+
 /// Where and how one sprite is drawn.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Placement {
@@ -74,6 +84,26 @@ pub(crate) fn placement(
 #[must_use]
 pub(crate) fn textbox_top(screen_height: f32, yalign: Option<f32>) -> f32 {
     (screen_height - TEXTBOX_HEIGHT) * yalign.unwrap_or(1.0)
+}
+
+/// Baseline of the speaker name: its ink top sits `INK_TOP` below the
+/// textbox top. `ascent` is the font's ascent at the drawn size; `scale`
+/// is the style's size ratio and scales the margin with it.
+#[must_use]
+pub(crate) fn speaker_baseline(top: f32, ascent: f32, scale: f32) -> f32 {
+    top + INK_TOP * scale + ascent
+}
+
+/// Baseline of the first text line: below the speaker when there is one,
+/// otherwise where the speaker would sit.
+#[must_use]
+pub(crate) fn first_line_baseline(top: f32, has_speaker: bool, ascent: f32, scale: f32) -> f32 {
+    let speaker = speaker_baseline(top, ascent, scale);
+    if has_speaker {
+        speaker + SPEAKER_GAP * scale
+    } else {
+        speaker
+    }
 }
 
 #[cfg(test)]
@@ -167,5 +197,39 @@ mod tests {
         assert_eq!(textbox_top(600.0, Some(0.5)), 225.0);
         assert_eq!(textbox_top(600.0, Some(0.0)), 0.0);
         assert_eq!(textbox_top(600.0, Some(1.0)), 450.0);
+    }
+
+    #[test]
+    fn text_ink_stays_inside_the_textbox() {
+        // The old built-in font's ascent was 14.2 at 24px; DejaVu's is 22.3.
+        // With fixed offsets the speaker name stuck out 12px above the
+        // textbox. Baselines derive from font metrics instead: the ink top
+        // sits INK_TOP below the textbox top, whatever the font's ascent is.
+        let top = 450.0;
+        let ascent = 22.3;
+        let ink_top = speaker_baseline(top, ascent, 1.0) - ascent;
+        assert!((ink_top - (top + 6.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn four_dialogue_lines_with_a_speaker_fit_in_the_textbox() {
+        let top = 450.0;
+        let (ascent, descent) = (22.3, 5.7); // DejaVu Sans at 24px
+        let mut base = first_line_baseline(top, true, ascent, 1.0);
+        for _ in 0..4 {
+            assert!(
+                base + descent <= top + TEXTBOX_HEIGHT,
+                "the line's ink overflows the textbox bottom"
+            );
+            base += LINE_HEIGHT;
+        }
+    }
+
+    #[test]
+    fn margins_scale_with_the_text_size() {
+        let top = 450.0;
+        let ascent = 22.3;
+        let half = speaker_baseline(top, ascent / 2.0, 0.5);
+        assert!((half - (top + 3.0 + ascent / 2.0)).abs() < 0.01);
     }
 }

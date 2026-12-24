@@ -11,12 +11,14 @@ use macroquad::color::colors::BLACK;
 use macroquad::input::{
     KeyCode, MouseButton, is_key_pressed, is_mouse_button_pressed, mouse_position,
 };
+use macroquad::text::{Font, load_ttf_font_from_bytes};
 use macroquad::texture::Texture2D;
 use macroquad::window::{next_frame, screen_height};
 
 use crate::assets::{TextureBook, character_candidates, scene_candidates};
 use crate::audio::{MusicChannel, SoundBook};
 use crate::backdrop::scene_color;
+use crate::font::FONT_BYTES;
 use crate::menu::row_at;
 use crate::transition::{Transition, TransitionState, play_transition, resolve_transition};
 
@@ -61,11 +63,17 @@ pub struct Gpu {
     frames: u64,
     autoclose: bool,
     style: Style,
+    font: Font,
 }
 
 impl Gpu {
     /// Creates a backend with an empty stage; `FBL_AUTOCLOSE` enables smoke
     /// mode (waits auto-advance, menus pick option 0, long waits exit 1).
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a macroquad context: the bundled font loads through
+    /// the GPU context, so this must run inside a `#[quad_main]` program.
     #[must_use]
     pub fn new() -> Self {
         let autoclose = std::env::var_os("FBL_AUTOCLOSE").is_some();
@@ -84,6 +92,7 @@ impl Gpu {
             frames: 0,
             autoclose,
             style: Style::default(),
+            font: load_ttf_font_from_bytes(FONT_BYTES).expect("the bundled font loads"),
         }
     }
 

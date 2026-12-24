@@ -4,27 +4,57 @@
 //! Frame painting for the GPU backend: backdrop, sprites, menu, and the
 //! dialogue text box. The async driving lives in [`super::Gpu`].
 
+use std::str::FromStr;
+
 use macroquad::color::Color;
 use macroquad::color::colors::{WHITE, YELLOW};
 use macroquad::math::vec2;
 use macroquad::shapes::draw_rectangle;
-use macroquad::text::draw_text;
+use macroquad::text::{TextParams, draw_text_ex};
 use macroquad::texture::{DrawTextureParams, draw_texture_ex};
 use macroquad::window::{clear_background, screen_height, screen_width};
 
 use crate::backdrop::placeholder_color;
-use crate::layout::{SPRITE_SLOT, TEXTBOX_HEIGHT, placement, textbox_top};
-use crate::menu::{ROW_HEIGHT, top_of};
+use crate::font::metrics;
+use crate::layout::{
+    LINE_HEIGHT, SPRITE_SLOT, TEXTBOX_HEIGHT, first_line_baseline, placement, speaker_baseline,
+    textbox_top,
+};
+use crate::menu::{ROW_HEIGHT, baseline_in_row, top_of};
 use crate::textbox::wrap_text;
 
 use super::Gpu;
 
 const CHAR_WIDTH: f32 = 12.0;
-const LINE_HEIGHT: f32 = 28.0;
 /// The dialogue text size the layout is tuned for; `style size` scales it.
 const TEXT_SIZE: f32 = 24.0;
+/// The menu prompt size.
+const MENU_TEXT_SIZE: f32 = 28.0;
+
+/// macroquad's `TextParams` wants the font size as `u16`, while `style size`
+/// is an `f32` and workspace pedantic forbids `as` casts — so convert through
+/// the rounded decimal string. Sizes that cannot be represented (negative,
+/// NaN, past `u16::MAX`) become 0; the old `as` cast wrapped them to garbage.
+fn font_size(size: f32) -> u16 {
+    u16::from_str(&format!("{size:.0}")).unwrap_or(0)
+}
 
 impl Gpu {
+    /// Draws `text` with the bundled font; `y` is the text's baseline.
+    fn draw_line(&self, text: &str, x: f32, y: f32, size: f32, color: Color) {
+        draw_text_ex(
+            text,
+            x,
+            y,
+            TextParams {
+                font: Some(&self.font),
+                font_size: font_size(size),
+                color,
+                ..Default::default()
+            },
+        );
+    }
+
     pub(super) fn draw(&self) {
         clear_background(self.bg);
         if let Some(state) = &self.transition {
@@ -68,7 +98,7 @@ impl Gpu {
                     None => sprite.name.clone(),
                 };
                 let tint = Color::new(1.0, 1.0, 1.0, placed.alpha);
-                draw_text(&label, placed.x, placed.y - 10.0, 20.0, tint);
+                self.draw_line(&label, placed.x, placed.y - 10.0, 20.0, tint);
             }
             row_x += SPRITE_SLOT;
         }
@@ -78,15 +108,20 @@ impl Gpu {
         if self.menu.is_empty() {
             return;
         }
-        let mut y = top_of(screen_height()) + 15.0;
+        // Walk rows in `f32` space (std has no float→integer conversion),
+        // centering each prompt's ink band in its hit-test row so the hover
+        // highlight matches what the player sees.
+        let (ascent, descent) = metrics(MENU_TEXT_SIZE);
+        let mut row_top = top_of(screen_height());
         for (index, prompt) in self.menu.iter().enumerate() {
             let color = if self.hover == Some(index) {
                 YELLOW
             } else {
                 WHITE
             };
-            draw_text(prompt, 40.0, y, 28.0, color);
-            y += ROW_HEIGHT;
+            let baseline = baseline_in_row(row_top, ROW_HEIGHT, ascent, descent);
+            self.draw_line(prompt, 40.0, baseline, MENU_TEXT_SIZE, color);
+            row_top += ROW_HEIGHT;
         }
     }
 
@@ -107,12 +142,17 @@ impl Gpu {
         let char_width = CHAR_WIDTH * scale;
         let line_height = LINE_HEIGHT * scale;
         let text_size = TEXT_SIZE * scale;
-        if !self.speaker.is_empty() {
+        // Baselines derive from the font's own metrics at the drawn size, so
+        // the ink stays inside the textbox whatever ascent the font has.
+        let (ascent, _descent) = metrics(text_size);
+        let has_speaker = !self.speaker.is_empty();
+        if has_speaker {
             let tint = self
                 .style
                 .speaker
                 .map_or(YELLOW, |rgb| Color::new(rgb[0], rgb[1], rgb[2], 1.0));
-            draw_text(&self.speaker, 40.0, top + 10.0, text_size, tint);
+            let baseline = speaker_baseline(top, ascent, scale);
+            self.draw_line(&self.speaker, 40.0, baseline, text_size, tint);
         }
         // How many characters fit: walk the usable width in whole character
         // slots (std has no float→integer conversion to divide by instead).
@@ -124,17 +164,13 @@ impl Gpu {
             max_chars += 1;
         }
         let lines = wrap_text(&self.text, max_chars);
-        let mut base = if self.speaker.is_empty() {
-            top + 20.0
-        } else {
-            top + 50.0
-        };
+        let mut base = first_line_baseline(top, has_speaker, ascent, scale);
         let tint = self
             .style
             .color
             .map_or(WHITE, |rgb| Color::new(rgb[0], rgb[1], rgb[2], 1.0));
         for line in &lines {
-            draw_text(line, 40.0, base, text_size, tint);
+            self.draw_line(line, 40.0, base, text_size, tint);
             base += line_height;
         }
     }

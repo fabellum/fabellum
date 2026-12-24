@@ -33,6 +33,7 @@
 mod assets;
 mod audio;
 mod backdrop;
+mod font;
 mod gpu;
 mod layout;
 mod menu;
