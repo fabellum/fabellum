@@ -307,6 +307,23 @@ fn an_imported_script_with_default_and_define_builds_and_runs() {
 }
 
 #[test]
+fn a_float_story_builds_and_runs() {
+    let scratch = Scratch::new("float-story");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "let rate: float = 2\nlet score = 0.0\nlabel start:\n    $ rate += 1\n    $ score += 0.5\n    if rate > 2.5:\n        narrator \"rate is high\"\n    if score > 1.0:\n        narrator \"score passed one\"\n    else:\n        narrator \"score is low\"\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("rate is high"), "{played}");
+    assert!(played.contains("score is low"), "{played}");
+    assert!(!played.contains("score passed one"), "{played}");
+}
+
+#[test]
 fn build_without_a_story_fails_cleanly() {
     let scratch = Scratch::new("nostory");
     std::fs::create_dir(scratch.path().join("empty")).expect("create empty dir");

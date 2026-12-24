@@ -87,7 +87,7 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
             Statement::Let { name, value, .. } => inits.push(format!(
                 "    story.{} = {};",
                 rust_ident(name),
-                expr::rust_standalone(value)?
+                expr::rust_write(&vars, name, value)?
             )),
             _ => return Err(error("statement outside a label is not supported")),
         }
@@ -464,7 +464,7 @@ fn main() {
         assert!(source.contains("mixed: f64,"));
         assert!(source.contains("negated: bool,"));
         assert!(source.contains("story.calc = story.ok && (story.ratio > 1.0);"));
-        assert!(source.contains("story.mixed = 5 + 2.5;"));
+        assert!(source.contains("story.mixed = 5.0 + 2.5;"));
         assert!(source.contains("story.negated = !story.ok;"));
         assert!(source.contains("story.ratio = 2.0;"));
     }
@@ -473,7 +473,50 @@ fn main() {
     fn emits_annotated_int_literal_as_float_field() {
         let source = generate_source("label start:\n    let x: float = 5\n");
         assert!(source.contains("x: f64,"));
-        assert!(source.contains("story.x = 5;"));
+        assert!(source.contains("story.x = 5.0;"));
+    }
+
+    #[test]
+    fn casts_int_expressions_written_to_float_fields() {
+        let source = generate_source("label start:\n    let x: float = 5 + 2\n");
+        assert!(source.contains("story.x = (5 + 2) as f64;"));
+    }
+
+    #[test]
+    fn coerces_mixed_float_literals() {
+        // Rust has no mixed numeric arithmetic: `5 + 2.5` must emit `5.0 + 2.5`.
+        let source = generate_source("label start:\n    let x: float = 5 + 2.5\n");
+        assert!(source.contains("story.x = 5.0 + 2.5;"));
+    }
+
+    #[test]
+    fn coerces_int_assignments_to_float_fields() {
+        let source =
+            generate_source("label start:\n    let x: float = 0\n    x += 1\n    x = x + 2\n");
+        assert!(source.contains("story.x = 0.0;"));
+        assert!(source.contains("story.x += 1.0;"));
+        assert!(source.contains("story.x = story.x + 2.0;"));
+    }
+
+    #[test]
+    fn casts_int_variables_in_mixed_arithmetic() {
+        let source = generate_source("label start:\n    let n = 3\n    let x: float = n + 0.5\n");
+        assert!(source.contains("story.x = story.n as f64 + 0.5;"));
+    }
+
+    #[test]
+    fn coerces_int_operands_in_comparisons() {
+        let source = generate_source(
+            "label start:\n    let rate = 2.5\n    if rate > 2:\n        narrator \"high\"\n",
+        );
+        assert!(source.contains("if story.rate > 2.0 {"));
+    }
+
+    #[test]
+    fn emits_annotated_top_level_float_literal_as_promoted_init() {
+        let source = generate_source("let rate: float = 2\nlabel start:\n    narrator \"hi\"\n");
+        assert!(source.contains("rate: f64,"));
+        assert!(source.contains("story.rate = 2.0;"));
     }
 
     #[test]

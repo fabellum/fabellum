@@ -7,7 +7,7 @@ use super::{CodegenError, error};
 use crate::ast::{BinOp, Expr, Program, Statement, Type, UnaryOp};
 
 /// The Rust type a `.fbl` variable maps to.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RustType {
     Int,
     Float,
@@ -85,7 +85,15 @@ fn rust_type(ty: Type) -> RustType {
     }
 }
 
-fn infer_expr(expr: &Expr, vars: &[(String, RustType)]) -> Option<RustType> {
+/// The inferred type of the declared variable `name`, when present.
+pub(super) fn var_type(vars: &[(String, RustType)], name: &str) -> Option<RustType> {
+    vars.iter()
+        .find(|(known, _)| known == name)
+        .map(|(_, ty)| *ty)
+}
+
+/// Infers the type of `expr` against the known variables, when determinable.
+pub(super) fn infer_expr(expr: &Expr, vars: &[(String, RustType)]) -> Option<RustType> {
     match expr {
         Expr::Int(_) => Some(RustType::Int),
         Expr::Float(_) => Some(RustType::Float),

@@ -3,7 +3,7 @@
 
 //! Statement emission: one `.fbl` statement → Rust lines.
 
-use super::expr::{rust_standalone, rust_string};
+use super::expr::{rust_standalone, rust_string, rust_write};
 use super::render;
 use super::{CodegenError, error, line, rust_ident, save, ty};
 use crate::ast::{AssignOp, Branch, Choice, Expr, Statement};
@@ -184,7 +184,7 @@ fn generate_statement(
                     "{}story.{} = {};",
                     pad,
                     rust_ident(name),
-                    rust_standalone(value)?
+                    rust_write(ctx.vars, name, value)?
                 ),
             );
         }
@@ -195,12 +195,12 @@ fn generate_statement(
                 &format!(
                     "{pad}story.{} {operator} {};",
                     rust_ident(name),
-                    rust_standalone(value)?
+                    rust_write(ctx.vars, name, value)?
                 ),
             );
         }
         Statement::Expr { expr } => {
-            line(out, &format!("{pad}{};", rust_standalone(expr)?));
+            line(out, &format!("{pad}{};", rust_standalone(expr, ctx.vars)?));
         }
         Statement::If {
             branches,
@@ -236,7 +236,10 @@ fn generate_if(
         };
         line(
             out,
-            &format!("{head} {} {{", rust_standalone(&branch.condition)?),
+            &format!(
+                "{head} {} {{",
+                rust_standalone(&branch.condition, ctx.vars)?
+            ),
         );
         generate_block(out, &branch.body, depth + 1, ctx)?;
     }
