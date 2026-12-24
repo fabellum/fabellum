@@ -118,11 +118,16 @@ name = "fabellum-cli"
 version = "0.1.0"
 dependencies = [
  "fabellum-compiler",
+ "fabellum-import",
  "png 0.18.1",
 ]
 
 [[package]]
 name = "fabellum-compiler"
+version = "0.1.0"
+
+[[package]]
+name = "fabellum-import"
 version = "0.1.0"
 
 [[package]]

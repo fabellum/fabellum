@@ -19,6 +19,7 @@ path = "src/bin/fbl.rs"
 
 [dependencies]
 fabellum-compiler = { path = "../fabellum-compiler" }
+fabellum-import = { path = "../fabellum-import" }
 
 [lints]
 workspace = true

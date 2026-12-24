@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Importer from Ren'Py scripts (`.rpy`) to Fabellum Script (`.fbl`).
+//!
+//! [`import`] maps the Ren'Py constructions that have a Fabellum equivalent
+//! (see spec §8) and reports everything else: project configuration
+//! (`define`, `image`, `python`, ...) is skipped with a warning, while
+//! statements the importer cannot represent are errors with line numbers.
+
+mod map;
+mod scan;
+mod text;
+
+/// One problem found in a Ren'Py script, anchored at a 1-based line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// 1-based line the diagnostic points at.
+    pub line: usize,
+    /// Human-readable explanation.
+    pub message: String,
+}
+
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+/// A successful import: the `.fbl` script plus non-fatal warnings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import {
+    /// The converted Fabellum Script.
+    pub script: String,
+    /// Skipped constructs and dropped details, in source order.
+    pub warnings: Vec<Diagnostic>,
+}
+
+/// Converts a Ren'Py script to Fabellum Script.
+///
+/// # Errors
+///
+/// Returns every diagnostic for statements the importer cannot represent;
+/// the caller decides whether to abort (the CLI does).
+pub fn import(source: &str) -> Result<Import, Vec<Diagnostic>> {
+    let lines = scan::scan(source);
+    let (out, warnings, errors) = map::map(&lines);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let script = if out.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", out.join("\n"))
+    };
+    Ok(Import { script, warnings })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Import, import};
+
+    fn imported(source: &str) -> Import {
+        import(source).expect("import succeeds")
+    }
+
+    #[test]
+    fn converts_core_statements() {
+        let source = "\
+label start:
+    scene bg street at dusk with dissolve
+    show mei happy
+    mei \"You're late.\"
+    \"The rain hadn't stopped.\"
+    play music \"theme.ogg\"
+    stop music
+    play sound \"click.ogg\"
+    $ trust += 1
+    if trust > 3:
+        mei \"I trust you.\"
+    menu:
+        \"Open the letter.\":
+            jump letter
+        \"Ask.\":
+            call ask
+            return
+label letter:
+    narrator \"Done.\"
+    return
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+label start:
+    scene street at dusk with dissolve
+    show mei happy
+    mei \"You're late.\"
+    narrator \"The rain hadn't stopped.\"
+    music \"theme.ogg\"
+    music stop
+    sound \"click.ogg\"
+    $ trust += 1
+    if trust > 3:
+        mei \"I trust you.\"
+    menu:
+        \"Open the letter.\":
+            jump letter
+        \"Ask.\":
+            call ask
+            return
+label letter:
+    narrator \"Done.\"
+    return
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn dialogue_with_an_expression_shows_the_sprite() {
+        let result = imported("label start:\n    mei happy \"Hi.\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show mei happy\n    mei \"Hi.\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn project_config_is_skipped_with_warnings() {
+        let source = "\
+define e = Character(\"Eileen\")
+image bg street = \"bg.png\"
+transform blink:
+    alpha 0.5
+init python:
+    trust = 0
+label start:
+    e \"Hello.\"
+";
+        let result = imported(source);
+        assert_eq!(result.script, "label start:\n    e \"Hello.\"\n");
+        let messages: Vec<&str> = result
+            .warnings
+            .iter()
+            .map(|warning| warning.message.as_str())
+            .collect();
+        assert!(
+            messages.iter().any(|m| m.contains("define")),
+            "{messages:?}"
+        );
+        assert!(messages.iter().any(|m| m.contains("image")), "{messages:?}");
+        assert!(
+            messages.iter().any(|m| m.contains("transform")),
+            "{messages:?}"
+        );
+        assert!(
+            messages.iter().any(|m| m.contains("python")),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn unknown_statements_are_errors_with_line_numbers() {
+        let errors = import("label start:\n    window hide\n").expect_err("fails");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].line, 2);
+        assert!(errors[0].message.contains("window"), "{}", errors[0]);
+    }
+
+    #[test]
+    fn menu_choice_conditions_are_dropped_with_a_warning() {
+        let result = imported(
+            "label start:\n    menu:\n        \"Go\" if trust > 1:\n            jump go\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"Go\":\n            jump go\n"
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("condition")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn audio_extras_and_stop_sound_are_skipped() {
+        let result = imported(
+            "label start:\n    play music \"a.ogg\" fadein 1\n    stop sound\n    queue music \"b.ogg\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    music \"a.ogg\"\n");
+        assert_eq!(result.warnings.len(), 3, "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn hide_drops_transition_extras_with_a_warning() {
+        let result = imported("label start:\n    hide mei dissolve\n");
+        assert_eq!(result.script, "label start:\n    hide mei\n");
+        assert!(!result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn tabs_become_spaces_and_comments_disappear() {
+        let result = imported("label start:\n\t# a comment\n\tmei \"Hi.\"\n");
+        assert_eq!(result.script, "label start:\n    mei \"Hi.\"\n");
+    }
+
+    #[test]
+    fn the_first_dollar_assignment_declares_the_variable() {
+        let result = imported("label start:\n    $ trust = 0\n    $ trust = 5\n    $ trust += 1\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    let trust = 0\n    $ trust = 5\n    $ trust += 1\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn dollar_calls_stay_verbatim_and_expression_assignments_declare() {
+        let result = imported("label start:\n    $ random()\n    $ score = base + 1\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    $ random()\n    let score = base + 1\n"
+        );
+    }
+}

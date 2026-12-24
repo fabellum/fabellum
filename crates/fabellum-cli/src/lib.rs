@@ -8,6 +8,7 @@
 
 pub mod args;
 pub mod build;
+pub mod import;
 pub mod play;
 pub mod project;
 
@@ -71,6 +72,27 @@ pub fn execute(argv: &[String]) -> i32 {
                 Ok(code) => code,
                 Err(err) => {
                     eprintln!("error: {}", err.message);
+                    1
+                }
+            }
+        }
+        Ok(args::Command::Import { source, output }) => {
+            let source = Path::new(&source);
+            let output = output.as_deref().map(Path::new);
+            match import::run(source, output) {
+                Ok(imported) => {
+                    for warning in &imported.warnings {
+                        eprintln!("warning: {warning}");
+                    }
+                    println!(
+                        "Imported {} → {}.",
+                        source.display(),
+                        imported.output.display()
+                    );
+                    0
+                }
+                Err(err) => {
+                    eprintln!("error: {err}");
                     1
                 }
             }

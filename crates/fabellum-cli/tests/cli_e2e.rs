@@ -217,6 +217,53 @@ fn saves_and_loads_a_checkpoint() {
 }
 
 #[test]
+fn import_converts_a_renpy_script() {
+    let scratch = Scratch::new("import");
+    std::fs::write(
+        scratch.path().join("game.rpy"),
+        "define e = Character(\"Eileen\")\nlabel start:\n    scene bg street\n    e \"Hello.\"\n    $ trust = 0\n    menu:\n        \"Talk\":\n            jump finish\nlabel finish:\n    narrator \"the end\"\n    return\n",
+    )
+    .expect("write rpy");
+    let out = run(scratch.path(), &["import", "game.rpy"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let script = std::fs::read_to_string(scratch.path().join("game.fbl")).expect("read fbl");
+    assert_eq!(
+        script,
+        "label start:\n    scene street\n    e \"Hello.\"\n    let trust = 0\n    menu:\n        \"Talk\":\n            jump finish\nlabel finish:\n    narrator \"the end\"\n    return\n"
+    );
+    let notes = stderr_text(&out);
+    assert!(notes.contains("define"), "{notes}");
+    assert!(
+        stdout_text(&out).contains("Imported"),
+        "{}",
+        stdout_text(&out)
+    );
+}
+
+#[test]
+fn an_imported_script_builds_and_runs() {
+    let scratch = Scratch::new("import-build");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("game.rpy"),
+        "label start:\n    scene bg street\n    narrator \"opening\"\n    $ trust = 0\n    jump finish\nlabel finish:\n    narrator \"the end\"\n    return\n",
+    )
+    .expect("write rpy");
+    assert!(
+        run(scratch.path(), &["import", "game.rpy"])
+            .status
+            .success()
+    );
+    let script = std::fs::read_to_string(scratch.path().join("game.fbl")).expect("read fbl");
+    std::fs::write(scratch.path().join("demo/story.fbl"), &script).expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("opening"), "{played}");
+    assert!(played.contains("the end"), "{played}");
+}
+
+#[test]
 fn build_without_a_story_fails_cleanly() {
     let scratch = Scratch::new("nostory");
     std::fs::create_dir(scratch.path().join("empty")).expect("create empty dir");

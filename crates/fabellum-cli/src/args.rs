@@ -22,6 +22,11 @@ pub enum Command {
         release: bool,
         graphics: bool,
     },
+    /// `fabellum import <source.rpy> [dest.fbl]` — convert a Ren'Py script.
+    Import {
+        source: String,
+        output: Option<String>,
+    },
     /// `fabellum --version` / `fabellum -V`.
     Version,
     /// `fabellum help` / `--help` / `-h`.
@@ -57,6 +62,7 @@ Usage:
   fabellum new <name>    Create a new story project named <name>
   fabellum build [path]  Compile the story in [path] (default: current dir)
   fabellum run [path]    Build and play the story in [path] (default: current dir)
+  fabellum import <src>  Convert a Ren'Py script [src.rpy] to Fabellum Script
   fabellum --version     Print the CLI version
   fabellum help          Print this message
 
@@ -79,6 +85,7 @@ pub fn parse(args: &[String]) -> Result<Command, ArgsError> {
         [command, rest @ ..] => match command.as_str() {
             "new" => parse_new(rest),
             "build" | "run" => parse_project(command, rest),
+            "import" => parse_import(rest),
             other => Err(error(format!("unknown command '{other}'"))),
         },
     }
@@ -89,6 +96,30 @@ fn parse_new(rest: &[String]) -> Result<Command, ArgsError> {
         [name] => Ok(Command::New { name: name.clone() }),
         [] => Err(error("new requires a project name")),
         _ => Err(error("new takes exactly one project name")),
+    }
+}
+
+fn parse_import(rest: &[String]) -> Result<Command, ArgsError> {
+    let mut positional = Vec::new();
+    for arg in rest {
+        if arg.starts_with('-') && arg.len() > 1 {
+            return Err(error(format!("unknown option '{arg}'")));
+        }
+        positional.push(arg.clone());
+    }
+    match positional.as_slice() {
+        [source] => Ok(Command::Import {
+            source: source.clone(),
+            output: None,
+        }),
+        [source, output] => Ok(Command::Import {
+            source: source.clone(),
+            output: Some(output.clone()),
+        }),
+        [] => Err(error("import requires a Ren'Py script path")),
+        _ => Err(error(
+            "import takes a script path and an optional output path",
+        )),
     }
 }
 
@@ -249,8 +280,36 @@ mod tests {
     }
 
     #[test]
+    fn import_takes_a_source_and_optional_output() {
+        assert_eq!(
+            parse(&args(&["import", "game.rpy"])).expect("valid"),
+            Command::Import {
+                source: "game.rpy".to_string(),
+                output: None,
+            }
+        );
+        assert_eq!(
+            parse(&args(&["import", "game.rpy", "out.fbl"])).expect("valid"),
+            Command::Import {
+                source: "game.rpy".to_string(),
+                output: Some("out.fbl".to_string()),
+            }
+        );
+        assert!(parse(&args(&["import"])).is_err());
+        assert!(parse(&args(&["import", "a", "b", "c"])).is_err());
+    }
+
+    #[test]
     fn usage_covers_every_command() {
-        for word in ["new", "build", "run", "--version", "help", "--graphics"] {
+        for word in [
+            "new",
+            "build",
+            "run",
+            "import",
+            "--version",
+            "help",
+            "--graphics",
+        ] {
             assert!(USAGE.contains(word), "USAGE misses {word}");
         }
     }

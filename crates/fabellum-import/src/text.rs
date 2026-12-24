@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Small pure helpers for splitting and inspecting Ren'Py source lines.
+
+/// Splits a line into its first word (without a trailing colon) and the rest.
+pub(super) fn split_first_word(text: &str) -> (&str, &str) {
+    let (head, tail) = match text.find(char::is_whitespace) {
+        Some(index) => (&text[..index], text[index..].trim()),
+        None => (text, ""),
+    };
+    (head.strip_suffix(':').unwrap_or(head), tail)
+}
+
+/// Finds the first string literal, returning it with its quotes and the byte
+/// range that follows it. Backslash escapes are skipped.
+pub(super) fn find_string_span(text: &str) -> Option<(&str, usize, usize)> {
+    let start = text.find(['"', '\''])?;
+    let quote = text.as_bytes()[start];
+    let bytes = text.as_bytes();
+    let mut index = start + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            c if c == quote => return Some((&text[start..=index], start, index + 1)),
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// True when `text` opens with an identifier character, i.e. it is dialogue
+/// rather than a string literal or a reserved keyword.
+pub(super) fn is_ident_start(text: &str) -> bool {
+    text.chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+}
+
+/// True when `name` is a plausible label or variable name.
+pub(super) fn is_label_name(name: &str) -> bool {
+    name.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// If `text` (everything after a `$`) is a plain `name = rhs` assignment — not
+/// a comparison (`==`) or a compound operator (`+=`, `-=`, …) — returns the
+/// variable name and the right-hand side.
+pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
+    let mut chars = text.char_indices().peekable();
+    let (start, first) = chars.next()?;
+    if !first.is_alphabetic() && first != '_' {
+        return None;
+    }
+    let mut end = start + first.len_utf8();
+    while let Some(&(index, c)) = chars.peek() {
+        if c.is_alphanumeric() || c == '_' {
+            end = index + c.len_utf8();
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    let name = &text[..end];
+    let rest = text[end..].trim_start();
+    if !rest.starts_with('=') || rest.starts_with("==") || rest.starts_with("=>") {
+        return None;
+    }
+    let rhs = rest[1..].trim();
+    if rhs.is_empty() {
+        return None;
+    }
+    Some((name.to_string(), rhs.to_string()))
+}
