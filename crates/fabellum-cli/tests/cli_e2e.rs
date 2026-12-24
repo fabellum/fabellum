@@ -474,6 +474,22 @@ fn a_story_with_styles_builds_in_graphics_mode() {
 }
 
 #[test]
+fn a_translated_story_runs_in_the_terminal() {
+    let scratch = Scratch::new("localization");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "table ru:\n    \"The end.\" = \"Конец.\"\nlabel start:\n    narrator \"The end.\"\n    language \"ru\"\n    narrator \"The end.\"\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("The end."), "{played}");
+    assert!(played.contains("Конец."), "{played}");
+}
+
+#[test]
 fn a_float_story_builds_and_runs() {
     let scratch = Scratch::new("float-story");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

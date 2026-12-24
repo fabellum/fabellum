@@ -75,6 +75,7 @@ fn statement_usage(stmt: &Statement) -> Usage {
         | Statement::Sound { .. }
         | Statement::Voice { .. }
         | Statement::Style { .. }
+        | Statement::Language { .. }
         | Statement::Jump { .. } => Usage {
             game: true,
             story: false,
@@ -130,6 +131,7 @@ fn statement_usage(stmt: &Statement) -> Usage {
         | Statement::Label { .. }
         | Statement::Image { .. }
         | Statement::Transform { .. }
+        | Statement::Table { .. }
         | Statement::Break
         | Statement::Continue => Usage {
             game: false,
@@ -266,6 +268,15 @@ fn generate_statement(
         }
         Statement::Transform { .. } => {
             return Err(error("transform definitions must be at the top level"));
+        }
+        Statement::Language { lang } => {
+            line(
+                out,
+                &format!("{pad}game.set_language({});", rust_string(lang)),
+            );
+        }
+        Statement::Table { .. } => {
+            return Err(error("translation tables must be at the top level"));
         }
     }
     Ok(())

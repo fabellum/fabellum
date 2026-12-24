@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Block-structured statements: `label`, `menu`, `transform`, `style`, and
-//! `if`/`elif`/`else`.
+//! Block-structured statements: `label`, `menu`, `transform`, `style`,
+//! `table`, and `if`/`elif`/`else`.
 
 use crate::ast::{Branch, Choice, Statement, StyleValue};
 use crate::lexer::Token;
@@ -98,6 +98,38 @@ impl Parser<'_> {
             }
             _ => Err(Self::error(format!("unknown style property `{name}`"))),
         }
+    }
+
+    /// Parses `table name:` followed by an indented block of
+    /// `"original" = "translation"` lines (spec §4.14).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed tables or duplicate entries.
+    pub(super) fn parse_table(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let name = self.expect_ident()?;
+        self.expect(&Token::Colon, "`:`")?;
+        let pairs = self.parse_indented_block(Self::parse_table_pair)?;
+        for (index, (key, _)) in pairs.iter().enumerate() {
+            if pairs[..index].iter().any(|(earlier, _)| earlier == key) {
+                return Err(Self::error(format!("duplicate table entry `{key}`")));
+            }
+        }
+        Ok(Statement::Table { name, pairs })
+    }
+
+    /// Parses one `"original" = "translation"` line inside a table block.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] when either side is not a string.
+    fn parse_table_pair(&mut self) -> Result<(String, String), ParseError> {
+        let key = self.expect_str()?;
+        self.expect(&Token::Assign, "`=`")?;
+        let value = self.expect_str()?;
+        self.end_statement()?;
+        Ok((key, value))
     }
 
     /// Consumes a numeric literal (integer or float) and returns it as `f64`,

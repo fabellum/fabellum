@@ -60,10 +60,10 @@ character names, and variable names follow this rule.
 
 ### 2.5 Keywords
 
-Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `narrator`,
-`music`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `while`,
-`break`, `continue`, `let`, `with`, `at`, `and`, `or`, `not`, `true`, `false`, `null`, `save`,
-`load`.
+Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `table`,
+`language`, `narrator`, `music`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`,
+`call`, `return`, `while`, `break`, `continue`, `let`, `with`, `at`, `and`, `or`, `not`,
+`true`, `false`, `null`, `save`, `load`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -389,6 +389,28 @@ A `while` whose condition never changes runs forever — as in Ren'Py, the scrip
 the condition or `break` out. `break` and `continue` outside a `while` are compile-time
 errors. `jump` and `call` inside a loop body work as usual: `jump` ends the loop and moves
 to the target label (§4.7).
+
+### 4.14 Localization
+
+A **translation table** maps original text to translated text. Tables are defined at the top
+level with `table NAME:` and an indented body of `"original" = "translation"` lines; the name
+is the language code (`ru`, `zh`, ...). Duplicate keys are a compile-time error.
+
+```fbl
+table ru:
+    "Wake up." = "Проснись."
+    "The end." = "Конец."
+
+label start:
+    language "ru"
+    narrator "Wake up."
+```
+
+`language "NAME"` is a positional statement: from that point on, every `narrator`, character
+line, and `menu` prompt is looked up in the active table; text without an entry passes through
+unchanged. Speaker names are not translated in v0.1. `language` may appear anywhere inside a
+label body and may be repeated to switch languages mid-story; `table` blocks, like `image` and
+`transform` definitions, are only valid at the top level.
 
 ## 5. Expressions
 

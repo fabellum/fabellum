@@ -123,6 +123,8 @@ impl Parser<'_> {
             Some(Token::Image) => self.parse_image(),
             Some(Token::Transform) => self.parse_transform(),
             Some(Token::Style) => self.parse_style(),
+            Some(Token::Table) => self.parse_table(),
+            Some(Token::Language) => self.parse_language(),
             Some(Token::Narrator) => self.parse_narrator(),
             Some(Token::Music) => self.parse_music(),
             Some(Token::Sound) => self.parse_sound(),
@@ -269,6 +271,18 @@ impl Parser<'_> {
         let path = self.expect_str()?;
         self.end_statement()?;
         Ok(Statement::Voice { path })
+    }
+
+    /// `language "name"` activates the translation table `name` (spec §4.14).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] when the language name is not a string.
+    fn parse_language(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let lang = self.expect_str()?;
+        self.end_statement()?;
+        Ok(Statement::Language { lang })
     }
 
     fn parse_jump(&mut self) -> Result<Statement, ParseError> {
@@ -637,6 +651,59 @@ mod tests {
     #[test]
     fn style_requires_a_colon() {
         assert_eq!(error("style dark\n"), "expected `:`");
+    }
+
+    #[test]
+    fn parses_table_block() {
+        assert_eq!(
+            ast("table ru:\n    \"Hi.\" = \"Привет.\"\n    \"Bye.\" = \"Пока.\"\n"),
+            vec![Statement::Table {
+                name: "ru".to_owned(),
+                pairs: vec![
+                    ("Hi.".to_owned(), "Привет.".to_owned()),
+                    ("Bye.".to_owned(), "Пока.".to_owned()),
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_language_statement() {
+        assert_eq!(
+            ast("label start:\n    language \"ru\"\n    narrator \"Hi.\"\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![
+                    Statement::Language {
+                        lang: "ru".to_owned(),
+                    },
+                    Statement::Narrator {
+                        text: "Hi.".to_owned(),
+                    },
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn table_rejects_duplicate_entry() {
+        assert_eq!(
+            error("table ru:\n    \"Hi.\" = \"A\"\n    \"Hi.\" = \"B\"\n"),
+            "duplicate table entry `Hi.`"
+        );
+    }
+
+    #[test]
+    fn table_requires_string_pairs() {
+        assert_eq!(error("table ru:\n    \"Hi.\" = 42\n"), "expected a string");
+    }
+
+    #[test]
+    fn language_requires_a_string() {
+        assert_eq!(
+            error("label start:\n    language ru\n"),
+            "expected a string"
+        );
     }
 
     #[test]

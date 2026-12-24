@@ -40,6 +40,16 @@ pub enum Statement {
         name: String,
         props: Vec<(String, StyleValue)>,
     },
+    /// `table name:` with an indented body of `"original" = "translation"`
+    /// lines — a translation table keyed by language (spec §4.14); only
+    /// valid at the top level.
+    Table {
+        name: String,
+        pairs: Vec<(String, String)>,
+    },
+    /// `language "name"` — activates the translation table `name` from this
+    /// statement onward (spec §4.14).
+    Language { lang: String },
     /// `music "track"` starts looping background music; `music stop` stops it.
     Music { track: Option<String> },
     /// `sound "path"` plays a one-shot sound effect.

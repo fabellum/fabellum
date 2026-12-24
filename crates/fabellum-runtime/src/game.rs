@@ -15,6 +15,8 @@ pub struct Game<R> {
     pending_label: Option<String>,
     images: Vec<(String, String)>,
     transforms: Vec<Transform>,
+    tables: Vec<(String, Vec<(String, String)>)>,
+    language: Option<String>,
     renderer: R,
 }
 
@@ -40,6 +42,8 @@ impl<R: Renderer> Game<R> {
             pending_label: None,
             images: Vec::new(),
             transforms: Vec::new(),
+            tables: Vec::new(),
+            language: None,
             renderer,
         }
     }
@@ -68,14 +72,17 @@ impl<R: Renderer> Game<R> {
         }
     }
 
-    /// Shows narration text.
+    /// Shows narration text, translated through the active table (spec §4.14).
     pub async fn narrator(&mut self, text: &str) {
-        self.renderer.narrate(text).await;
+        let translated = self.translate(text);
+        self.renderer.narrate(&translated).await;
     }
 
-    /// Shows one character's line.
+    /// Shows one character's line, translated through the active table.
+    /// Speaker names are not translated in v0.1.
     pub async fn say(&mut self, speaker: &str, text: &str) {
-        self.renderer.say(speaker, text).await;
+        let translated = self.translate(text);
+        self.renderer.say(speaker, &translated).await;
     }
 
     /// Registers the image `name` (a `show`/`scene` key such as `eileen happy`
@@ -91,6 +98,25 @@ impl<R: Renderer> Game<R> {
     pub fn define_transform(&mut self, transform: Transform) {
         self.transforms.retain(|known| known.name != transform.name);
         self.transforms.push(transform);
+    }
+
+    /// Registers the translation table `name` (spec §4.14); registering a name
+    /// again replaces its entries.
+    pub fn define_table(&mut self, name: &str, pairs: &[(&str, &str)]) {
+        self.tables.retain(|(known, _)| known != name);
+        self.tables.push((
+            name.to_string(),
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+        ));
+    }
+
+    /// Activates the translation table `name` from this point on; text is
+    /// rendered in that language until another table is activated.
+    pub fn set_language(&mut self, lang: &str) {
+        self.language = Some(lang.to_string());
     }
 
     /// Puts `character` on stage with an optional expression and transform
@@ -126,9 +152,15 @@ impl<R: Renderer> Game<R> {
         self.renderer.hide(character).await;
     }
 
-    /// Presents the menu and returns the player's choice index.
+    /// Presents the menu and returns the player's choice index; prompts are
+    /// translated through the active table.
     pub async fn menu(&mut self, prompts: &[&str]) -> usize {
-        self.renderer.choose(prompts).await
+        let translated: Vec<String> = prompts
+            .iter()
+            .map(|prompt| self.translate(prompt))
+            .collect();
+        let refs: Vec<&str> = translated.iter().map(String::as_str).collect();
+        self.renderer.choose(&refs).await
     }
 
     /// Starts looping background music at `track`.
@@ -188,6 +220,17 @@ impl<R: Renderer> Game<R> {
             return Some(path);
         }
         self.defined_path(base)
+    }
+
+    /// Looks `text` up in the active translation table; text without an entry
+    /// passes through unchanged. Returns an owned `String`: a borrowed return
+    /// would tie the `&self` borrow past the renderer call that follows.
+    fn translate(&self, text: &str) -> String {
+        self.language
+            .as_deref()
+            .and_then(|lang| self.tables.iter().rev().find(|(name, _)| name == lang))
+            .and_then(|(_, pairs)| pairs.iter().rev().find(|(key, _)| key == text))
+            .map_or_else(|| text.to_string(), |(_, value)| value.clone())
     }
 
     /// The path registered for `name`, when a definition exists.
@@ -598,6 +641,73 @@ mod tests {
                 Event::Show("mei".to_string(), None, None),
                 Event::Show("mei".to_string(), None, None),
             ]
+        );
+    }
+
+    #[test]
+    fn language_translates_narrator_and_say() {
+        let (mut game, events) = record(&[]);
+        game.define_table("ru", &[("Hi.", "Привет.")]);
+        game.set_language("ru");
+        block_on(async {
+            game.narrator("Hi.").await;
+            game.say("mei", "Hi.").await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                Event::Narrate("Привет.".to_string()),
+                Event::Say("mei".to_string(), "Привет.".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_without_language_passes_through() {
+        let (mut game, events) = record(&[]);
+        game.define_table("ru", &[("Hi.", "Привет.")]);
+        block_on(async {
+            game.narrator("Hi.").await;
+        });
+        assert_eq!(*events.borrow(), vec![Event::Narrate("Hi.".to_string())]);
+    }
+
+    #[test]
+    fn unknown_key_passes_through() {
+        let (mut game, events) = record(&[]);
+        game.define_table("ru", &[("Hi.", "Привет.")]);
+        game.set_language("ru");
+        block_on(async {
+            game.narrator("Bye.").await;
+        });
+        assert_eq!(*events.borrow(), vec![Event::Narrate("Bye.".to_string())]);
+    }
+
+    #[test]
+    fn redefining_a_table_replaces_it() {
+        let (mut game, events) = record(&[]);
+        game.define_table("ru", &[("Hi.", "Привет1.")]);
+        game.define_table("ru", &[("Hi.", "Привет2.")]);
+        game.set_language("ru");
+        block_on(async {
+            game.narrator("Hi.").await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![Event::Narrate("Привет2.".to_string())]
+        );
+    }
+
+    #[test]
+    fn menu_translates_prompts() {
+        let (mut game, events) = record(&[0]);
+        game.define_table("ru", &[("Go.", "Идти.")]);
+        game.set_language("ru");
+        let picked = block_on(game.menu(&["Go."]));
+        assert_eq!(picked, 0);
+        assert_eq!(
+            *events.borrow(),
+            vec![Event::Choose(vec!["Идти.".to_string()])]
         );
     }
 

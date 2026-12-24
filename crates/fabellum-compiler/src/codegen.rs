@@ -88,6 +88,7 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
     let mut inits: Vec<String> = Vec::new();
     let mut defines: Vec<String> = Vec::new();
     let mut transforms: Vec<String> = Vec::new();
+    let mut tables: Vec<String> = Vec::new();
     for stmt in program {
         match stmt {
             Statement::Label { name, body } => {
@@ -111,10 +112,24 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
                 "    game.define_transform({});",
                 transform_literal(name, props)
             )),
+            // Top-level `table` registers a translation table at startup.
+            Statement::Table { name, pairs } => tables.push(format!(
+                "    game.define_table({}, &[{}]);",
+                expr::rust_string(name),
+                table_pairs_literal(pairs)
+            )),
             _ => return Err(error("statement outside a label is not supported")),
         }
     }
-    generate_main(&mut out, flavor, program, &defines, &transforms, &inits);
+    generate_main(
+        &mut out,
+        flavor,
+        program,
+        &defines,
+        &transforms,
+        &tables,
+        &inits,
+    );
     Ok(out)
 }
 
@@ -124,6 +139,7 @@ fn generate_main(
     program: &Program,
     defines: &[String],
     transforms: &[String],
+    tables: &[String],
     inits: &[String],
 ) {
     match flavor {
@@ -136,6 +152,9 @@ fn generate_main(
             }
             for transform in transforms {
                 line(out, transform);
+            }
+            for table in tables {
+                line(out, table);
             }
             for init in inits {
                 line(out, init);
@@ -163,6 +182,9 @@ fn generate_main(
             }
             for transform in transforms {
                 line(out, transform);
+            }
+            for table in tables {
+                line(out, table);
             }
             for init in inits {
                 line(out, init);
@@ -214,6 +236,16 @@ fn transform_literal(name: &str, props: &[(String, f64)]) -> String {
     }
     literal.push_str(" ..Transform::default() }");
     literal
+}
+
+/// Emits the pair array for a `table` definition (spec §4.14):
+/// `("original", "translation")` tuples joined with commas.
+fn table_pairs_literal(pairs: &[(String, String)]) -> String {
+    pairs
+        .iter()
+        .map(|(key, value)| format!("({}, {})", expr::rust_string(key), expr::rust_string(value)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Emits the runtime literal for a `style` definition (spec §4.3c):
@@ -996,5 +1028,39 @@ label end:
             err.message,
             "transform definitions must be at the top level"
         );
+    }
+
+    #[test]
+    fn emits_define_table_calls() {
+        let source = generate_source(
+            "table ru:\n    \"Hi.\" = \"Привет.\"\nlabel start:\n    language \"ru\"\n    narrator \"Hi.\"\n",
+        );
+        assert!(
+            source.contains("game.define_table(\"ru\", &[(\"Hi.\", \"Привет.\")]);"),
+            "{source}"
+        );
+        assert!(source.contains("game.set_language(\"ru\");"), "{source}");
+    }
+
+    #[test]
+    fn emits_define_table_calls_in_graphics_main() {
+        let tokens =
+            tokenize("table ru:\n    \"Hi.\" = \"Привет.\"\nlabel start:\n    narrator \"Hi.\"\n")
+                .expect("valid source");
+        let program = parse(&tokens).expect("valid program");
+        let source = generate_with(&program, Flavor::Graphics).expect("generation succeeds");
+        assert!(
+            source.contains("game.define_table(\"ru\", &[(\"Hi.\", \"Привет.\")]);"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn rejects_table_inside_a_label() {
+        let tokens =
+            tokenize("label start:\n    table ru:\n        \"a\" = \"b\"\n").expect("valid source");
+        let program = parse(&tokens).expect("valid program");
+        let err = generate(&program).expect_err("table inside a label should fail generation");
+        assert_eq!(err.message, "translation tables must be at the top level");
     }
 }
