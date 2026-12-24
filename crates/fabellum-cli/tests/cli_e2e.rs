@@ -807,6 +807,69 @@ fn a_graphics_game_applies_transforms() {
 }
 
 #[test]
+fn the_save_overlay_loads_a_slot_and_warns_when_missing() {
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental. One build,
+    // two runs: the slot present, then removed.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-saveload");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    \
+         let trust = 0\n    \
+         narrator \"One.\"\n    \
+         return\n\
+         label two:\n    \
+         sound \"assets/audio/click.wav\"\n    \
+         narrator \"Two.\"\n",
+    )
+    .expect("write story");
+    write_wav(&dir.join("demo/assets/audio/click.wav"), 2_205);
+    std::fs::create_dir_all(dir.join("demo/saves")).expect("create saves dir");
+    std::fs::write(
+        dir.join("demo/saves/1.json"),
+        "{\"label\": \"two\", \"variables\": {\"trust\": 5}}",
+    )
+    .expect("write save slot");
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    // `FBL_SMOKE_LOAD` draws the overlay's screens on the first wait, then
+    // requests slot 1: the story must jump to the slot's label.
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_LOAD", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(played.contains("fabellum: loaded 1"), "{played}");
+    // The click.wav sound only exists in label `two`: its marker proves the
+    // jump happened instead of the story finishing at `start`.
+    assert!(
+        played.contains("loaded assets/audio/click.wav"),
+        "the story did not jump to the save's label: {played}"
+    );
+    // Remove the slot: the same run must warn and carry on without jumping.
+    std::fs::remove_file(dir.join("demo/saves/1.json")).expect("remove slot");
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_LOAD", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(played.contains("fabellum: no save 1"), "{played}");
+    assert!(
+        !played.contains("click.wav"),
+        "the story jumped without a save: {played}"
+    );
+}
+
+#[test]
 fn the_fbl_alias_behaves_like_fabellum() {
     let scratch = Scratch::new("alias");
     let out = Command::new(env!("CARGO_BIN_EXE_fbl"))
