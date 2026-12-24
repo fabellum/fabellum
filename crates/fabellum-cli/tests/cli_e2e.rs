@@ -172,6 +172,33 @@ fn a_story_with_audio_runs_in_the_terminal() {
 }
 
 #[test]
+fn image_definitions_override_the_conventional_lookup() {
+    let scratch = Scratch::new("image-defs");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "image street = \"art/street.png\"\n\
+         image eileen happy = \"art/happy.png\"\n\
+         label start:\n    \
+         scene street\n    \
+         show eileen happy\n    \
+         narrator \"Hello.\"\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(
+        played.contains("[scene: street = art/street.png]"),
+        "{played}"
+    );
+    assert!(
+        played.contains("[show eileen = art/happy.png (happy)]"),
+        "{played}"
+    );
+}
+
+#[test]
 fn saves_and_loads_a_checkpoint() {
     let scratch = Scratch::new("saves");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
@@ -542,6 +569,45 @@ fn run_plays_a_graphics_game_from_its_own_directory() {
     assert!(
         played.contains("loaded assets/scenes/street.png"),
         "the game did not run from its own directory: {played}"
+    );
+}
+
+#[test]
+fn a_graphics_game_loads_defined_images() {
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-defined");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "image street = \"art/street.png\"\n\
+         image mei happy = \"art/mei_happy.png\"\n\
+         label start:\n    \
+         scene street\n    \
+         show mei happy\n    \
+         narrator \"Hello.\"\n",
+    )
+    .expect("write story");
+    write_png(&dir.join("demo/art/street.png"), 64, 64, [30, 34, 66]);
+    write_png(&dir.join("demo/art/mei_happy.png"), 64, 64, [199, 60, 90]);
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(
+        played.contains("loaded art/street.png"),
+        "the defined backdrop was not picked up: {played}"
+    );
+    assert!(
+        played.contains("loaded art/mei_happy.png"),
+        "the defined sprite was not picked up: {played}"
     );
 }
 

@@ -160,6 +160,38 @@ impl Gpu {
         self.frames = 0;
     }
 
+    /// Makes the first loadable of `paths` the backdrop, falling back to
+    /// `color`, and plays `transition` from the previous backdrop.
+    async fn set_scene(&mut self, color: Color, paths: &[String], transition: Option<&str>) {
+        self.bg = color;
+        let next = self.textures.load(paths).await;
+        self.sprites.clear();
+        self.menu.clear();
+        self.hover = None;
+        let kind = resolve_transition(transition, self.autoclose);
+        if kind == Transition::None {
+            self.scene_texture = next;
+            self.pump(2).await;
+        } else {
+            let from = self.scene_texture.take();
+            self.scene_texture.clone_from(&next);
+            self.transition = Some(TransitionState::new(from, next, kind, TRANSITION_FRAMES));
+            play_transition(&mut self.transition).await;
+            self.frames = 0;
+        }
+    }
+
+    /// Puts `character` on stage with the first loadable of `paths`.
+    async fn place_sprite(&mut self, character: &str, paths: &[String], expression: Option<&str>) {
+        let texture = self.textures.load(paths).await;
+        self.sprites.push(Sprite {
+            name: character.to_string(),
+            expression: expression.map(str::to_string),
+            texture,
+        });
+        self.pump(8).await;
+    }
+
     fn draw(&self) {
         clear_background(self.bg);
         if let Some(state) = &self.transition {
@@ -270,35 +302,31 @@ impl Renderer for Gpu {
     }
 
     async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
-        self.bg = scene_color(image);
-        let next = self.textures.load(&scene_candidates(image, variant)).await;
-        self.sprites.clear();
-        self.menu.clear();
-        self.hover = None;
-        let kind = resolve_transition(transition, self.autoclose);
-        if kind == Transition::None {
-            self.scene_texture = next;
-            self.pump(2).await;
-        } else {
-            let from = self.scene_texture.take();
-            self.scene_texture.clone_from(&next);
-            self.transition = Some(TransitionState::new(from, next, kind, TRANSITION_FRAMES));
-            play_transition(&mut self.transition).await;
-            self.frames = 0;
-        }
+        self.set_scene(
+            scene_color(image),
+            &scene_candidates(image, variant),
+            transition,
+        )
+        .await;
     }
 
     async fn show(&mut self, character: &str, expression: Option<&str>) {
-        let texture = self
-            .textures
-            .load(&character_candidates(character, expression))
+        self.place_sprite(
+            character,
+            &character_candidates(character, expression),
+            expression,
+        )
+        .await;
+    }
+
+    async fn scene_defined(&mut self, name: &str, path: &str, transition: Option<&str>) {
+        self.set_scene(scene_color(name), &[path.to_string()], transition)
             .await;
-        self.sprites.push(Sprite {
-            name: character.to_string(),
-            expression: expression.map(str::to_string),
-            texture,
-        });
-        self.pump(8).await;
+    }
+
+    async fn show_defined(&mut self, character: &str, path: &str, expression: Option<&str>) {
+        self.place_sprite(character, &[path.to_string()], expression)
+            .await;
     }
 
     async fn hide(&mut self, character: &str) {

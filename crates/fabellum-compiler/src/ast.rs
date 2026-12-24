@@ -24,6 +24,9 @@ pub enum Statement {
     },
     /// `hide character`.
     Hide { character: String },
+    /// `image name [words...] = "path"` — an image definition registered at
+    /// startup; only valid at the top level.
+    Image { name: String, path: String },
     /// `music "track"` starts looping background music; `music stop` stops it.
     Music { track: Option<String> },
     /// `sound "path"` plays a one-shot sound effect.

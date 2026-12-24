@@ -117,7 +117,7 @@ fn statement_usage(stmt: &Statement) -> Usage {
             game: false,
             story: expr_uses_story(expr),
         },
-        Statement::Return | Statement::Label { .. } => Usage {
+        Statement::Return | Statement::Label { .. } | Statement::Image { .. } => Usage {
             game: false,
             story: false,
         },
@@ -215,6 +215,9 @@ fn generate_statement(
         Statement::Load { slot } => save::generate_load(out, &pad, ctx, slot),
         Statement::Label { .. } => {
             return Err(error("nested labels are not supported yet"));
+        }
+        Statement::Image { .. } => {
+            return Err(error("image definitions must be at the top level"));
         }
     }
     Ok(())

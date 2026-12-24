@@ -60,9 +60,9 @@ character names, and variable names follow this rule.
 
 ### 2.5 Keywords
 
-Reserved words: `label`, `scene`, `show`, `hide`, `narrator`, `music`, `sound`, `menu`, `if`,
-`elif`, `else`, `jump`, `call`, `return`, `let`, `with`, `at`, `and`, `or`, `not`, `true`,
-`false`, `null`, `save`, `load`.
+Reserved words: `label`, `scene`, `show`, `hide`, `image`, `narrator`, `music`, `sound`,
+`menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `let`, `with`, `at`, `and`, `or`,
+`not`, `true`, `false`, `null`, `save`, `load`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -118,6 +118,22 @@ hide <character>
 
 `show mei happy` displays character `mei` with expression `happy`; `hide mei` removes them.
 Sprites and expressions are resolved by the runtime; the spec fixes the syntax.
+
+### 4.3a `image`
+
+Defines an image: binds a name to an asset path. Definitions live at the top level of a file
+and are registered once, at startup.
+
+```fbl
+image street = "art/street.png"
+image eileen happy = "art/happy.png"
+```
+
+The name is one or more words joined with spaces, so it matches the lookup keys of `scene`
+(`<image> [at variant]`) and `show` (`<character> <expression>`). When a scene or sprite is
+shown, a definition is consulted first: the specific key (`street`, `eileen happy`) wins over
+the bare name; a miss falls back to the conventional asset lookup. Redefining a name replaces
+its path. The lookup itself is a `fabellum-runtime` concern — the spec fixes the syntax.
 
 ### 4.4 Character dialogue
 
@@ -324,6 +340,8 @@ Standard transition names in v0.1: `fade`, `dissolve`, `wipe`, `slide`, `none`. 
 
 - Each `label` becomes a Rust function (or a `match` arm keyed on story position).
 - `scene` / `show` / `hide` / dialogue / `narrator` become calls into `fabellum-runtime`.
+- Top-level `image` definitions (§4.3a) become `game.define_image(name, path)` calls at
+  startup, before the first label runs.
 - `menu` becomes code that presents the choices and branches (e.g. a `match` on the chosen index).
 - `if` / `elif` / `else` become Rust `if` / `else`.
 - Variables become typed Rust state (inferred types map to Rust types).
@@ -393,7 +411,7 @@ Known gaps (not in v0.1, by design):
   not a Python superset. Complex logic belongs in the engine API or (later) host integration.
 - Ren'Py is **dynamically typed**; `.fbl` is typed (inferred). Importing may require annotations
   or accepting inference.
-- `init` blocks, `image`/`transform` definitions, and styles are not in v0.1; they may return in
+- `init` blocks, `transform` definitions, and styles are not in v0.1; they may return in
   later versions or be handled by the importer.
 
 The `.rpy` importer (`fabellum import`) applies the mapping above; everything it cannot represent
@@ -402,7 +420,7 @@ is reported as a warning (skipped) or an error (with a line number).
 ## 9. Out of scope for v0.1
 
 Deferred to later versions: loops (`while`), voice, localization tables, a save/load UI,
-gallery/achievements, image and transform definitions, custom windows/styles,
+gallery/achievements, transform definitions, custom windows/styles,
 `init` blocks, and arbitrary code blocks. The core in §4–§6 is what v0.1
 guarantees.
 

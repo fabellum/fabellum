@@ -120,6 +120,7 @@ impl Parser<'_> {
             Some(Token::Scene) => self.parse_scene(),
             Some(Token::Show) => self.parse_show(),
             Some(Token::Hide) => self.parse_hide(),
+            Some(Token::Image) => self.parse_image(),
             Some(Token::Narrator) => self.parse_narrator(),
             Some(Token::Music) => self.parse_music(),
             Some(Token::Sound) => self.parse_sound(),
@@ -179,6 +180,25 @@ impl Parser<'_> {
         }
         self.end_statement()?;
         Ok(Statement::Scene { image, at, with })
+    }
+
+    /// Parses `image name [words...] = "path"`. The name words are joined
+    /// with spaces so the definition key matches `show`/`scene` lookup keys.
+    fn parse_image(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let mut words = vec![self.expect_ident()?];
+        while matches!(self.peek(), Some(Token::Ident(_))) {
+            words.push(self.expect_ident()?);
+        }
+        if self.bump() != Some(&Token::Assign) {
+            return Err(Self::error("expected `=` after the image name"));
+        }
+        let path = self.expect_str()?;
+        self.end_statement()?;
+        Ok(Statement::Image {
+            name: words.join(" "),
+            path,
+        })
     }
 
     fn parse_show(&mut self) -> Result<Statement, ParseError> {
@@ -456,6 +476,49 @@ mod tests {
                     expression: None,
                 }],
             }]
+        );
+    }
+
+    #[test]
+    fn parses_image_definition() {
+        assert_eq!(
+            ast("image eileen happy = \"art/happy.png\"\n"),
+            vec![Statement::Image {
+                name: "eileen happy".to_owned(),
+                path: "art/happy.png".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_single_word_image_definition() {
+        assert_eq!(
+            ast("image street = \"art/street.png\"\n"),
+            vec![Statement::Image {
+                name: "street".to_owned(),
+                path: "art/street.png".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn image_definition_requires_a_string_path() {
+        assert_eq!(error("image street = 5\n"), "expected a string");
+    }
+
+    #[test]
+    fn image_definition_requires_a_name() {
+        assert_eq!(
+            error("image = \"art/street.png\"\n"),
+            "expected an identifier"
+        );
+    }
+
+    #[test]
+    fn image_definition_requires_assignment() {
+        assert_eq!(
+            error("image street \"art/street.png\"\n"),
+            "expected `=` after the image name"
         );
     }
 

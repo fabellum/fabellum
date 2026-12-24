@@ -77,6 +77,7 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
     }
     line(&mut out, "");
     let mut inits: Vec<String> = Vec::new();
+    let mut defines: Vec<String> = Vec::new();
     for stmt in program {
         match stmt {
             Statement::Label { name, body } => {
@@ -89,19 +90,34 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
                 rust_ident(name),
                 expr::rust_write(&vars, name, value)?
             )),
+            // Top-level `image` registers an image definition at startup.
+            Statement::Image { name, path } => defines.push(format!(
+                "    game.define_image({}, {});",
+                expr::rust_string(name),
+                expr::rust_string(path)
+            )),
             _ => return Err(error("statement outside a label is not supported")),
         }
     }
-    generate_main(&mut out, flavor, program, &inits);
+    generate_main(&mut out, flavor, program, &defines, &inits);
     Ok(out)
 }
 
-fn generate_main(out: &mut String, flavor: Flavor, program: &Program, inits: &[String]) {
+fn generate_main(
+    out: &mut String,
+    flavor: Flavor,
+    program: &Program,
+    defines: &[String],
+    inits: &[String],
+) {
     match flavor {
         Flavor::Terminal => {
             line(out, "fn main() {");
             line(out, "    let mut game = Game::new();");
             line(out, "    let mut story = Story::default();");
+            for define in defines {
+                line(out, define);
+            }
             for init in inits {
                 line(out, init);
             }
@@ -123,6 +139,9 @@ fn generate_main(out: &mut String, flavor: Flavor, program: &Program, inits: &[S
                 "    let mut game = Game::with_renderer(fabellum_video::Gpu::new());",
             );
             line(out, "    let mut story = Story::default();");
+            for define in defines {
+                line(out, define);
+            }
             for init in inits {
                 line(out, init);
             }
@@ -734,5 +753,44 @@ label end:
         assert!(source.contains("\"start\" => start(&mut game, &mut story).await,"));
         assert!(!source.contains("block_on"));
         assert!(!source.contains("Game::new()"));
+    }
+
+    #[test]
+    fn emits_define_image_calls() {
+        let source = generate_source(
+            "image street = \"art/street.png\"\n\
+             image eileen happy = \"art/happy.png\"\n\
+             label start:\n    narrator \"Hi.\"\n",
+        );
+        assert!(
+            source.contains("game.define_image(\"street\", \"art/street.png\");"),
+            "{source}"
+        );
+        assert!(
+            source.contains("game.define_image(\"eileen happy\", \"art/happy.png\");"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn emits_define_image_calls_in_graphics_main() {
+        let tokens =
+            tokenize("image street = \"art/street.png\"\nlabel start:\n    narrator \"Hi.\"\n")
+                .expect("valid source");
+        let program = parse(&tokens).expect("valid program");
+        let source = generate_with(&program, Flavor::Graphics).expect("generation succeeds");
+        assert!(
+            source.contains("game.define_image(\"street\", \"art/street.png\");"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn rejects_image_inside_a_label() {
+        let tokens = tokenize("label start:\n    image street = \"art/street.png\"\n")
+            .expect("valid source");
+        let program = parse(&tokens).expect("valid program");
+        let err = generate(&program).expect_err("image inside a label should fail generation");
+        assert_eq!(err.message, "image definitions must be at the top level");
     }
 }

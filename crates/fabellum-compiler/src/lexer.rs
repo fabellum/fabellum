@@ -118,6 +118,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_image_keyword() {
+        let tokens = lex("image");
+        assert_eq!(tokens, vec![Token::Image, Token::Eof]);
+    }
+
+    #[test]
     fn lexes_literal_keywords() {
         let tokens = lex("true false null");
         assert_eq!(
