@@ -84,7 +84,9 @@ pub fn video_path() -> PathBuf {
 ///
 /// With `graphics`, the manifest also pulls in the video backend at `video`
 /// and macroquad directly: the generated `quad_main` attribute expands to
-/// `macroquad::Window::from_config`, which needs `macroquad` in scope.
+/// `macroquad::Window::from_config`, which needs `macroquad` in scope. It
+/// additionally sets `[profile.dev.package."*"] opt-level = 3` so dependency
+/// crates build optimized while the story crate stays fast to rebuild.
 #[must_use]
 pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: bool) -> String {
     let runtime = runtime.display().to_string();
@@ -97,6 +99,14 @@ pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: boo
     } else {
         String::new()
     };
+    // Debug builds of macroquad/miniquad/winit dominate graphics-game frame
+    // times, so dependency crates get opt-level = 3 while the story crate
+    // itself stays unoptimized for fast rebuilds.
+    let profile: &str = if graphics {
+        "\n[profile.dev.package.\"*\"]\nopt-level = 3\n"
+    } else {
+        ""
+    };
     format!(
         "[package]\n\
          name = \"{package}\"\n\
@@ -106,6 +116,7 @@ pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: boo
          [dependencies]\n\
          fabellum-runtime = {{ path = {runtime:?} }}\n\
          {backend}\
+         {profile}\
          \n\
          [workspace]\n"
     )
@@ -257,5 +268,17 @@ mod tests {
             manifest.contains(r#"path = "C:\\games\\video""#),
             "{manifest}"
         );
+    }
+
+    #[test]
+    fn graphics_manifest_optimizes_dependency_builds() {
+        let manifest = cargo_manifest("demo", Path::new("/r"), Path::new("/v"), true);
+        assert!(
+            manifest.contains("[profile.dev.package.\"*\"]"),
+            "{manifest}"
+        );
+        assert!(manifest.contains("opt-level = 3"), "{manifest}");
+        let plain = cargo_manifest("demo", Path::new("/r"), Path::new("/v"), false);
+        assert!(!plain.contains("[profile.dev.package"), "{plain}");
     }
 }
