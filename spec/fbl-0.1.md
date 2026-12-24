@@ -62,7 +62,7 @@ character names, and variable names follow this rule.
 
 Reserved words: `label`, `scene`, `show`, `hide`, `narrator`, `music`, `sound`, `menu`, `if`,
 `elif`, `else`, `jump`, `call`, `return`, `let`, `with`, `at`, `and`, `or`, `not`, `true`,
-`false`, `null`.
+`false`, `null`, `save`, `load`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -254,6 +254,32 @@ label start:
 
 Renderers without audio ignore these statements; the terminal renderer announces them.
 
+### 4.12 `save` / `load`
+
+`save "slot"` checkpoints the story at the current **label**: every `let` variable declared in
+the project is captured together with the label's name. `load "slot"` restores a checkpoint:
+the variables are written back, and execution resumes at the **top of the saved label** (the
+rest of the current label is skipped).
+
+```fbl
+label start:
+    let trust = 0
+    scene street
+    narrator "Opening."
+    save "s1"
+    let trust = trust + 5
+    menu:
+        "Start over":
+            jump start
+        "Load checkpoint":
+            load "s1"
+```
+
+Checkpoints live in `saves/<slot>.json` under the game directory; slot names are mapped to
+safe filenames. A missing or corrupt slot warns on stderr and lets the story continue — loading
+never crashes a playthrough. Saves are per-project, not per-save-file metadata: the engine
+does not yet ship a save/load UI.
+
 ## 5. Expressions
 
 v0.1 expressions support:
@@ -358,7 +384,7 @@ A dedicated `.rpy` importer is a planned later step; the language is shaped now 
 
 ## 9. Out of scope for v0.1
 
-Deferred to later versions: loops (`while`), voice, localization tables, save/load,
+Deferred to later versions: loops (`while`), voice, localization tables, a save/load UI,
 gallery/achievements, image and transform definitions, custom windows/styles,
 `init`/`define`/`default` blocks, and arbitrary code blocks. The core in §4–§6 is what v0.1
 guarantees.

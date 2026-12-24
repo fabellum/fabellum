@@ -4,7 +4,7 @@
 //! End-to-end: the real `fabellum` binary scaffolds, builds, and plays stories.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn fabellum() -> Command {
     Command::new(env!("CARGO_BIN_EXE_fabellum"))
@@ -169,6 +169,51 @@ fn a_story_with_audio_runs_in_the_terminal() {
     assert!(played.contains("[music: theme.ogg]"), "{played}");
     assert!(played.contains("[sound: click.ogg]"), "{played}");
     assert!(played.contains("[music: stop]"), "{played}");
+}
+
+#[test]
+fn saves_and_loads_a_checkpoint() {
+    let scratch = Scratch::new("saves");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    let trust = 0\n    scene street\n    narrator \"opening\"\n    save \"s1\"\n    trust += 5\n    menu:\n        \"start fresh\":\n            narrator \"fresh\"\n            jump finish\n        \"load checkpoint\":\n            load \"s1\"\n            narrator \"unreachable\"\nlabel finish:\n    narrator \"the end\"\n",
+    )
+    .expect("write story");
+    assert!(run(scratch.path(), &["build", "demo"]).status.success());
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    let mut child = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"2\n1\n")
+            .expect("write choices");
+    }
+    let out = child.wait_with_output().expect("game output");
+    let played = String::from_utf8_lossy(&out.stdout).into_owned();
+    // The load jumped back to `start`: its opening ran twice.
+    assert_eq!(played.matches("opening").count(), 2, "{played}");
+    assert!(played.contains("fresh"), "{played}");
+    assert!(played.contains("the end"), "{played}");
+    assert!(!played.contains("unreachable"), "{played}");
+    let notes = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(notes.contains("saved s1"), "{notes}");
+    assert!(notes.contains("loaded s1"), "{notes}");
+    let save =
+        std::fs::read_to_string(scratch.path().join("demo/saves/s1.json")).expect("save file");
+    assert!(save.contains("\"label\": \"start\""), "{save}");
+    assert!(save.contains("\"trust\": 0"), "{save}");
 }
 
 #[test]

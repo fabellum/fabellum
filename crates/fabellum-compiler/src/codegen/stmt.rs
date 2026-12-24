@@ -5,13 +5,22 @@
 
 use super::expr::{rust_standalone, rust_string};
 use super::render;
-use super::{CodegenError, error, line, rust_ident};
+use super::{CodegenError, error, line, rust_ident, save, ty};
 use crate::ast::{AssignOp, Branch, Choice, Expr, Statement};
+
+/// What every statement emission needs beyond the statement itself.
+pub(super) struct Ctx<'a> {
+    /// The label the statement sits in; saves checkpoint it.
+    pub(super) label: &'a str,
+    /// Every `let` variable in declaration order; saves capture them.
+    pub(super) vars: &'a [(String, ty::RustType)],
+}
 
 pub(super) fn generate_label(
     out: &mut String,
     name: &str,
     body: &[Statement],
+    vars: &[(String, ty::RustType)],
 ) -> Result<(), CodegenError> {
     let usage = block_usage(body);
     let game = if usage.game { "game" } else { "_game" };
@@ -23,7 +32,8 @@ pub(super) fn generate_label(
             rust_ident(name)
         ),
     );
-    generate_block(out, body, 1)?;
+    let ctx = Ctx { label: name, vars };
+    generate_block(out, body, 1, &ctx)?;
     line(out, "}");
     Ok(())
 }
@@ -60,7 +70,8 @@ fn statement_usage(stmt: &Statement) -> Usage {
             game: true,
             story: false,
         },
-        Statement::Call { .. } => Usage {
+        // Call runs another label; Load restores state and steers game.
+        Statement::Call { .. } | Statement::Load { .. } => Usage {
             game: true,
             story: true,
         },
@@ -97,8 +108,8 @@ fn statement_usage(stmt: &Statement) -> Usage {
             }
             usage
         }
-        // Let/Assign always write `story.<name>`, whatever the value is.
-        Statement::Let { .. } | Statement::Assign { .. } => Usage {
+        // Let/Assign always write `story.<name>`; Save captures those fields.
+        Statement::Let { .. } | Statement::Assign { .. } | Statement::Save { .. } => Usage {
             game: false,
             story: true,
         },
@@ -123,9 +134,14 @@ fn expr_uses_story(expr: &Expr) -> bool {
     }
 }
 
-fn generate_block(out: &mut String, stmts: &[Statement], depth: usize) -> Result<(), CodegenError> {
+fn generate_block(
+    out: &mut String,
+    stmts: &[Statement],
+    depth: usize,
+    ctx: &Ctx,
+) -> Result<(), CodegenError> {
     for stmt in stmts {
-        generate_statement(out, stmt, depth)?;
+        generate_statement(out, stmt, depth, ctx)?;
     }
     Ok(())
 }
@@ -134,6 +150,7 @@ fn generate_statement(
     out: &mut String,
     stmt: &Statement,
     depth: usize,
+    ctx: &Ctx,
 ) -> Result<(), CodegenError> {
     let pad = "    ".repeat(depth);
     match stmt {
@@ -189,11 +206,13 @@ fn generate_statement(
             branches,
             else_body,
         } => {
-            generate_if(out, branches, else_body.as_deref(), depth)?;
+            generate_if(out, branches, else_body.as_deref(), depth, ctx)?;
         }
         Statement::Menu { choices } => {
-            generate_menu(out, choices, depth)?;
+            generate_menu(out, choices, depth, ctx)?;
         }
+        Statement::Save { slot } => save::generate_save(out, &pad, ctx, slot),
+        Statement::Load { slot } => save::generate_load(out, &pad, ctx, slot),
         Statement::Label { .. } => {
             return Err(error("nested labels are not supported yet"));
         }
@@ -206,6 +225,7 @@ fn generate_if(
     branches: &[Branch],
     else_body: Option<&[Statement]>,
     depth: usize,
+    ctx: &Ctx,
 ) -> Result<(), CodegenError> {
     let pad = "    ".repeat(depth);
     for (index, branch) in branches.iter().enumerate() {
@@ -218,17 +238,22 @@ fn generate_if(
             out,
             &format!("{head} {} {{", rust_standalone(&branch.condition)?),
         );
-        generate_block(out, &branch.body, depth + 1)?;
+        generate_block(out, &branch.body, depth + 1, ctx)?;
     }
     if let Some(body) = else_body {
         line(out, &format!("{pad}}} else {{"));
-        generate_block(out, body, depth + 1)?;
+        generate_block(out, body, depth + 1, ctx)?;
     }
     line(out, &format!("{pad}}}"));
     Ok(())
 }
 
-fn generate_menu(out: &mut String, choices: &[Choice], depth: usize) -> Result<(), CodegenError> {
+fn generate_menu(
+    out: &mut String,
+    choices: &[Choice],
+    depth: usize,
+    ctx: &Ctx,
+) -> Result<(), CodegenError> {
     let pad = "    ".repeat(depth);
     let mut call = String::from("match game.menu(&[");
     for (index, choice) in choices.iter().enumerate() {
@@ -247,7 +272,7 @@ fn generate_menu(out: &mut String, choices: &[Choice], depth: usize) -> Result<(
             index.to_string()
         };
         line(out, &format!("{pad}    {pattern} => {{"));
-        generate_block(out, &choice.body, depth + 2)?;
+        generate_block(out, &choice.body, depth + 2, ctx)?;
         line(out, &format!("{pad}    }}"));
     }
     line(out, &format!("{pad}}}"));

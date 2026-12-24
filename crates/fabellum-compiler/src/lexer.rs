@@ -112,6 +112,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_save_keywords() {
+        let tokens = lex("save load");
+        assert_eq!(tokens, vec![Token::Save, Token::Load, Token::Eof]);
+    }
+
+    #[test]
     fn lexes_literal_keywords() {
         let tokens = lex("true false null");
         assert_eq!(

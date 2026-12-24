@@ -14,6 +14,7 @@
 pub mod exec;
 pub mod game;
 pub mod render;
+pub mod save;
 
 pub use crate::exec::block_on;
 

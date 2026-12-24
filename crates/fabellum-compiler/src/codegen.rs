@@ -5,6 +5,7 @@
 
 mod expr;
 mod render;
+mod save;
 mod stmt;
 mod ty;
 
@@ -78,7 +79,7 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
     for stmt in program {
         match stmt {
             Statement::Label { name, body } => {
-                stmt::generate_label(&mut out, name, body)?;
+                stmt::generate_label(&mut out, name, body, &vars)?;
                 line(&mut out, "");
             }
             _ => return Err(error("statement outside a label is not supported")),
@@ -294,6 +295,57 @@ fn main() {
             "{source}"
         );
         assert!(source.contains("game.stop_music().await;"), "{source}");
+    }
+
+    #[test]
+    fn generates_save_and_load() {
+        let source = generate_source(
+            "label start:\n    let trust = 0\n    save \"s1\"\n    trust += 5\n    load \"s1\"\n",
+        );
+        assert!(
+            source.contains("fabellum_runtime::save::write(\"start\", \"s1\", |vars| {"),
+            "{source}"
+        );
+        assert!(
+            source.contains("vars.insert(\"trust\".into(), story.trust.into());"),
+            "{source}"
+        );
+        assert!(
+            source.contains("fabellum_runtime::save::read(\"s1\", |vars| {"),
+            "{source}"
+        );
+        assert!(
+            source.contains(
+                "if let Some(value) = vars.get(\"trust\").and_then(|value| value.as_i64()) {"
+            ),
+            "{source}"
+        );
+        assert!(source.contains("story.trust = value;"), "{source}");
+        assert!(source.contains("game.jump(&state.label);"), "{source}");
+    }
+
+    #[test]
+    fn save_without_variables_captures_nothing() {
+        let source = generate_source("label start:\n    save \"auto\"\n    load \"auto\"\n");
+        assert!(
+            source.contains("fabellum_runtime::save::write(\"start\", \"auto\", |_vars| {});"),
+            "{source}"
+        );
+        assert!(
+            source.contains("fabellum_runtime::save::read(\"auto\", |_vars| {}) {"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn generates_save_inside_a_menu_choice() {
+        let source = generate_source(
+            "label start:\n    let trust = 0\n    menu:\n        \"save me\":\n            save \"s2\"\n",
+        );
+        assert!(
+            source.contains("fabellum_runtime::save::write(\"start\", \"s2\", |vars| {"),
+            "{source}"
+        );
     }
 
     #[test]

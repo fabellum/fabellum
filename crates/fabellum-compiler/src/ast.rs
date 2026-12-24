@@ -45,6 +45,10 @@ pub enum Statement {
     Call { label: String },
     /// `return`.
     Return,
+    /// `save "slot"` — checkpoint the current label and variables.
+    Save { slot: String },
+    /// `load "slot"` — restore a checkpoint and jump to its label.
+    Load { slot: String },
     /// `let name [: type] = value`.
     Let {
         name: String,

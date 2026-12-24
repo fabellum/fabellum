@@ -123,6 +123,8 @@ impl Parser<'_> {
             Some(Token::Narrator) => self.parse_narrator(),
             Some(Token::Music) => self.parse_music(),
             Some(Token::Sound) => self.parse_sound(),
+            Some(Token::Save) => self.parse_save(),
+            Some(Token::Load) => self.parse_load(),
             Some(Token::Jump) => self.parse_jump(),
             Some(Token::Call) => self.parse_call(),
             Some(Token::Return) => self.parse_return(),
@@ -133,6 +135,34 @@ impl Parser<'_> {
             Some(Token::Ident(_)) => self.parse_ident_statement(),
             _ => Err(Self::error("expected a statement")),
         }
+    }
+
+    fn parse_save(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        Ok(Statement::Save {
+            slot: self.parse_slot("save")?,
+        })
+    }
+
+    fn parse_load(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        Ok(Statement::Load {
+            slot: self.parse_slot("load")?,
+        })
+    }
+
+    /// Consumes a slot name: a non-empty string, then the statement end.
+    fn parse_slot(&mut self, keyword: &str) -> Result<String, ParseError> {
+        let slot = match self.bump() {
+            Some(Token::Str(text)) if !text.is_empty() => text.clone(),
+            _ => {
+                return Err(Self::error(format!(
+                    "expected a slot name after `{keyword}`"
+                )));
+            }
+        };
+        self.end_statement()?;
+        Ok(slot)
     }
 
     fn parse_scene(&mut self) -> Result<Statement, ParseError> {
@@ -447,6 +477,41 @@ mod tests {
                     Statement::Music { track: None },
                 ],
             }]
+        );
+    }
+
+    #[test]
+    fn parses_save_and_load_statements() {
+        let stmts = ast("label start:\n    save \"s1\"\n    load \"s1\"\n");
+        assert_eq!(
+            stmts,
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![
+                    Statement::Save {
+                        slot: "s1".to_owned(),
+                    },
+                    Statement::Load {
+                        slot: "s1".to_owned(),
+                    },
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn save_and_load_need_a_slot_name() {
+        assert_eq!(
+            error("label start:\n    save 42\n"),
+            "expected a slot name after `save`"
+        );
+        assert_eq!(
+            error("label start:\n    load\n"),
+            "expected a slot name after `load`"
+        );
+        assert_eq!(
+            error("label start:\n    save \"\"\n"),
+            "expected a slot name after `save`"
         );
     }
 
