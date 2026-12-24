@@ -7,9 +7,8 @@
 //! `narrator`, `say`, `scene`, `show`, `hide`, `menu`) mutate the flow and
 //! render through a [`render::Renderer`]; queries (`take_label`,
 //! `jump_pending`) read the dispatcher state (CQRS). Renderer commands are
-//! async: the terminal renderer completes them without suspending (terminal
-//! stories run under [`block_on`]), while graphics renderers suspend between
-//! frames.
+//! async throughout: the terminal renderer suspends genuinely on stdin under
+//! [`block_on`], while graphics renderers suspend between frames.
 
 pub mod achievements;
 pub mod exec;

@@ -167,8 +167,9 @@ pub trait Renderer {
 
 /// Renders to the terminal: text to stdout, choices from stdin.
 ///
-/// Nothing here truly suspends — stdin blocks inside the poll — so terminal
-/// stories run under [`crate::exec::block_on`].
+/// Waiting for the player is a genuine suspension: stdin reads run on
+/// tokio's blocking pool while the story task parks. Terminal stories run
+/// under [`crate::exec::block_on`].
 #[derive(Default)]
 pub struct TerminalRenderer;
 
@@ -192,16 +193,12 @@ impl Renderer for TerminalRenderer {
     async fn say(&mut self, speaker: &str, text: &str) {
         println!("{speaker}: {text}");
     }
-    fn pause(&mut self) -> impl Future<Output = ()> {
+    async fn pause(&mut self) {
         // Ren'Py parity: a pause prints nothing — it only waits for the
-        // player. EOF ends the story quietly, like a declined menu. The
-        // wait happens inside read (stdin blocks), so the returned future
-        // is already complete — the same shape as the no-op defaults above.
-        let mut line = String::new();
-        if std::io::stdin().read_line(&mut line).unwrap_or(0) == 0 {
+        // player. EOF ends the story quietly, like a declined menu.
+        if read_stdin_line().await.is_none() {
             std::process::exit(0);
         }
-        std::future::ready(())
     }
     async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         let mut line = format!("[scene: {image}");
@@ -251,8 +248,8 @@ impl Renderer for TerminalRenderer {
     async fn hide(&mut self, character: &str) {
         println!("[hide {character}]");
     }
-    fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize> {
-        std::future::ready(read_choice(prompts))
+    async fn choose(&mut self, prompts: &[&str]) -> usize {
+        read_choice(prompts).await
     }
     async fn play_music(&mut self, track: &str) {
         println!("[music: {track}]");
@@ -268,18 +265,36 @@ impl Renderer for TerminalRenderer {
     }
 }
 
+/// Reads one line from stdin on tokio's blocking pool, returning `None` on
+/// EOF or an I/O error.
+///
+/// The story task parks while the read runs, so nothing else on the executor
+/// is blocked. The read goes through std's shared stdin buffer — the one
+/// `std::io::stdin().read_line` uses — so piped or pasted lines survive
+/// across reads; a per-call `BufReader` over [`tokio::io::stdin`] would drop
+/// whatever it buffered but did not consume.
+async fn read_stdin_line() -> Option<String> {
+    let mut line = String::new();
+    let read =
+        tokio::task::spawn_blocking(move || std::io::stdin().read_line(&mut line).map(|_| line))
+            .await;
+    match read {
+        Ok(Ok(line)) if !line.is_empty() => Some(line),
+        _ => None,
+    }
+}
+
 /// Prints the menu and reads one choice from stdin, re-prompting on bad input.
 /// EOF or an I/O error means the player closed the game, so it exits.
-fn read_choice(prompts: &[&str]) -> usize {
+async fn read_choice(prompts: &[&str]) -> usize {
     for (index, prompt) in prompts.iter().enumerate() {
         println!("{}. {prompt}", index + 1);
     }
     loop {
         print!("> ");
-        let mut input = String::new();
-        match std::io::stdin().read_line(&mut input) {
-            Ok(0) | Err(_) => std::process::exit(0),
-            Ok(_) => {
+        match read_stdin_line().await {
+            None => std::process::exit(0),
+            Some(input) => {
                 if let Some(index) = parse_selection(&input, prompts.len()) {
                     return index;
                 }
