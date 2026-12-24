@@ -5,10 +5,11 @@
 //!
 //! [`import`] maps the Ren'Py constructions that have a Fabellum equivalent
 //! (see spec §8) and reports everything else: project configuration
-//! (`define` of a `Character`, `transform`, `python`, ...) is skipped with a
-//! warning, while statements the importer cannot represent are errors with
-//! line numbers. `image` definitions are mapped and hoisted to the top of
-//! the output, since Fabellum requires them at the top level (spec §4.3a).
+//! (`define` of a `Character`, `python`, ...) is skipped with a warning,
+//! while statements the importer cannot represent are errors with line
+//! numbers. `image` definitions and `transform` blocks are mapped and hoisted
+//! to the top of the output, since Fabellum requires them at the top level
+//! (spec §4.3a, §4.3b).
 
 mod map;
 mod scan;
@@ -142,9 +143,12 @@ label start:
     e \"Hello.\"
 ";
         let result = imported(source);
+        // The `transform` block maps (alpha is a supported property) and is
+        // hoisted together with the image definitions.
         assert_eq!(
             result.script,
-            "image street = \"bg.png\"\nlabel start:\n    e \"Hello.\"\n"
+            "image street = \"bg.png\"\ntransform blink:\n    alpha 0.5\n\
+             label start:\n    e \"Hello.\"\n"
         );
         let messages: Vec<&str> = result
             .warnings
@@ -156,12 +160,116 @@ label start:
             "{messages:?}"
         );
         assert!(
-            messages.iter().any(|m| m.contains("transform")),
-            "{messages:?}"
-        );
-        assert!(
             messages.iter().any(|m| m.contains("python")),
             "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn transform_blocks_are_mapped_and_hoisted() {
+        let result = imported(
+            "label start:\n    show mei happy at center\n\
+             transform center:\n    xalign 0.5\n    yalign 1.0\n",
+        );
+        assert_eq!(
+            result.script,
+            // `1.0` normalizes to `1` through f64's Display; Fabellum
+            // lexes it back to the same value.
+            "transform center:\n    xalign 0.5\n    yalign 1\n\
+             label start:\n    show mei happy at center\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn unsupported_transform_properties_are_skipped() {
+        let result = imported(
+            "transform fancy:\n    pos (0.5, 1.0)\n    xalign 0.5\n\
+             label start:\n    show mei at fancy\n",
+        );
+        assert_eq!(
+            result.script,
+            "transform fancy:\n    xalign 0.5\nlabel start:\n    show mei at fancy\n"
+        );
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("pos")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_non_numeric_transform_value_is_skipped() {
+        let result = imported("transform t:\n    xalign left\n    zoom 2\n");
+        assert_eq!(result.script, "transform t:\n    zoom 2\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("xalign")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_transform_without_supported_properties_is_skipped() {
+        let result = imported(
+            "transform animated:\n    linear 1.0 xalign 0.8\n\
+             label start:\n    show mei at animated\n",
+        );
+        // The block emits nothing, so `at animated` must not reference it.
+        assert_eq!(result.script, "label start:\n    show mei\n");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("animated")),
+            "{:?}",
+            result.warnings
+        );
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("show")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn renpy_builtin_transforms_are_dropped_with_a_warning() {
+        let result = imported("label start:\n    show mei at left\n    show mei at Move(1, 2)\n");
+        assert_eq!(result.script, "label start:\n    show mei\n    show mei\n");
+        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_transform_inside_init_is_hoisted() {
+        let result = imported(
+            "init:\n    transform center:\n        xalign 0.5\n\
+             label start:\n    show mei at center\n",
+        );
+        assert_eq!(
+            result.script,
+            "transform center:\n    xalign 0.5\nlabel start:\n    show mei at center\n"
+        );
+        assert!(
+            !result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("transform")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_malformed_transform_header_skips_its_block() {
+        let result = imported("transform 123:\n    xalign 0.5\nlabel start:\n    narrator \"x\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("transform")),
+            "{:?}",
+            result.warnings
         );
     }
 

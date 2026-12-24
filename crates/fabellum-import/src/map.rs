@@ -7,11 +7,12 @@
 //! a Fabellum equivalent are rewritten (spec §8); project configuration is
 //! skipped with a warning; anything else is an error. The methods live in
 //! this file (dispatch, config skipping, diagnostics), in `define`
-//! (definition-introducing statements), and in `statement` (in-label
-//! statements).
+//! (definition-introducing statements), in `statement` (in-label statements),
+//! and in `transform` (reusable placements).
 
 mod define;
 mod statement;
+mod transform;
 
 use std::collections::HashSet;
 
@@ -24,13 +25,23 @@ const POSITION_WORDS: [&str; 4] = ["at", "with", "behind", "zorder"];
 
 /// Maps scanned Ren'Py lines to `.fbl` lines plus diagnostics.
 pub(super) fn map(lines: &[Line]) -> (Vec<String>, Vec<Diagnostic>, Vec<Diagnostic>) {
-    let mut mapper = Mapper::default();
+    // Which transforms `show ... at …` may reference is decided before the
+    // mapping starts, so a reference is never left dangling when its block
+    // turns out to emit nothing.
+    let emitted_transforms = transform::emitted_transform_names(lines);
+    let mut mapper = Mapper {
+        emitted_transforms,
+        ..Mapper::default()
+    };
     for line in lines {
         mapper.line(line);
     }
-    // Hoisted image definitions come first: Fabellum requires them at the
-    // top level regardless of where Ren'Py allowed them.
+    // A block left open at end of input is closed like any other.
+    mapper.close_transform_block();
+    // Hoisted definitions come first: Fabellum requires them at the top
+    // level regardless of where Ren'Py allowed them.
     let mut out = mapper.defines;
+    out.extend(mapper.transforms);
     out.extend(mapper.out);
     (out, mapper.warnings, mapper.errors)
 }
@@ -42,25 +53,45 @@ struct Mapper {
     errors: Vec<Diagnostic>,
     /// Indentation of a config block whose body is being skipped.
     skip_from: Option<usize>,
-    /// True while skipping a plain `init:` block: `image` lines inside it
-    /// still map (spec §4.3a allows only top-level definitions, but the
-    /// definitions themselves are valid).
+    /// True while skipping a plain `init:` block: `image` and `transform`
+    /// lines inside it still map (spec §4.3a/§4.3b allow only top-level
+    /// definitions, but the definitions themselves are valid).
     skip_init: bool,
     /// Variables already introduced with `let`, so later `$ x = …` reassigns.
     declared: HashSet<String>,
     /// Mapped `image` definitions, hoisted to the top of the output.
     defines: Vec<String>,
+    /// Names of the `transform` blocks that emit at least one property;
+    /// `show ... at NAME` maps only names from this set.
+    emitted_transforms: HashSet<String>,
+    /// Mapped `transform` definitions, hoisted to the top like `defines`.
+    transforms: Vec<String>,
+    /// The `transform NAME:` block being collected: header indent, header
+    /// line number, name, and the property lines mapped so far.
+    transform_block: Option<(usize, usize, String, Vec<String>)>,
 }
 
 impl Mapper {
     fn line(&mut self, line: &Line) {
+        // Lines indented deeper than an open `transform` header are its
+        // properties; the first shallower line ends the block.
+        if let Some((header, ..)) = self.transform_block
+            && line.indent > header
+        {
+            let (keyword, tail) = split_first_word(&line.text);
+            self.transform_prop(line, keyword, tail);
+            return;
+        }
+        self.close_transform_block();
         if let Some(header) = self.skip_from
             && line.indent > header
         {
             if self.skip_init {
                 let (keyword, tail) = split_first_word(&line.text);
-                if keyword == "image" {
-                    self.image(line, tail);
+                match keyword {
+                    "image" => self.image(line, tail),
+                    "transform" => self.transform(line, tail),
+                    _ => {}
                 }
             }
             return;
@@ -71,7 +102,8 @@ impl Mapper {
         match keyword {
             "define" | "default" => self.default_define(line, keyword, tail),
             "image" => self.image(line, tail),
-            "transform" | "style" | "screen" | "python" | "init" => {
+            "transform" => self.transform(line, tail),
+            "style" | "screen" | "python" | "init" => {
                 self.skip_config(line, keyword, tail);
             }
             "label" => self.label(line, tail),
@@ -98,7 +130,7 @@ impl Mapper {
 
     fn skip_config(&mut self, line: &Line, keyword: &str, tail: &str) {
         let message: String = match keyword {
-            "transform" | "style" | "screen" => {
+            "style" | "screen" => {
                 format!("`{keyword}` skipped; presentation is not in Fabellum Script yet")
             }
             "python" => "`python` skipped; arbitrary code is not in Fabellum Script".into(),

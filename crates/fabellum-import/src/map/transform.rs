@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! `transform` block mapping (spec §4.3b, §8): Ren'Py's reusable placements
+//! become Fabellum's static `transform` definitions. Blocks are hoisted to
+//! the top of the output like image definitions, because Fabellum allows
+//! transform definitions only at the top level.
+
+use std::collections::HashSet;
+
+use crate::Diagnostic;
+use crate::scan::Line;
+use crate::text::{is_definition_name, split_first_word};
+
+use super::Mapper;
+
+/// The transform properties Fabellum Script v0.1 supports (spec §4.3b).
+const SUPPORTED_PROPS: [&str; 5] = ["xalign", "yalign", "zoom", "rotate", "alpha"];
+
+/// Names of the `transform` blocks that emit at least one property.
+///
+/// `show ... at NAME` maps only names from this set: Ren'Py's built-in
+/// placements (`left`, `truecenter`, …) have no Fabellum equivalent, and a
+/// block whose properties are all unsupported is skipped, so referencing it
+/// would leave a dangling name. The scan mirrors [`Mapper::line`]: config
+/// bodies that Mapper skips (python, screen, style, `init python`) are not
+/// scanned either, while plain `init` bodies are.
+pub(super) fn emitted_transform_names(lines: &[Line]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut skip_from: Option<usize> = None;
+    let mut skip_init = false;
+    let mut index = 0;
+    while index < lines.len() {
+        let line = &lines[index];
+        index += 1;
+        if let Some(header) = skip_from
+            && line.indent > header
+        {
+            if !skip_init {
+                continue;
+            }
+            // Inside a plain `init` block: Mapper maps transforms there, so
+            // this pre-pass must see them too.
+        } else {
+            skip_from = None;
+            skip_init = false;
+        }
+        let (keyword, tail) = split_first_word(&line.text);
+        match keyword {
+            "transform" => {
+                let name = transform_name(tail);
+                if !is_definition_name(&name) {
+                    continue;
+                }
+                // The block emits iff it holds at least one supported
+                // property line; its body is every line indented deeper
+                // than the header.
+                let mut emitted = false;
+                while index < lines.len() && lines[index].indent > line.indent {
+                    let (prop, rest) = split_first_word(&lines[index].text);
+                    if is_supported_prop(prop, rest) {
+                        emitted = true;
+                    }
+                    index += 1;
+                }
+                if emitted {
+                    names.insert(name);
+                }
+            }
+            "python" | "screen" | "style" | "init" if line.text.ends_with(':') => {
+                skip_from = Some(line.indent);
+                let sub = tail
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches(':');
+                skip_init = keyword == "init" && sub != "python";
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// Extracts the name from everything after the `transform` keyword,
+/// dropping an optional trailing colon and surrounding spaces.
+fn transform_name(tail: &str) -> String {
+    let trimmed = tail.trim();
+    trimmed
+        .strip_suffix(':')
+        .unwrap_or(trimmed)
+        .trim()
+        .to_string()
+}
+
+/// True when `keyword` + `tail` is a supported property with a finite
+/// numeric value — the same acceptance test [`Mapper::transform_prop`]
+/// applies when emitting the property line.
+fn is_supported_prop(keyword: &str, tail: &str) -> bool {
+    SUPPORTED_PROPS.contains(&keyword) && tail.trim().parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+impl Mapper {
+    /// `transform NAME:` — a reusable placement (spec §4.3b). Property lines
+    /// are collected into a buffer; the block is hoisted with the image
+    /// definitions when at least one property maps. Malformed headers and
+    /// aliases are skipped with a warning; a trailing colon opens a block,
+    /// so the body is skipped with it.
+    pub(super) fn transform(&mut self, line: &Line, tail: &str) {
+        let name = transform_name(tail);
+        if !is_definition_name(&name) {
+            self.warn(line, "`transform` skipped; expected `transform NAME:`");
+            if tail.trim().ends_with(':') {
+                self.skip_from = Some(line.indent);
+            }
+            return;
+        }
+        self.transform_block = Some((line.indent, line.number, name, Vec::new()));
+    }
+
+    /// One line inside a `transform` block: emits the five static Fabellum
+    /// properties with finite numeric values, warns about everything else.
+    /// Values are normalized through `f64`'s Display, so `2.0` becomes `2`
+    /// and `1e3` becomes `1000` — both lex fine in Fabellum Script.
+    pub(super) fn transform_prop(&mut self, line: &Line, keyword: &str, tail: &str) {
+        if !SUPPORTED_PROPS.contains(&keyword) {
+            self.warn(
+                line,
+                &format!(
+                    "transform property `{keyword}` skipped; only xalign, yalign, \
+                     zoom, rotate and alpha are supported"
+                ),
+            );
+            return;
+        }
+        let Some(number) = tail.trim().parse::<f64>().ok().filter(|n| n.is_finite()) else {
+            self.warn(
+                line,
+                &format!("transform property `{keyword}` skipped; expected a numeric value"),
+            );
+            return;
+        };
+        if let Some((_, _, _, props)) = self.transform_block.as_mut() {
+            props.push(format!("    {keyword} {number}"));
+        }
+    }
+
+    /// Ends the `transform` block being collected: hoists it when at least
+    /// one property mapped, warns otherwise (Fabellum rejects empty blocks,
+    /// and animated properties are not in Fabellum Script yet).
+    pub(super) fn close_transform_block(&mut self) {
+        let Some((_, number, name, props)) = self.transform_block.take() else {
+            return;
+        };
+        if props.is_empty() {
+            self.warnings.push(Diagnostic {
+                line: number,
+                message: format!(
+                    "`transform {name}` skipped; no supported properties \
+                     (animated transforms are not in Fabellum Script yet)"
+                ),
+            });
+            return;
+        }
+        self.transforms.push(format!("transform {name}:"));
+        self.transforms.extend(props);
+    }
+}

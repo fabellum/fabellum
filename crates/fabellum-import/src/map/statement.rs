@@ -5,7 +5,9 @@
 //! dialogue lines.
 
 use crate::scan::Line;
-use crate::text::{find_string_span, is_ident_start, is_label_name, split_first_word};
+use crate::text::{
+    find_string_span, is_definition_name, is_ident_start, is_label_name, split_first_word,
+};
 
 use super::{Mapper, POSITION_WORDS};
 
@@ -59,13 +61,38 @@ impl Mapper {
             self.error(line, "`show` needs a character");
             return;
         };
-        let expression = words.next().filter(|word| !POSITION_WORDS.contains(word));
-        let extras: Vec<&str> = words.collect();
-        if !extras.is_empty() {
+        let rest: Vec<&str> = words.collect();
+        // `at` introduces the placement; everything before it is the sprite
+        // expression and extra details, everything after it is the placement.
+        let at = rest.iter().position(|word| *word == "at");
+        let (head, after_at): (&[&str], &[&str]) = match at {
+            Some(index) => (&rest[..index], &rest[index + 1..]),
+            None => (rest.as_slice(), &[]),
+        };
+        let expression = head
+            .first()
+            .copied()
+            .filter(|word| !POSITION_WORDS.contains(word));
+        let mut dropped: Vec<&str> = head.iter().copied().skip(1).collect();
+        let mut transform = None;
+        if let Some(index) = at {
+            // Only user-defined transforms map: Ren'Py's built-in placements
+            // (`left`, `truecenter`, …) and placement expressions (`Move(1,
+            // 2)`) have no Fabellum equivalent, and a block whose properties
+            // were all skipped must not be referenced.
+            match after_at {
+                [only] if is_definition_name(only) && self.emitted_transforms.contains(*only) => {
+                    transform = Some(only);
+                }
+                _ => dropped.extend_from_slice(&rest[index..]),
+            }
+        }
+        if !dropped.is_empty() {
             self.warn(line, "extra `show` details dropped");
         }
         let expr = expression.map_or_default(|e| format!(" {e}"));
-        self.emit(line, &format!("show {character}{expr}"));
+        let placed = transform.map_or_default(|t| format!(" at {t}"));
+        self.emit(line, &format!("show {character}{expr}{placed}"));
     }
 
     pub(super) fn hide(&mut self, line: &Line, tail: &str) {

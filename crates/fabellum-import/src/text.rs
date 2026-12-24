@@ -42,6 +42,14 @@ pub(super) fn is_label_name(name: &str) -> bool {
     name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
+/// True when `name` can introduce a definition: a non-empty identifier that
+/// starts with a letter or underscore. Unlike [`is_label_name`] it rejects
+/// numbers and empty strings, and unlike a bare `is_ident_start` it rejects
+/// expressions such as `Move(1, 2)`.
+pub(super) fn is_definition_name(name: &str) -> bool {
+    is_ident_start(name) && is_label_name(name)
+}
+
 /// Splits `text` (everything after `image`) at the first `=` outside string
 /// literals, returning the trimmed name and value parts. Backslash escapes
 /// inside strings are skipped. Returns `None` when there is no unquoted `=`.
@@ -104,7 +112,18 @@ pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_character_call, split_image_assign};
+    use super::{is_character_call, is_definition_name, split_image_assign};
+
+    #[test]
+    fn definition_names_are_plain_identifiers() {
+        assert!(is_definition_name("center"));
+        assert!(is_definition_name("_x"));
+        assert!(is_definition_name("Move2"));
+        assert!(!is_definition_name(""));
+        assert!(!is_definition_name("123"));
+        assert!(!is_definition_name("Move(1, 2)"));
+        assert!(!is_definition_name("left center"));
+    }
 
     #[test]
     fn splits_image_assignments_at_the_first_top_level_equals() {

@@ -364,6 +364,29 @@ fn an_imported_image_definition_builds_and_runs() {
 }
 
 #[test]
+fn an_imported_transform_definition_builds_and_runs() {
+    let scratch = Scratch::new("import-transform");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("game.rpy"),
+        "transform center:\n    xalign 0.5\n    yalign 1.0\nlabel start:\n    show mei happy at center\n    narrator \"the end\"\n",
+    )
+    .expect("write rpy");
+    assert!(
+        run(scratch.path(), &["import", "game.rpy"])
+            .status
+            .success()
+    );
+    let script = std::fs::read_to_string(scratch.path().join("game.fbl")).expect("read fbl");
+    std::fs::write(scratch.path().join("demo/story.fbl"), &script).expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("[show mei (happy) at center]"), "{played}");
+    assert!(played.contains("the end"), "{played}");
+}
+
+#[test]
 fn a_transform_show_runs_in_the_terminal() {
     let scratch = Scratch::new("transform-show");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

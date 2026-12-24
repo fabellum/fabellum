@@ -427,6 +427,8 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `default x = 0`       | `let x = 0`                | top-level initialization (§4.9)       |
 | `define MAX = 3`      | `let MAX = 3`              | `Character(...)` definitions are skipped — character names are implicit |
 | `image bg x = "..."`  | `image x = "..."`          | `bg`/`cg` stripped; definitions hoisted to the top (§4.3a) |
+| `transform x:` block  | `transform x:`             | static properties only (xalign, yalign, zoom, rotate, alpha); hoisted (§4.3b) |
+| `show mei at x`       | `show mei at x`            | user-defined transforms only; built-in placements are dropped with a warning |
 | `jump label`          | `jump label`               | identical                               |
 | `call label` / `return` | `call label` / `return`  | identical                               |
 | `if cond:`            | `if cond:`                 | identical                               |
