@@ -224,6 +224,20 @@ $ unlock("gallery_art")
 `$ expr` is equivalent to the bare `expr` statement. Use `$` for Ren'Py muscle memory and for
 engine-API calls; `let` for declarations.
 
+A `let` may also appear at the **top level** (outside any label). Such a statement runs exactly
+once at startup, before the entry label, and is the idiomatic home for game-wide defaults and
+constants — the counterpart of Ren'Py's `default` / `define` / `init` blocks. Top-level variables
+are ordinary variables: labels read and mutate them like any other.
+
+```fbl
+let difficulty = 1              # set once at startup, before any label
+let hero_name: string = "Mei"
+
+label start:
+    if difficulty > 0:
+        narrator "Normal mode."
+```
+
 ### 4.10 Control flow at the end of a block
 
 What happens when control reaches the end of a block (a `label`, or a `menu` choice) without a

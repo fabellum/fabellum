@@ -26,18 +26,15 @@ impl RustType {
     }
 }
 
-/// Infers the type of every `let` in declaration order.
+/// Infers the type of every `let` in declaration order, including top-level
+/// `let` statements (game-wide initialization) and those nested in labels.
 ///
 /// # Errors
 ///
 /// Returns a [`CodegenError`] when a variable's type cannot be inferred.
 pub(super) fn infer_variables(program: &Program) -> Result<Vec<(String, RustType)>, CodegenError> {
     let mut vars: Vec<(String, RustType)> = Vec::new();
-    for stmt in program {
-        if let Statement::Label { body, .. } = stmt {
-            infer_block(body, &mut vars)?;
-        }
-    }
+    infer_block(program, &mut vars)?;
     Ok(vars)
 }
 

@@ -264,6 +264,22 @@ fn an_imported_script_builds_and_runs() {
 }
 
 #[test]
+fn a_top_level_let_initializes_before_the_first_label() {
+    let scratch = Scratch::new("toplevel-init");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "let trust = 5\nlabel start:\n    if trust > 3:\n        narrator \"trust is high\"\n    else:\n        narrator \"trust is low\"\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("trust is high"), "{played}");
+    assert!(!played.contains("trust is low"), "{played}");
+}
+
+#[test]
 fn build_without_a_story_fails_cleanly() {
     let scratch = Scratch::new("nostory");
     std::fs::create_dir(scratch.path().join("empty")).expect("create empty dir");
