@@ -329,10 +329,11 @@ struct Story {}
 async fn start<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
     game.narrator("Hi.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -390,10 +391,11 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     game.scene("room").at("dusk").with("fade").play().await;
     game.narrator("Wake up.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -401,10 +403,11 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     game.show("mei", Some("neutral"), None).await;
     game.say("mei", "Hello.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -416,10 +419,11 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     }
     game.narrator("We talked.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -429,10 +433,11 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
 async fn greet<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
     game.say("mei", "Hi there.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("greet", &slot, |_vars| {});
+        fabellum_runtime::save::write("greet", &slot, &game.snapshot(), |_vars| {});
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -443,10 +448,11 @@ async fn greet<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
 async fn end<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
     game.narrator("The end.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("end", &slot, |_vars| {});
+        fabellum_runtime::save::write("end", &slot, &game.snapshot(), |_vars| {});
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -511,7 +517,9 @@ fn main() {
             "label start:\n    let trust = 0\n    save \"s1\"\n    trust += 5\n    load \"s1\"\n",
         );
         assert!(
-            source.contains("fabellum_runtime::save::write(\"start\", \"s1\", |vars| {"),
+            source.contains(
+                "fabellum_runtime::save::write(\"start\", \"s1\", &game.snapshot(), |vars| {"
+            ),
             "{source}"
         );
         assert!(
@@ -529,6 +537,10 @@ fn main() {
             "{source}"
         );
         assert!(source.contains("story.trust = value;"), "{source}");
+        assert!(
+            source.contains("game.restore(state.checkpoint).await;"),
+            "{source}"
+        );
         assert!(source.contains("game.jump(&state.label);"), "{source}");
     }
 
@@ -536,7 +548,9 @@ fn main() {
     fn save_without_variables_captures_nothing() {
         let source = generate_source("label start:\n    save \"auto\"\n    load \"auto\"\n");
         assert!(
-            source.contains("fabellum_runtime::save::write(\"start\", \"auto\", |_vars| {});"),
+            source.contains(
+                "fabellum_runtime::save::write(\"start\", \"auto\", &game.snapshot(), |_vars| {});"
+            ),
             "{source}"
         );
         assert!(
@@ -551,7 +565,9 @@ fn main() {
             "label start:\n    let trust = 0\n    menu:\n        \"save me\":\n            save \"s2\"\n",
         );
         assert!(
-            source.contains("fabellum_runtime::save::write(\"start\", \"s2\", |vars| {"),
+            source.contains(
+                "fabellum_runtime::save::write(\"start\", \"s2\", &game.snapshot(), |vars| {"
+            ),
             "{source}"
         );
     }
@@ -562,7 +578,7 @@ fn main() {
         assert!(
             source.contains(
                 "    if let Some(slot) = game.take_save_request() {\n        \
-                 fabellum_runtime::save::write(\"start\", &slot, |_vars| {});\n    }"
+                 fabellum_runtime::save::write(\"start\", &slot, &game.snapshot(), |_vars| {});\n    }"
             ),
             "{source}"
         );
@@ -570,7 +586,7 @@ fn main() {
             source.contains(
                 "    if let Some(slot) = game.take_load_request() {\n        \
                  if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {\n            \
-                 game.jump(&state.label);\n            return;\n        }\n    }"
+                 game.restore(state.checkpoint).await;\n            game.jump(&state.label);\n            return;\n        }\n    }"
             ),
             "{source}"
         );
@@ -592,7 +608,7 @@ fn main() {
         let source = generate_source("label start:\n    let trust = 0\n    narrator \"Hi.\"\n");
         assert!(
             source.contains(
-                "        fabellum_runtime::save::write(\"start\", &slot, |vars| {\n            \
+                "        fabellum_runtime::save::write(\"start\", &slot, &game.snapshot(), |vars| {\n            \
                  vars.insert(\"trust\".into(), story.trust.into());\n        });"
             ),
             "{source}"
@@ -619,10 +635,10 @@ fn main() {
         assert!(
             source.contains(
                 ".await;\n    if let Some(slot) = game.take_save_request() {\n        \
-                 fabellum_runtime::save::write(\"start\", &slot, |_vars| {});\n    }\n    \
+                 fabellum_runtime::save::write(\"start\", &slot, &game.snapshot(), |_vars| {});\n    }\n    \
                  if let Some(slot) = game.take_load_request() {\n        \
                  if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {\n            \
-                 game.jump(&state.label);\n            return;\n        }\n    }\n    match fbl_choice {"
+                 game.restore(state.checkpoint).await;\n            game.jump(&state.label);\n            return;\n        }\n    }\n    match fbl_choice {"
             ),
             "{source}"
         );
@@ -725,7 +741,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     story.trust += 2;
     game.narrator("done").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, |vars| {
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
             vars.insert("trust".into(), story.trust.into());
             vars.insert("title".into(), story.title.into());
         });
@@ -739,6 +755,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
                 story.title = value.to_string();
             }
         }) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -850,7 +867,7 @@ struct Story {
 async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     game.narrator("hi").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, |vars| {
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
             vars.insert("trust".into(), story.trust.into());
         });
     }
@@ -860,6 +877,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
                 story.trust = value;
             }
         }) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -920,7 +938,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     if story.trust > 5 {
         game.say("mei", "Trusted.").await;
         if let Some(slot) = game.take_save_request() {
-            fabellum_runtime::save::write("start", &slot, |vars| {
+            fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
                 vars.insert("trust".into(), story.trust.into());
             });
         }
@@ -930,6 +948,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
                     story.trust = value;
                 }
             }) {
+                game.restore(state.checkpoint).await;
                 game.jump(&state.label);
                 return;
             }
@@ -937,7 +956,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     } else if story.trust > 2 {
         game.say("mei", "Kind of.").await;
         if let Some(slot) = game.take_save_request() {
-            fabellum_runtime::save::write("start", &slot, |vars| {
+            fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
                 vars.insert("trust".into(), story.trust.into());
             });
         }
@@ -947,6 +966,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
                     story.trust = value;
                 }
             }) {
+                game.restore(state.checkpoint).await;
                 game.jump(&state.label);
                 return;
             }
@@ -1008,7 +1028,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     while story.trust < 3 {
         game.narrator("tick").await;
         if let Some(slot) = game.take_save_request() {
-            fabellum_runtime::save::write("start", &slot, |vars| {
+            fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
                 vars.insert("trust".into(), story.trust.into());
             });
         }
@@ -1018,6 +1038,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
                     story.trust = value;
                 }
             }) {
+                game.restore(state.checkpoint).await;
                 game.jump(&state.label);
                 return;
             }
@@ -1026,7 +1047,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     }
     game.narrator("done").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, |vars| {
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
             vars.insert("trust".into(), story.trust.into());
         });
     }
@@ -1036,6 +1057,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
                 story.trust = value;
             }
         }) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -1094,10 +1116,11 @@ struct Story {}
 async fn start<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
     let fbl_choice = game.menu(&["Open the door.", "Walk away."]).await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
+            game.restore(state.checkpoint).await;
             game.jump(&state.label);
             return;
         }
@@ -1110,10 +1133,11 @@ async fn start<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
         _ => {
             game.narrator("You leave.").await;
             if let Some(slot) = game.take_save_request() {
-                fabellum_runtime::save::write("start", &slot, |_vars| {});
+                fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
             }
             if let Some(slot) = game.take_load_request() {
                 if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
+                    game.restore(state.checkpoint).await;
                     game.jump(&state.label);
                     return;
                 }

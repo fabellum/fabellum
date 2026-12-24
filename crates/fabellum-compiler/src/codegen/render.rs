@@ -111,9 +111,7 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
 /// `Game::preload_*` call with the optional detail as `Some(..)` or `None`.
 fn generate_preload(out: &mut String, stmt: &Statement, pad: &str) {
     let (method, name, detail) = match stmt {
-        Statement::PreloadScene { name, variant } => {
-            ("preload_scene", name, variant.as_deref())
-        }
+        Statement::PreloadScene { name, variant } => ("preload_scene", name, variant.as_deref()),
         Statement::PreloadCharacter { name, expression } => {
             ("preload_character", name, expression.as_deref())
         }

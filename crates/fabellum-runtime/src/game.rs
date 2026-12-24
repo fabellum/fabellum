@@ -5,6 +5,7 @@
 //! queries read it (CQRS).
 
 use crate::render::{Renderer, Style, TerminalRenderer, Transform};
+use crate::save::Checkpoint;
 
 /// Drives a transpiled story: dispatches labels, renders text, reads choices.
 ///
@@ -17,6 +18,9 @@ pub struct Game<R> {
     transforms: Vec<Transform>,
     tables: Vec<(String, Vec<(String, String)>)>,
     language: Option<String>,
+    music: Option<String>,
+    scene: Option<(String, Option<String>)>,
+    sprites: Vec<(String, Option<String>)>,
     renderer: R,
 }
 
@@ -44,6 +48,9 @@ impl<R: Renderer> Game<R> {
             transforms: Vec::new(),
             tables: Vec::new(),
             language: None,
+            music: None,
+            scene: None,
+            sprites: Vec::new(),
             renderer,
         }
     }
@@ -136,19 +143,13 @@ impl<R: Renderer> Game<R> {
                     .find(|known| known.name == name)
             })
             .cloned();
-        if let Some(path) = self.resolve_image(character, expression) {
-            self.renderer
-                .show_defined(character, &path, expression, transform.as_ref())
-                .await;
-        } else {
-            self.renderer
-                .show(character, expression, transform.as_ref())
-                .await;
-        }
+        self.present(character, expression, transform.as_ref())
+            .await;
     }
 
     /// Takes `character` off stage.
     pub async fn hide(&mut self, character: &str) {
+        self.sprites.retain(|(known, _)| known != character);
         self.renderer.hide(character).await;
     }
 
@@ -165,11 +166,13 @@ impl<R: Renderer> Game<R> {
 
     /// Starts looping background music at `track`.
     pub async fn play_music(&mut self, track: &str) {
+        self.music = Some(track.to_string());
         self.renderer.play_music(track).await;
     }
 
     /// Stops the background music.
     pub async fn stop_music(&mut self) {
+        self.music = None;
         self.renderer.stop_music().await;
     }
 
@@ -220,6 +223,60 @@ impl<R: Renderer> Game<R> {
         self.pending_label.is_some()
     }
 
+    /// The track playing right now, if any. Checkpoints store it (Ren'Py keeps
+    /// music in the save) so a load can resume the soundtrack.
+    #[must_use]
+    pub fn music(&self) -> Option<&str> {
+        self.music.as_deref()
+    }
+
+    /// The display snapshot a checkpoint carries: the track playing, the
+    /// backdrop, and the sprites on stage (Ren'Py stores display state in the
+    /// save for the same reason).
+    #[must_use]
+    pub fn snapshot(&self) -> Checkpoint {
+        Checkpoint {
+            music: self.music.clone(),
+            scene: self.scene.clone(),
+            sprites: self.sprites.clone(),
+        }
+    }
+
+    /// Restores a checkpoint's music, backdrop, and sprites — the picture and
+    /// soundtrack as of the save — so a load lands on the screen it was saved
+    /// from, not whatever the menu left on stage.
+    pub async fn restore(&mut self, checkpoint: Checkpoint) {
+        self.restore_music(checkpoint.music).await;
+        if let Some((image, variant)) = &checkpoint.scene {
+            self.commit_scene(image, variant.as_deref(), None).await;
+        }
+        let stage: Vec<String> = self.sprites.iter().map(|(name, _)| name.clone()).collect();
+        for name in stage {
+            if checkpoint.sprites.iter().any(|(known, _)| *known == name) {
+                continue;
+            }
+            self.sprites.retain(|(known, _)| *known != name);
+            self.renderer.hide(&name).await;
+        }
+        for (character, expression) in &checkpoint.sprites {
+            self.present(character, expression.as_deref(), None).await;
+        }
+    }
+
+    /// Restores the music a checkpoint captured: plays `track`, or stops when
+    /// it is `None` — but only when it differs from what already plays, so a
+    /// load never restarts the same track (the restart crackle included).
+    pub async fn restore_music(&mut self, track: Option<String>) {
+        if track.as_ref() == self.music.as_ref() {
+            return;
+        }
+        self.music = track;
+        match self.music.as_deref() {
+            Some(track) => self.renderer.play_music(track).await,
+            None => self.renderer.stop_music().await,
+        }
+    }
+
     /// Takes the renderer's pending save request (the slot its overlay asked
     /// to save to), clearing it; renderers without an overlay report none.
     #[must_use]
@@ -235,11 +292,32 @@ impl<R: Renderer> Game<R> {
     }
 
     async fn commit_scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
+        self.scene = Some((image.to_string(), variant.map(str::to_string)));
         if let Some(path) = self.resolve_image(image, variant) {
             self.renderer.scene_defined(image, &path, transition).await;
         } else {
             self.renderer.scene(image, variant, transition).await;
         }
+    }
+
+    /// Puts `character` on stage through the renderer and tracks them for
+    /// checkpoints; a sprite replaces any earlier one of the same character.
+    async fn present(
+        &mut self,
+        character: &str,
+        expression: Option<&str>,
+        transform: Option<&Transform>,
+    ) {
+        if let Some(path) = self.resolve_image(character, expression) {
+            self.renderer
+                .show_defined(character, &path, expression, transform)
+                .await;
+        } else {
+            self.renderer.show(character, expression, transform).await;
+        }
+        self.sprites.retain(|(known, _)| known != character);
+        self.sprites
+            .push((character.to_string(), expression.map(str::to_string)));
     }
 
     /// Resolves `base` (plus the optional `detail` — a variant or expression)
@@ -313,6 +391,7 @@ mod tests {
     use super::Game;
     use crate::exec::block_on;
     use crate::render::{Renderer, Style, Transform};
+    use crate::save::Checkpoint;
     use std::cell::RefCell;
     use std::future::Future;
     use std::rc::Rc;
@@ -677,6 +756,117 @@ mod tests {
                 Event::Voice("hello.ogg".to_string()),
                 Event::Music(None),
             ]
+        );
+    }
+
+    #[test]
+    fn music_state_tracks_what_plays() {
+        let (mut game, _events) = record(&[]);
+        assert_eq!(game.music(), None);
+        block_on(game.play_music("theme.ogg"));
+        assert_eq!(game.music(), Some("theme.ogg"));
+        block_on(game.stop_music());
+        assert_eq!(game.music(), None);
+    }
+
+    #[test]
+    fn restore_music_resumes_the_saved_track() {
+        let (mut game, events) = record(&[]);
+        block_on(game.restore_music(Some("theme.ogg".to_string())));
+        assert_eq!(game.music(), Some("theme.ogg"));
+        assert!(
+            events
+                .borrow()
+                .contains(&Event::Music(Some("theme.ogg".to_string()))),
+            "the restored track reaches the renderer"
+        );
+    }
+
+    #[test]
+    fn restore_music_skips_a_track_that_already_plays() {
+        let (mut game, events) = record(&[]);
+        block_on(game.play_music("theme.ogg"));
+        let before = events.borrow().len();
+        block_on(game.restore_music(Some("theme.ogg".to_string())));
+        assert_eq!(events.borrow().len(), before, "no restart, no crackle");
+    }
+
+    #[test]
+    fn restore_music_stops_when_the_save_was_silent() {
+        let (mut game, events) = record(&[]);
+        block_on(game.play_music("theme.ogg"));
+        block_on(game.restore_music(None));
+        assert_eq!(game.music(), None);
+        assert!(
+            events.borrow().contains(&Event::Music(None)),
+            "silence reaches the renderer"
+        );
+    }
+
+    #[test]
+    fn snapshot_captures_the_picture_and_soundtrack() {
+        let (mut game, _events) = record(&[]);
+        block_on(async {
+            game.scene("street").at("night").play().await;
+            game.show("mei", Some("happy"), None).await;
+            game.play_music("theme.ogg").await;
+        });
+        let snapshot = game.snapshot();
+        assert_eq!(snapshot.music.as_deref(), Some("theme.ogg"));
+        assert_eq!(
+            snapshot.scene,
+            Some(("street".to_string(), Some("night".to_string())))
+        );
+        assert_eq!(
+            snapshot.sprites,
+            vec![("mei".to_string(), Some("happy".to_string()))]
+        );
+    }
+
+    #[test]
+    fn restore_rebuilds_the_saved_picture() {
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.scene("menu").play().await;
+            game.show("rin", None, None).await;
+        });
+        let checkpoint = Checkpoint {
+            music: Some("theme.ogg".to_string()),
+            scene: Some(("office".to_string(), None)),
+            sprites: vec![("mei".to_string(), Some("happy".to_string()))],
+        };
+        block_on(game.restore(checkpoint));
+        assert!(
+            events.borrow().contains(&Event::Scene {
+                image: "office".to_string(),
+                variant: None,
+                transition: None,
+            }),
+            "the backdrop is rebuilt"
+        );
+        assert!(
+            events.borrow().contains(&Event::Hide("rin".to_string())),
+            "sprites missing from the save leave the stage"
+        );
+        assert!(
+            events.borrow().contains(&Event::Show(
+                "mei".to_string(),
+                Some("happy".to_string()),
+                None,
+            )),
+            "the saved sprite comes back"
+        );
+        assert_eq!(game.music(), Some("theme.ogg"));
+    }
+
+    #[test]
+    fn restore_clears_sprites_when_the_save_had_none() {
+        let (mut game, events) = record(&[]);
+        block_on(game.show("rin", None, None));
+        block_on(game.restore(Checkpoint::default()));
+        assert!(
+            events.borrow().contains(&Event::Hide("rin".to_string())),
+            "the stage empties to match the save"
         );
     }
 

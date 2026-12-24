@@ -12,32 +12,38 @@ use super::stmt::Ctx;
 use super::ty::RustType;
 use super::{line, rust_ident};
 
-/// Emits the checkpoint write for `save "slot"`.
+/// Emits the checkpoint write for `save "slot"`: the display snapshot (music,
+/// backdrop, sprites) rides along so a later load rebuilds the picture.
 pub(super) fn generate_save(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) {
     let header = format!(
-        "{pad}fabellum_runtime::save::write({}, {}, ",
+        "{pad}fabellum_runtime::save::write({}, {}, &game.snapshot(), ",
         rust_string(ctx.label),
         rust_string(slot)
     );
     emit_capture(out, pad, ctx, &header, ");");
 }
 
-/// Emits the checkpoint read for `load "slot"`: restore the variables, then
-/// jump to the saved label and stop this label's execution.
+/// Emits the checkpoint read for `load "slot"`: restore the variables and the
+/// display state, then jump to the saved label and stop this label's
+/// execution.
 pub(super) fn generate_load(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) {
     let header = format!(
         "{pad}if let Some(state) = fabellum_runtime::save::read({}, ",
         rust_string(slot)
     );
     emit_restore(out, pad, ctx, &header, ") {");
+    line(
+        out,
+        &format!("{pad}    game.restore(state.checkpoint).await;"),
+    );
     line(out, &format!("{pad}    game.jump(&state.label);"));
     line(out, &format!("{pad}    return;"));
     line(out, &format!("{pad}}}"));
 }
 
 /// Emits the overlay guard that follows every input statement: a pending save
-/// writes the checkpoint here, a pending load restores the variables and jumps
-/// to the saved label.
+/// writes the checkpoint here, a pending load restores the variables and the
+/// display state, then jumps to the saved label.
 pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
     let inner = format!("{pad}    ");
     line(
@@ -45,7 +51,7 @@ pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
         &format!("{pad}if let Some(slot) = game.take_save_request() {{"),
     );
     let header = format!(
-        "{inner}fabellum_runtime::save::write({}, &slot, ",
+        "{inner}fabellum_runtime::save::write({}, &slot, &game.snapshot(), ",
         rust_string(ctx.label)
     );
     emit_capture(out, &inner, ctx, &header, ");");
@@ -56,6 +62,10 @@ pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
     );
     let header = format!("{inner}if let Some(state) = fabellum_runtime::save::read(&slot, ");
     emit_restore(out, &inner, ctx, &header, ") {");
+    line(
+        out,
+        &format!("{inner}    game.restore(state.checkpoint).await;"),
+    );
     line(out, &format!("{inner}    game.jump(&state.label);"));
     line(out, &format!("{inner}    return;"));
     line(out, &format!("{inner}}}"));

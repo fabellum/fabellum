@@ -365,9 +365,11 @@ Renderers without audio ignore these statements; the terminal renderer announces
 ### 4.12 `save` / `load`
 
 `save "slot"` checkpoints the story at the current **label**: every `let` variable declared in
-the project is captured together with the label's name. `load "slot"` restores a checkpoint:
-the variables are written back, and execution resumes at the **top of the saved label** (the
-rest of the current label is skipped).
+the project is captured together with the label's name and the current **display state** — the
+playing music track, the backdrop (scene and variant), and the sprites on stage (with their
+expressions). `load "slot"` restores a checkpoint: the variables are written back, the display
+state is restored (music resumes, the backdrop and sprites are rebuilt), and execution resumes
+at the **top of the saved label** (the rest of the current label is skipped).
 
 ```fbl
 label start:
@@ -385,8 +387,25 @@ label start:
 
 Checkpoints live in `saves/<slot>.json` under the game directory; slot names are mapped to
 safe filenames. A missing or corrupt slot warns on stderr and lets the story continue — loading
-never crashes a playthrough. Saves are per-project, not per-save-file metadata: the engine
-does not yet ship a save/load UI.
+never crashes a playthrough. Saves written before display state existed still load: their
+checkpoints restore an empty picture, and the next `scene` / `show` / `music` statement repaints.
+
+To build a load menu of your own, `has_save("slot")` returns `true` when a usable checkpoint
+exists in the slot:
+
+```fbl
+label load_menu:
+    menu:
+        "Auto":
+            if has_save("auto"):
+                load "auto"
+            else:
+                narrator "The auto slot is empty."
+                jump load_menu
+```
+
+Saves are per-project. The GPU backend ships a save/load overlay (Esc): fixed slots 1–10 plus
+any existing slots, each row showing the slot name and the label it resumes at.
 
 ### 4.13 `while`
 
@@ -438,8 +457,11 @@ v0.1 expressions support:
 - **Logical:** `and`, `or`, `not` (aliases: `&&`, `||`, `!`).
 - **Variables and literals** (§2.4).
 - **Parentheses** for grouping.
-- **Function calls** to the engine API: `name(arg, ...)`, e.g. `random(1, 10)`, `unlock("x")`.
-  The set of built-in functions is an extension point; v0.1 fixes the call syntax.
+- **Function calls** to the engine API: `name(arg, ...)`, e.g. `unlock("x")`, `has_save("s1")`.
+  The set of built-in functions is an extension point; v0.1 fixes the call syntax. The shipped
+  built-ins are `unlock(name)` (records an achievement in `achievements.json` under the game
+  directory — the building block of CG galleries), `is_unlocked(name)`, and `has_save(slot)`
+  (§4.12).
 
 Operator precedence (highest → lowest): `not`/`!`, then `*` `/` `%`, then `+` `-`, then
 comparisons, then `and`/`&&`, then `or`/`||`. Parentheses override.
@@ -547,10 +569,10 @@ is reported as a warning (skipped) or an error (with a line number).
 
 ## 9. Out of scope for v0.1
 
-Deferred to later versions: voice, localization tables, a save/load UI, gallery/achievements,
-animated transform properties (tweens), fully custom windows (Ren'Py-style screens), `init`
-blocks, and arbitrary code blocks. Textbox styling is in v0.1 (§4.3c). The core in §4–§6 is
-what v0.1 guarantees.
+Deferred to later versions: animated transform properties (tweens), fully custom windows
+(Ren'Py-style screens), `init` blocks, arbitrary code blocks, and a built-in gallery component
+(scripts assemble galleries from `unlock` / `is_unlocked`, as `examples/demo-vn` does).
+Textbox styling is in v0.1 (§4.3c). The core in §4–§6 is what v0.1 guarantees.
 
 ## 10. Example
 

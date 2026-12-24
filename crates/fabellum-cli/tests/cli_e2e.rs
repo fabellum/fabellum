@@ -289,7 +289,8 @@ fn demo_example_showcases_menu_gallery_and_saves() {
         .join("demo/.fabellum/build/target/debug/demo");
     // Gallery while everything is locked → back → new game → hand the file
     // over → good ending → main menu → gallery with the street unlocked →
-    // back → load the auto-save → resumes at the checkpoint → main menu.
+    // back → load menu → auto slot → resumes at the checkpoint (picture and
+    // music included) → main menu.
     let mut child = Command::new(&binary)
         .current_dir(scratch.path().join("demo"))
         .stdin(Stdio::piped())
@@ -303,7 +304,7 @@ fn demo_example_showcases_menu_gallery_and_saves() {
             .stdin
             .as_mut()
             .expect("piped stdin")
-            .write_all(b"2\n1\n4\n1\n1\n1\n2\n1\n4\n3\n1\n")
+            .write_all(b"2\n1\n4\n1\n1\n1\n2\n1\n4\n3\n1\n1\n")
             .expect("write choices");
     }
     let out = child.wait_with_output().expect("game output");
@@ -311,14 +312,21 @@ fn demo_example_showcases_menu_gallery_and_saves() {
     let played = stdout_text(&out);
     assert!(played.contains("1. New Game"), "{played}");
     assert!(played.contains("3. Load Game"), "{played}");
+    // The load menu offers the auto slot and the manual slots.
+    assert!(played.contains("1. Auto"), "{played}");
+    assert!(played.contains("2. Slot 1"), "{played}");
     // First gallery visit: the scene is still locked.
     assert!(
         played.contains("You have not seen this scene yet."),
         "{played}"
     );
-    // After playing it: the gallery shows the unlocked street.
-    assert!(
-        played.contains("Seen: the city, humming after midnight."),
+    // The gallery shows pictures only — no captions for seen scenes.
+    assert!(!played.contains("Seen:"), "{played}");
+    // After playing it: the gallery shows the unlocked street (the opening
+    // shows it once too, hence the count).
+    assert_eq!(
+        played.matches("[scene: street at night with fade]").count(),
+        2,
         "{played}"
     );
     // The good ending plays, then the load resumes from the checkpoint.
@@ -334,6 +342,11 @@ fn demo_example_showcases_menu_gallery_and_saves() {
         std::fs::read_to_string(scratch.path().join("demo/saves/auto.json")).expect("save file");
     assert!(save.contains("\"label\": \"wrap_up\""), "{save}");
     assert!(save.contains("\"trust\": 1"), "{save}");
+    // The checkpoint carries the display state: the track that was playing.
+    assert!(
+        save.contains("\"music\": \"assets/audio/theme.wav\""),
+        "{save}"
+    );
 }
 
 #[test]
