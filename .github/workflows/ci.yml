@@ -20,7 +20,11 @@ jobs:
     name: fmt, lint, test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # v7 (>= v6.0.3) is required: this repo uses the SHA-256 object format,
+      # which older checkout versions cannot fetch — they init a SHA-1
+      # workspace, and the server rejects the mismatched client
+      # (actions/checkout#1843).
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
