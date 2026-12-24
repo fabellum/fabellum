@@ -38,6 +38,8 @@ pub enum Statement {
     Music { track: Option<String> },
     /// `sound "path"` plays a one-shot sound effect.
     Sound { path: String },
+    /// `voice "path"` plays a one-shot voice line, typically synchronized with dialogue.
+    Voice { path: String },
     /// `narrator "text"`.
     Narrator { text: String },
     /// `speaker "text"` — character dialogue.

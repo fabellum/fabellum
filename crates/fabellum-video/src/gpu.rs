@@ -379,4 +379,10 @@ impl Renderer for Gpu {
             play_sound_once(&sound);
         }
     }
+
+    async fn play_voice(&mut self, path: &str) {
+        if let Some(sound) = self.sounds.load(path).await {
+            play_sound_once(&sound);
+        }
+    }
 }

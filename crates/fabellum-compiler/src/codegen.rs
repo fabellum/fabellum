@@ -365,7 +365,7 @@ fn main() {
     #[test]
     fn generates_audio_commands() {
         let source = generate_source(
-            "label start:\n    music \"theme.ogg\"\n    sound \"click.ogg\"\n    music stop\n",
+            "label start:\n    music \"theme.ogg\"\n    sound \"click.ogg\"\n    voice \"hello.ogg\"\n    music stop\n",
         );
         assert!(
             source.contains("game.play_music(\"theme.ogg\").await;"),
@@ -373,6 +373,10 @@ fn main() {
         );
         assert!(
             source.contains("game.play_sound(\"click.ogg\").await;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("game.play_voice(\"hello.ogg\").await;"),
             "{source}"
         );
         assert!(source.contains("game.stop_music().await;"), "{source}");

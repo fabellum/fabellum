@@ -61,8 +61,8 @@ character names, and variable names follow this rule.
 ### 2.5 Keywords
 
 Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `narrator`, `music`,
-`sound`, `menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `while`, `break`, `continue`,
-`let`, `with`, `at`, `and`, `or`, `not`, `true`, `false`, `null`, `save`, `load`.
+`sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `while`, `break`,
+`continue`, `let`, `with`, `at`, `and`, `or`, `not`, `true`, `false`, `null`, `save`, `load`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -292,7 +292,7 @@ What happens when control reaches the end of a block (a `label`, or a `menu` cho
 A `return` with no active `call` also ends the playthrough. This keeps flow explicit: use `jump`
 to move between sections and `call`/`return` for reusable detours.
 
-### 4.11 `music` / `sound`
+### 4.11 `music` / `sound` / `voice`
 
 `music "track"` starts looping background music at `track`, a path relative to the game
 directory (e.g. `assets/audio/theme.ogg`). Playing a new track replaces the current one;
@@ -300,11 +300,15 @@ repeating the track that is already playing does nothing. `music stop` stops the
 
 `sound "path"` plays a one-shot sound effect at `path`.
 
+`voice "path"` plays a one-shot voice line at `path` — typically a recording of a character
+speaking, synchronized with the dialogue on screen.
+
 ```fbl
 label start:
     scene street at night
     music "assets/audio/theme.ogg"
     sound "assets/audio/click.ogg"
+    voice "assets/audio/hello.ogg"
 ```
 
 Renderers without audio ignore these statements; the terminal renderer announces them.
@@ -442,6 +446,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `play music "song"`   | `music "song"`             | looping background music                |
 | `stop music`          | `music stop`               | stops the music                         |
 | `play sound "click"`  | `sound "click"`            | one-shot sound effect                   |
+| `voice "hello"`       | `voice "hello"`            | one-shot voice line                     |
 | `$ trust += 1`        | `trust += 1` / `$ trust += 1` | `$` kept as sugar                    |
 | `default x = 0`       | `let x = 0`                | top-level initialization (§4.9)       |
 | `define MAX = 3`      | `let MAX = 3`              | `Character(...)` definitions are skipped — character names are implicit |

@@ -125,6 +125,7 @@ impl Parser<'_> {
             Some(Token::Narrator) => self.parse_narrator(),
             Some(Token::Music) => self.parse_music(),
             Some(Token::Sound) => self.parse_sound(),
+            Some(Token::Voice) => self.parse_voice(),
             Some(Token::Save) => self.parse_save(),
             Some(Token::Load) => self.parse_load(),
             Some(Token::Jump) => self.parse_jump(),
@@ -259,6 +260,14 @@ impl Parser<'_> {
         let path = self.expect_str()?;
         self.end_statement()?;
         Ok(Statement::Sound { path })
+    }
+
+    /// `voice "path"` plays a one-shot voice line.
+    fn parse_voice(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let path = self.expect_str()?;
+        self.end_statement()?;
+        Ok(Statement::Voice { path })
     }
 
     fn parse_jump(&mut self) -> Result<Statement, ParseError> {
@@ -634,6 +643,25 @@ mod tests {
                 ],
             }]
         );
+    }
+
+    #[test]
+    fn parses_voice_statement() {
+        let stmts = ast("label start:\n    voice \"hello.ogg\"\n");
+        assert_eq!(
+            stmts,
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Voice {
+                    path: "hello.ogg".to_owned(),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn voice_needs_a_path() {
+        assert_eq!(error("label start:\n    voice 42\n"), "expected a string");
     }
 
     #[test]

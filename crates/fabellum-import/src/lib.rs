@@ -162,6 +162,21 @@ label start:
     }
 
     #[test]
+    fn voice_statements_pass_through() {
+        let result = imported("label start:\n    voice \"hello.ogg\"\n");
+        assert_eq!(result.script, "label start:\n    voice \"hello.ogg\"\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_voice_without_a_path_is_an_error() {
+        let errors = import("label start:\n    voice\n").expect_err("fails");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].line, 2);
+        assert!(errors[0].message.contains("voice"), "{}", errors[0]);
+    }
+
+    #[test]
     fn dialogue_with_an_expression_shows_the_sprite() {
         let result = imported("label start:\n    mei happy \"Hi.\"\n");
         assert_eq!(

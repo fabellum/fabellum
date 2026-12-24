@@ -29,6 +29,7 @@ pub enum Token {
     At,
     Music,
     Sound,
+    Voice,
     Save,
     Load,
     // Literal keywords.
@@ -113,6 +114,7 @@ pub(super) fn keyword(word: &str) -> Option<Token> {
         "at" => Some(Token::At),
         "music" => Some(Token::Music),
         "sound" => Some(Token::Sound),
+        "voice" => Some(Token::Voice),
         "save" => Some(Token::Save),
         "load" => Some(Token::Load),
         "and" => Some(Token::And),

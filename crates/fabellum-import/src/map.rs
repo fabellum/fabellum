@@ -119,7 +119,8 @@ impl Mapper {
             "break" | "continue" => self.emit(line, keyword),
             "play" => self.play(line, tail),
             "stop" => self.stop(line, tail),
-            "queue" | "voice" | "with" => {
+            "voice" => self.voice_(line, tail),
+            "queue" | "with" => {
                 self.warn(
                     line,
                     &format!("`{keyword}` skipped; not in Fabellum Script"),

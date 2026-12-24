@@ -84,6 +84,12 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
                 &format!("{pad}game.play_sound({}).await;", rust_string(path)),
             );
         }
+        Statement::Voice { path } => {
+            line(
+                out,
+                &format!("{pad}game.play_voice({}).await;", rust_string(path)),
+            );
+        }
         _ => return Err(error("not a render command")),
     }
     Ok(())

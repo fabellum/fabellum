@@ -146,6 +146,11 @@ impl<R: Renderer> Game<R> {
         self.renderer.play_sound(path).await;
     }
 
+    /// Plays a one-shot voice line at `path`.
+    pub async fn play_voice(&mut self, path: &str) {
+        self.renderer.play_voice(path).await;
+    }
+
     // --- Queries ---
 
     /// Takes the pending label, if any, clearing it (dispatcher step).
@@ -248,6 +253,7 @@ mod tests {
         Choose(Vec<String>),
         Music(Option<String>),
         Sound(String),
+        Voice(String),
     }
 
     #[derive(Default)]
@@ -332,6 +338,11 @@ mod tests {
             self.events
                 .borrow_mut()
                 .push(Event::Sound(path.to_string()));
+        }
+        async fn play_voice(&mut self, path: &str) {
+            self.events
+                .borrow_mut()
+                .push(Event::Voice(path.to_string()));
         }
     }
 
@@ -533,6 +544,7 @@ mod tests {
         block_on(async {
             game.play_music("theme.ogg").await;
             game.play_sound("click.ogg").await;
+            game.play_voice("hello.ogg").await;
             game.stop_music().await;
         });
         assert_eq!(
@@ -540,6 +552,7 @@ mod tests {
             vec![
                 Event::Music(Some("theme.ogg".to_string())),
                 Event::Sound("click.ogg".to_string()),
+                Event::Voice("hello.ogg".to_string()),
                 Event::Music(None),
             ]
         );

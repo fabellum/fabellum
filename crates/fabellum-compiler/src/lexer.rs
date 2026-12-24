@@ -121,6 +121,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_voice_keyword() {
+        let tokens = lex("voice");
+        assert_eq!(tokens, vec![Token::Voice, Token::Eof]);
+    }
+
+    #[test]
     fn lexes_save_keywords() {
         let tokens = lex("save load");
         assert_eq!(tokens, vec![Token::Save, Token::Load, Token::Eof]);

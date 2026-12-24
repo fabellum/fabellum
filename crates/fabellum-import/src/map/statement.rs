@@ -173,6 +173,19 @@ impl Mapper {
         self.emit(line, &format!("{kind} {string}"));
     }
 
+    pub(super) fn voice_(&mut self, line: &Line, tail: &str) {
+        let Some((string, start, end)) = find_string_span(tail) else {
+            self.error(line, "`voice` needs a file path");
+            return;
+        };
+        let before: Vec<&str> = tail[..start].split_whitespace().collect();
+        let after: Vec<&str> = tail[end..].split_whitespace().collect();
+        if !before.is_empty() || !after.is_empty() {
+            self.warn(line, "extra `voice` details dropped");
+        }
+        self.emit(line, &format!("voice {string}"));
+    }
+
     pub(super) fn stop(&mut self, line: &Line, tail: &str) {
         match tail.split_whitespace().next() {
             Some("music") => self.emit(line, "music stop"),

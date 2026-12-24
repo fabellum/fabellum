@@ -91,6 +91,12 @@ pub trait Renderer {
     fn play_sound(&mut self, _path: &str) -> impl Future<Output = ()> {
         std::future::ready(())
     }
+    /// Plays a one-shot voice line at `path`; renderers without audio
+    /// ignore it (default no-op). Voice lives on its own method so backends
+    /// can treat it differently from sound effects (separate channel, ducking).
+    fn play_voice(&mut self, _path: &str) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
 }
 
 /// Renders to the terminal: text to stdout, choices from stdin.
@@ -179,6 +185,9 @@ impl Renderer for TerminalRenderer {
     }
     async fn play_sound(&mut self, path: &str) {
         println!("[sound: {path}]");
+    }
+    async fn play_voice(&mut self, path: &str) {
+        println!("[voice: {path}]");
     }
 }
 
