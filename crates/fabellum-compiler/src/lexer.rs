@@ -145,6 +145,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_style_keyword() {
+        let tokens = lex("style");
+        assert_eq!(tokens, vec![Token::Style, Token::Eof]);
+    }
+
+    #[test]
     fn lexes_literal_keywords() {
         let tokens = lex("true false null");
         assert_eq!(

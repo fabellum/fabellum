@@ -9,7 +9,7 @@ mod save;
 mod stmt;
 mod ty;
 
-use crate::ast::{Program, Statement};
+use crate::ast::{Program, Statement, StyleValue};
 use std::fmt::{self, Write};
 
 /// A code generation error (e.g. an uninferable variable type).
@@ -216,11 +216,32 @@ fn transform_literal(name: &str, props: &[(String, f64)]) -> String {
     literal
 }
 
+/// Emits the runtime literal for a `style` definition (spec §4.3c):
+/// set properties become `Some(value)` fields, the rest stay `None`.
+pub(super) fn style_literal(name: &str, props: &[(String, StyleValue)]) -> String {
+    let mut literal = format!("Style {{ name: {}.to_string(),", expr::rust_string(name));
+    for (prop, value) in props {
+        let rendered = match value {
+            StyleValue::Number(number) => format!("Some({})", float_lit(*number)),
+            StyleValue::Color([r, g, b]) => format!(
+                "Some([{}, {}, {}])",
+                float_lit(f64::from(*r)),
+                float_lit(f64::from(*g)),
+                float_lit(f64::from(*b))
+            ),
+        };
+        // `write!` to a `String` never fails; the result is dropped on purpose.
+        let _ = write!(literal, " {prop}: {rendered},");
+    }
+    literal.push_str(" ..Style::default() }");
+    literal
+}
+
 /// Formats an `f64` as a Rust float literal.
 ///
 /// Whole values keep an explicit `.0` suffix: a bare `1` inside `Some(..)`
 /// infers as an integer and fails to compile against `Option<f32>` fields.
-fn float_lit(value: f64) -> String {
+pub(super) fn float_lit(value: f64) -> String {
     if value.is_finite() && value.fract() == 0.0 {
         format!("{value:.1}")
     } else {
@@ -949,6 +970,20 @@ label end:
         let program = parse(&tokens).expect("valid program");
         let err = generate(&program).expect_err("unknown transform should fail generation");
         assert_eq!(err.message, "unknown transform `nowhere`");
+    }
+
+    #[test]
+    fn emits_set_style_calls() {
+        let source = generate_source(
+            "label start:\n    style dark:\n        size 28\n        color \"#ff0000\"\n    narrator \"hi\"\n",
+        );
+        assert!(
+            source.contains(
+                "game.set_style(&Style { name: \"dark\".to_string(), \
+                 size: Some(28.0), color: Some([1.0, 0.0, 0.0]), ..Style::default() }).await;"
+            ),
+            "{source}"
+        );
     }
 
     #[test]

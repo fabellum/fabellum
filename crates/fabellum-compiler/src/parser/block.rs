@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Block-structured statements: `label`, `menu`, `transform`, and
+//! Block-structured statements: `label`, `menu`, `transform`, `style`, and
 //! `if`/`elif`/`else`.
 
-use crate::ast::{Branch, Choice, Statement};
+use crate::ast::{Branch, Choice, Statement, StyleValue};
 use crate::lexer::Token;
 
 use super::{ParseError, Parser};
@@ -50,6 +50,63 @@ impl Parser<'_> {
         if !TRANSFORM_PROPS.contains(&name.as_str()) {
             return Err(Self::error(format!("unknown transform property `{name}`")));
         }
+        let value = self.number_value()?;
+        self.end_statement()?;
+        Ok((name, value))
+    }
+
+    /// Parses `style name:` followed by an indented block of presentation
+    /// properties (spec §4.3c).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed styles, unknown or duplicate
+    /// properties, or invalid colors.
+    pub(super) fn parse_style(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let name = self.expect_ident()?;
+        self.expect(&Token::Colon, "`:`")?;
+        let props = self.parse_indented_block(Self::parse_style_prop)?;
+        for (index, (prop, _)) in props.iter().enumerate() {
+            if props[..index].iter().any(|(earlier, _)| earlier == prop) {
+                return Err(Self::error(format!("duplicate style property `{prop}`")));
+            }
+        }
+        Ok(Statement::Style { name, props })
+    }
+
+    /// Parses one `property value` line inside a style block.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on unknown properties, non-numeric values, or
+    /// invalid colors.
+    fn parse_style_prop(&mut self) -> Result<(String, StyleValue), ParseError> {
+        let name = self.expect_ident()?;
+        match name.as_str() {
+            "color" | "speaker" | "background" => {
+                let text = self.expect_str()?;
+                let color = hex_color(&text)
+                    .ok_or_else(|| Self::error(format!("invalid color `{name}`")))?;
+                self.end_statement()?;
+                Ok((name, StyleValue::Color(color)))
+            }
+            "size" | "alpha" | "yalign" => {
+                let value = self.number_value()?;
+                self.end_statement()?;
+                Ok((name, StyleValue::Number(value)))
+            }
+            _ => Err(Self::error(format!("unknown style property `{name}`"))),
+        }
+    }
+
+    /// Consumes a numeric literal (integer or float) and returns it as `f64`,
+    /// honoring a leading `-`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] when the next token is not a number.
+    fn number_value(&mut self) -> Result<f64, ParseError> {
         let negative = self.peek() == Some(&Token::Minus);
         if negative {
             self.bump();
@@ -59,8 +116,7 @@ impl Parser<'_> {
             Some(Token::Float(value)) => *value,
             _ => return Err(Self::error("expected a numeric value")),
         };
-        self.end_statement()?;
-        Ok((name, if negative { -value } else { value }))
+        Ok(if negative { -value } else { value })
     }
 
     /// Parses an indented block: newline, `Indent`, items, `Dedent`.
@@ -159,4 +215,18 @@ impl Parser<'_> {
 /// form is parsed instead: it rounds correctly and never fails for `i64`.
 fn int_as_f64(number: i64) -> f64 {
     number.to_string().parse().unwrap_or(f64::MAX)
+}
+
+/// Parses a `#rrggbb` color into RGB fractions in `0.0..=1.0`.
+fn hex_color(text: &str) -> Option<[f32; 3]> {
+    let hex = text.strip_prefix('#')?;
+    if hex.len() != 6 {
+        return None;
+    }
+    let mut channels = [0.0f32; 3];
+    for (index, pair) in hex.as_bytes().chunks(2).enumerate() {
+        let value = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+        channels[index] = f32::from(value) / 255.0;
+    }
+    Some(channels)
 }

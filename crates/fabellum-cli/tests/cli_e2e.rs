@@ -437,6 +437,43 @@ fn a_transform_show_runs_in_the_terminal() {
 }
 
 #[test]
+fn a_story_with_styles_runs_in_the_terminal() {
+    let scratch = Scratch::new("style");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    style dark:\n        size 28\n        color \"#ff0000\"\n        background \"#101020\"\n    narrator \"Styled words.\"\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("Styled words."), "{played}");
+}
+
+#[test]
+fn a_story_with_styles_builds_in_graphics_mode() {
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-style");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    style cozy:\n        size 30\n        alpha 0.6\n        yalign 0.5\n    narrator \"A softer textbox.\"\n",
+    )
+    .expect("write story");
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+}
+
+#[test]
 fn a_float_story_builds_and_runs() {
     let scratch = Scratch::new("float-story");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

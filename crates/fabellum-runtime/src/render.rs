@@ -25,6 +25,29 @@ pub struct Transform {
     pub alpha: Option<f32>,
 }
 
+/// A named textbox style defined by `style NAME:` (spec §4.3c).
+///
+/// Every property is optional; a missing property keeps the renderer's
+/// default. Styles apply from the statement onward, like `music`: restating
+/// a style replaces it for everything that follows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Style {
+    /// The definition name used by `style NAME:`.
+    pub name: String,
+    /// Dialogue text size in pixels.
+    pub size: Option<f32>,
+    /// Dialogue text color as RGB fractions in `0.0..=1.0`.
+    pub color: Option<[f32; 3]>,
+    /// Speaker name color as RGB fractions in `0.0..=1.0`.
+    pub speaker: Option<[f32; 3]>,
+    /// Textbox background color as RGB fractions in `0.0..=1.0`.
+    pub background: Option<[f32; 3]>,
+    /// Textbox background opacity: 1.0 is fully opaque, 0.0 is invisible.
+    pub alpha: Option<f32>,
+    /// Vertical anchor of the textbox, from 0.0 (top) to 1.0 (bottom).
+    pub yalign: Option<f32>,
+}
+
 /// Receives everything the story shows; implemented by the terminal renderer,
 /// the graphics renderer (`fabellum-video`), and test or embedding recorders.
 ///
@@ -95,6 +118,11 @@ pub trait Renderer {
     /// ignore it (default no-op). Voice lives on its own method so backends
     /// can treat it differently from sound effects (separate channel, ducking).
     fn play_voice(&mut self, _path: &str) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
+    /// Applies `style` to the dialogue presentation from this point on;
+    /// renderers that cannot restyle ignore it (default no-op).
+    fn set_style(&mut self, _style: &Style) -> impl Future<Output = ()> {
         std::future::ready(())
     }
 }

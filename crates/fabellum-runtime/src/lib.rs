@@ -21,5 +21,5 @@ pub use crate::exec::block_on;
 /// Items transpiled stories use without importing paths.
 pub mod prelude {
     pub use crate::game::Game;
-    pub use crate::render::{Renderer, Transform};
+    pub use crate::render::{Renderer, Style, Transform};
 }

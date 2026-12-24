@@ -60,9 +60,10 @@ character names, and variable names follow this rule.
 
 ### 2.5 Keywords
 
-Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `narrator`, `music`,
-`sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `while`, `break`,
-`continue`, `let`, `with`, `at`, `and`, `or`, `not`, `true`, `false`, `null`, `save`, `load`.
+Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `narrator`,
+`music`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `while`,
+`break`, `continue`, `let`, `with`, `at`, `and`, `or`, `not`, `true`, `false`, `null`, `save`,
+`load`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -159,6 +160,37 @@ Each line sets one property to a numeric value (optionally negative):
 
 Unset properties keep the renderer's default. Animated properties (tweens, e.g.
 `linear 1.0 xalign 0.5`) are deferred — v0.1 values are static.
+
+### 4.3c `style`
+
+Applies a named textbox style to everything that follows, like `music`: `style` is a
+statement, not a definition, and it applies from its position onward. Styles may appear
+inside labels (a chapter can restyle the dialogue); a top-level `style` is not supported.
+Restating a name replaces the style outright — unset properties fall back to the
+renderer's default, they do not carry over from the previous statement.
+
+```fbl
+style dark:
+    size 28
+    color "#ffffff"
+    background "#101010"
+    alpha 0.9
+    yalign 0.5
+```
+
+Each line sets one property:
+
+| Property     | Kind   | Meaning                                              |
+| ------------ | ------ | ---------------------------------------------------- |
+| `size`       | number | dialogue text size in pixels                         |
+| `color`      | color  | dialogue text color (`#rrggbb`)                      |
+| `speaker`    | color  | speaker name color (`#rrggbb`)                       |
+| `background` | color  | textbox background color (`#rrggbb`)                 |
+| `alpha`      | number | textbox background opacity, 1.0 fully opaque         |
+| `yalign`     | number | textbox vertical anchor, 0.0 (top) to 1.0 (bottom)   |
+
+Colors are `#rrggbb` hex strings; any other format is rejected. Unset properties keep the
+renderer's default. The name is kept for organization; it carries no inheritance.
 
 ### 4.4 Character dialogue
 
@@ -452,6 +484,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `define MAX = 3`      | `let MAX = 3`              | `Character(...)` definitions are skipped — character names are implicit |
 | `image bg x = "..."`  | `image x = "..."`          | `bg`/`cg` stripped; definitions hoisted to the top (§4.3a) |
 | `transform x:` block  | `transform x:`             | static properties only (xalign, yalign, zoom, rotate, alpha); hoisted (§4.3b) |
+| `style x:` block      | — (skipped)                | Ren'Py style classes don't map to Fabellum's positional `style` (§4.3c) |
 | `show mei at x`       | `show mei at x`            | user-defined transforms only; built-in placements are dropped with a warning |
 | `jump label`          | `jump label`               | identical                               |
 | `call label` / `return` | `call label` / `return`  | identical                               |
@@ -465,8 +498,9 @@ Known gaps (not in v0.1, by design):
   not a Python superset. Complex logic belongs in the engine API or (later) host integration.
 - Ren'Py is **dynamically typed**; `.fbl` is typed (inferred). Importing may require annotations
   or accepting inference.
-- `init` blocks and styles are not in v0.1; they may return in later versions or be handled
-  by the importer. `transform` definitions are in v0.1 as static placements (§4.3b);
+- `init` blocks are not in v0.1. Ren'Py **style classes** (screen-element configuration with
+  inheritance) are not mapped either — Fabellum has a positional textbox `style` statement
+  instead (§4.3c). `transform` definitions are in v0.1 as static placements (§4.3b);
   animated properties (tweens) are not.
 
 The `.rpy` importer (`fabellum import`) applies the mapping above; everything it cannot represent
@@ -475,8 +509,9 @@ is reported as a warning (skipped) or an error (with a line number).
 ## 9. Out of scope for v0.1
 
 Deferred to later versions: voice, localization tables, a save/load UI, gallery/achievements,
-animated transform properties (tweens), custom windows/styles, `init` blocks, and arbitrary
-code blocks. The core in §4–§6 is what v0.1 guarantees.
+animated transform properties (tweens), fully custom windows (Ren'Py-style screens), `init`
+blocks, and arbitrary code blocks. Textbox styling is in v0.1 (§4.3c). The core in §4–§6 is
+what v0.1 guarantees.
 
 ## 10. Example
 

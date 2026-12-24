@@ -74,6 +74,7 @@ fn statement_usage(stmt: &Statement) -> Usage {
         | Statement::Music { .. }
         | Statement::Sound { .. }
         | Statement::Voice { .. }
+        | Statement::Style { .. }
         | Statement::Jump { .. } => Usage {
             game: true,
             story: false,
@@ -193,7 +194,8 @@ fn generate_statement(
         | Statement::Say { .. }
         | Statement::Music { .. }
         | Statement::Sound { .. }
-        | Statement::Voice { .. } => render::generate(out, stmt, &pad)?,
+        | Statement::Voice { .. }
+        | Statement::Style { .. } => render::generate(out, stmt, &pad)?,
         Statement::Jump { label } => {
             line(out, &format!("{pad}game.jump({});", rust_string(label)));
             line(out, &format!("{pad}return;"));

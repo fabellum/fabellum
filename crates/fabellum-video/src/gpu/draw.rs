@@ -13,7 +13,7 @@ use macroquad::texture::{DrawTextureParams, draw_texture_ex};
 use macroquad::window::{clear_background, screen_height, screen_width};
 
 use crate::backdrop::placeholder_color;
-use crate::layout::{SPRITE_SLOT, TEXTBOX_HEIGHT, placement};
+use crate::layout::{SPRITE_SLOT, TEXTBOX_HEIGHT, placement, textbox_top};
 use crate::menu::{ROW_HEIGHT, top_of};
 use crate::textbox::wrap_text;
 
@@ -21,6 +21,8 @@ use super::Gpu;
 
 const CHAR_WIDTH: f32 = 12.0;
 const LINE_HEIGHT: f32 = 28.0;
+/// The dialogue text size the layout is tuned for; `style size` scales it.
+const TEXT_SIZE: f32 = 24.0;
 
 impl Gpu {
     pub(super) fn draw(&self) {
@@ -90,19 +92,35 @@ impl Gpu {
 
     pub(super) fn draw_textbox(&self) {
         let height = screen_height();
-        let top = height - TEXTBOX_HEIGHT;
-        let shade = Color::new(0.0, 0.0, 0.0, 0.75);
+        let top = textbox_top(height, self.style.yalign);
+        let background = self.style.background.unwrap_or([0.0, 0.0, 0.0]);
+        let shade = Color::new(
+            background[0],
+            background[1],
+            background[2],
+            self.style.alpha.unwrap_or(0.75),
+        );
         draw_rectangle(0.0, top, screen_width(), TEXTBOX_HEIGHT, shade);
+        // `style size` scales the whole textbox: glyph size, line spacing,
+        // and the character slot width used for wrapping.
+        let scale = self.style.size.unwrap_or(TEXT_SIZE) / TEXT_SIZE;
+        let char_width = CHAR_WIDTH * scale;
+        let line_height = LINE_HEIGHT * scale;
+        let text_size = TEXT_SIZE * scale;
         if !self.speaker.is_empty() {
-            draw_text(&self.speaker, 40.0, top + 10.0, 24.0, YELLOW);
+            let tint = self
+                .style
+                .speaker
+                .map_or(YELLOW, |rgb| Color::new(rgb[0], rgb[1], rgb[2], 1.0));
+            draw_text(&self.speaker, 40.0, top + 10.0, text_size, tint);
         }
         // How many characters fit: walk the usable width in whole character
         // slots (std has no float→integer conversion to divide by instead).
         let usable = screen_width() - 80.0;
         let mut max_chars = 0usize;
         let mut used = 0.0;
-        while used + CHAR_WIDTH <= usable {
-            used += CHAR_WIDTH;
+        while used + char_width <= usable {
+            used += char_width;
             max_chars += 1;
         }
         let lines = wrap_text(&self.text, max_chars);
@@ -111,9 +129,13 @@ impl Gpu {
         } else {
             top + 50.0
         };
+        let tint = self
+            .style
+            .color
+            .map_or(WHITE, |rgb| Color::new(rgb[0], rgb[1], rgb[2], 1.0));
         for line in &lines {
-            draw_text(line, 40.0, base, 24.0, WHITE);
-            base += LINE_HEIGHT;
+            draw_text(line, 40.0, base, text_size, tint);
+            base += line_height;
         }
     }
 }

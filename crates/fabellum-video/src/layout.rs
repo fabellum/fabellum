@@ -66,6 +66,16 @@ pub(crate) fn placement(
     }
 }
 
+/// Computes the top edge of the dialogue textbox.
+///
+/// `yalign` is a fraction of the free space above the bottom edge
+/// (0.0 = top of the screen, 1.0 = flush with the bottom, Ren'Py
+/// semantics); without one the textbox sits at the bottom.
+#[must_use]
+pub(crate) fn textbox_top(screen_height: f32, yalign: Option<f32>) -> f32 {
+    (screen_height - TEXTBOX_HEIGHT) * yalign.unwrap_or(1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +157,15 @@ mod tests {
         let placed = placement(ROW_1, 800.0, 600.0, Some(&tilted));
         assert!((placed.rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
         assert_eq!(placed.alpha, 0.5);
+    }
+
+    #[test]
+    fn textbox_top_is_a_fraction_of_the_free_space() {
+        // 800×600 stage: the textbox is 150 tall, so it can slide over
+        // 600 − 150 = 450 pixels of free space.
+        assert_eq!(textbox_top(600.0, None), 450.0);
+        assert_eq!(textbox_top(600.0, Some(0.5)), 225.0);
+        assert_eq!(textbox_top(600.0, Some(0.0)), 0.0);
+        assert_eq!(textbox_top(600.0, Some(1.0)), 450.0);
     }
 }

@@ -34,6 +34,12 @@ pub enum Statement {
         name: String,
         props: Vec<(String, f64)>,
     },
+    /// `style name:` with an indented body of presentation properties —
+    /// a named textbox style, applied from the statement onward (spec §4.3c).
+    Style {
+        name: String,
+        props: Vec<(String, StyleValue)>,
+    },
     /// `music "track"` starts looping background music; `music stop` stops it.
     Music { track: Option<String> },
     /// `sound "path"` plays a one-shot sound effect.
@@ -85,6 +91,16 @@ pub enum Statement {
     },
     /// A bare expression statement, optionally prefixed with `$`.
     Expr { expr: Expr },
+}
+
+/// A value inside a `style` block (spec §4.3c): a number or a color.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StyleValue {
+    /// A numeric property: `size`, `alpha`, `yalign`.
+    Number(f64),
+    /// A `#rrggbb` color normalized to RGB fractions in `0.0..=1.0`:
+    /// `color`, `speaker`, `background`.
+    Color([f32; 3]),
 }
 
 /// One `menu` choice: a prompt string and its indented body.

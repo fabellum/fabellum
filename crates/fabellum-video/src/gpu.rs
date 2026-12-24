@@ -4,7 +4,7 @@
 //! The GPU backend: draws scenes, sprite placeholders, dialogue, and menus
 //! through macroquad, driving the story frame by frame.
 
-use fabellum_runtime::render::{Renderer, Transform};
+use fabellum_runtime::render::{Renderer, Style, Transform};
 use macroquad::audio::play_sound_once;
 use macroquad::color::Color;
 use macroquad::color::colors::BLACK;
@@ -60,6 +60,7 @@ pub struct Gpu {
     transition: Option<TransitionState>,
     frames: u64,
     autoclose: bool,
+    style: Style,
 }
 
 impl Gpu {
@@ -82,6 +83,7 @@ impl Gpu {
             transition: None,
             frames: 0,
             autoclose,
+            style: Style::default(),
         }
     }
 
@@ -285,5 +287,9 @@ impl Renderer for Gpu {
         if let Some(sound) = self.sounds.load(path).await {
             play_sound_once(&sound);
         }
+    }
+
+    async fn set_style(&mut self, style: &Style) {
+        self.style.clone_from(style);
     }
 }

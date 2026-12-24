@@ -122,6 +122,7 @@ impl Parser<'_> {
             Some(Token::Hide) => self.parse_hide(),
             Some(Token::Image) => self.parse_image(),
             Some(Token::Transform) => self.parse_transform(),
+            Some(Token::Style) => self.parse_style(),
             Some(Token::Narrator) => self.parse_narrator(),
             Some(Token::Music) => self.parse_music(),
             Some(Token::Sound) => self.parse_sound(),
@@ -384,7 +385,7 @@ fn assign_op(token: &Token) -> Option<AssignOp> {
 
 #[cfg(test)]
 mod tests {
-    use crate::ast::{AssignOp, BinOp, Branch, Choice, Expr, Statement, Type, UnaryOp};
+    use crate::ast::{AssignOp, BinOp, Branch, Choice, Expr, Statement, StyleValue, Type, UnaryOp};
     use crate::lexer::tokenize;
 
     use super::parse;
@@ -579,6 +580,63 @@ mod tests {
             error("transform center:\n    zoom high\n"),
             "expected a numeric value"
         );
+    }
+
+    #[test]
+    fn parses_style_block() {
+        assert_eq!(
+            ast("style dark:\n    size 28\n    color \"#ffffff\"\n"),
+            vec![Statement::Style {
+                name: "dark".to_owned(),
+                props: vec![
+                    ("size".to_owned(), StyleValue::Number(28.0)),
+                    ("color".to_owned(), StyleValue::Color([1.0, 1.0, 1.0])),
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_style_inside_a_label() {
+        assert_eq!(
+            ast("label start:\n    style dark:\n        size 28\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Style {
+                    name: "dark".to_owned(),
+                    props: vec![("size".to_owned(), StyleValue::Number(28.0))],
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn style_rejects_unknown_property() {
+        assert_eq!(
+            error("style dark:\n    bounce 2\n"),
+            "unknown style property `bounce`"
+        );
+    }
+
+    #[test]
+    fn style_rejects_invalid_color() {
+        assert_eq!(
+            error("style dark:\n    color \"white\"\n"),
+            "invalid color `color`"
+        );
+    }
+
+    #[test]
+    fn style_rejects_duplicate_property() {
+        assert_eq!(
+            error("style dark:\n    size 20\n    size 28\n"),
+            "duplicate style property `size`"
+        );
+    }
+
+    #[test]
+    fn style_requires_a_colon() {
+        assert_eq!(error("style dark\n"), "expected `:`");
     }
 
     #[test]

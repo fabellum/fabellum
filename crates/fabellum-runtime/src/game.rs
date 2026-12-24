@@ -4,7 +4,7 @@
 //! `Game`: the object transpiled stories drive — commands mutate the flow,
 //! queries read it (CQRS).
 
-use crate::render::{Renderer, TerminalRenderer, Transform};
+use crate::render::{Renderer, Style, TerminalRenderer, Transform};
 
 /// Drives a transpiled story: dispatches labels, renders text, reads choices.
 ///
@@ -151,6 +151,11 @@ impl<R: Renderer> Game<R> {
         self.renderer.play_voice(path).await;
     }
 
+    /// Applies `style` to the dialogue presentation from this point on.
+    pub async fn set_style(&mut self, style: &Style) {
+        self.renderer.set_style(style).await;
+    }
+
     // --- Queries ---
 
     /// Takes the pending label, if any, clearing it (dispatcher step).
@@ -232,7 +237,7 @@ impl<R: Renderer> SceneCall<'_, R> {
 mod tests {
     use super::Game;
     use crate::exec::block_on;
-    use crate::render::{Renderer, Transform};
+    use crate::render::{Renderer, Style, Transform};
     use std::cell::RefCell;
     use std::future::Future;
     use std::rc::Rc;
@@ -254,6 +259,7 @@ mod tests {
         Music(Option<String>),
         Sound(String),
         Voice(String),
+        Style(Style),
     }
 
     #[derive(Default)]
@@ -343,6 +349,9 @@ mod tests {
             self.events
                 .borrow_mut()
                 .push(Event::Voice(path.to_string()));
+        }
+        async fn set_style(&mut self, style: &Style) {
+            self.events.borrow_mut().push(Event::Style(style.clone()));
         }
     }
 
@@ -589,6 +598,27 @@ mod tests {
                 Event::Show("mei".to_string(), None, None),
                 Event::Show("mei".to_string(), None, None),
             ]
+        );
+    }
+
+    #[test]
+    fn set_style_reaches_the_renderer() {
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.set_style(&Style {
+                name: "dark".to_string(),
+                size: Some(28.0),
+                ..Style::default()
+            })
+            .await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![Event::Style(Style {
+                name: "dark".to_string(),
+                size: Some(28.0),
+                ..Style::default()
+            })]
         );
     }
 

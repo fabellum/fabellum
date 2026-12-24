@@ -133,9 +133,10 @@ impl Mapper {
 
     fn skip_config(&mut self, line: &Line, keyword: &str, tail: &str) {
         let message: String = match keyword {
-            "style" | "screen" => {
-                format!("`{keyword}` skipped; presentation is not in Fabellum Script yet")
+            "style" => {
+                "`style` skipped; Ren'Py style classes don't map to Fabellum Script styles".into()
             }
+            "screen" => "`screen` skipped; presentation is not in Fabellum Script yet".into(),
             "python" => "`python` skipped; arbitrary code is not in Fabellum Script".into(),
             _ => {
                 let sub = tail

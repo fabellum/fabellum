@@ -4,7 +4,7 @@
 //! Emission of renderer-facing commands: scene, character, dialogue, audio.
 
 use super::expr::rust_string;
-use super::{CodegenError, error, line};
+use super::{CodegenError, error, line, style_literal};
 use crate::ast::Statement;
 
 /// Emits one renderer-facing command as an awaited `Game` call: `scene`
@@ -88,6 +88,15 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
             line(
                 out,
                 &format!("{pad}game.play_voice({}).await;", rust_string(path)),
+            );
+        }
+        Statement::Style { name, props } => {
+            line(
+                out,
+                &format!(
+                    "{pad}game.set_style(&{}).await;",
+                    style_literal(name, props)
+                ),
             );
         }
         _ => return Err(error("not a render command")),
