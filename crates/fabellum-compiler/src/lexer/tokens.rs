@@ -94,6 +94,56 @@ pub enum Token {
     Eof,
 }
 
+impl Token {
+    /// The source word of a statement keyword (`Menu` → `"menu"`), for the
+    /// positions where a keyword may legally serve as a name: Ren'Py lets
+    /// image and character names collide with keywords (spec §4.3a).
+    /// Transition keywords (`at`, `with`), expression operators
+    /// (`and`, `or`, `not`), and literals (`true`, `false`, `null`) are
+    /// excluded — they carry syntax, not names.
+    #[must_use]
+    pub fn as_name_word(&self) -> Option<&'static str> {
+        match self {
+            Self::Label => Some("label"),
+            Self::Scene => Some("scene"),
+            Self::Show => Some("show"),
+            Self::Hide => Some("hide"),
+            Self::Image => Some("image"),
+            Self::Transform => Some("transform"),
+            Self::Style => Some("style"),
+            Self::Table => Some("table"),
+            Self::Language => Some("language"),
+            Self::Narrator => Some("narrator"),
+            Self::Menu => Some("menu"),
+            Self::If => Some("if"),
+            Self::Elif => Some("elif"),
+            Self::Else => Some("else"),
+            Self::Jump => Some("jump"),
+            Self::Call => Some("call"),
+            Self::Return => Some("return"),
+            Self::Pause => Some("pause"),
+            Self::While => Some("while"),
+            Self::Break => Some("break"),
+            Self::Continue => Some("continue"),
+            Self::Let => Some("let"),
+            Self::Music => Some("music"),
+            Self::Sound => Some("sound"),
+            Self::Voice => Some("voice"),
+            Self::Save => Some("save"),
+            Self::Load => Some("load"),
+            Self::Preload => Some("preload"),
+            _ => None,
+        }
+    }
+
+    /// Whether this token can serve as a word in a name position: an
+    /// identifier, or a statement keyword accepted as a name.
+    #[must_use]
+    pub fn is_name(&self) -> bool {
+        matches!(self, Self::Ident(_)) || self.as_name_word().is_some()
+    }
+}
+
 /// Maps a bare word to its keyword [`Token`], or `None` if it is an identifier.
 pub(super) fn keyword(word: &str) -> Option<Token> {
     match word {

@@ -142,6 +142,11 @@ shown, a definition is consulted first: the specific key (`street`, `eileen happ
 the bare name; a miss falls back to the conventional asset lookup. Redefining a name replaces
 its path. The lookup itself is a `fabellum-runtime` concern — the spec fixes the syntax.
 
+Names may be statement keywords: `scene menu`, `show pause happy`, and `image pause menu = ...`
+all parse, as in Ren'Py, where image and character names may collide with keywords. The
+transition keywords `at` and `with`, the expression operators, and the literals `true`,
+`false`, and `null` are never names.
+
 ### 4.3b `transform`
 
 Defines a reusable sprite placement, used by `show ... at NAME` (§4.3). Definitions live at

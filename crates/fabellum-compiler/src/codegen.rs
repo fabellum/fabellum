@@ -717,6 +717,23 @@ fn main() {
     }
 
     #[test]
+    fn emits_keyword_names_as_plain_strings() {
+        // Ren'Py parity: keyword image and character names survive codegen
+        // as plain strings (spec §4.3a).
+        let source =
+            generate_source("label start:\n    scene menu\n    show pause happy\n    hide menu\n");
+        assert!(
+            source.contains(r#"game.scene("menu").play().await;"#),
+            "{source}"
+        );
+        assert!(
+            source.contains(r#"game.show("pause", Some("happy"), None).await;"#),
+            "{source}"
+        );
+        assert!(source.contains(r#"game.hide("menu").await;"#), "{source}");
+    }
+
+    #[test]
     fn emits_jump_with_return() {
         let source =
             generate_source("label start:\n    jump end\nlabel end:\n    narrator \"x\"\n");

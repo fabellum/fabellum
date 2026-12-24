@@ -92,6 +92,21 @@ impl Parser<'_> {
         }
     }
 
+    /// Consumes a name in a position where keywords are legal too: image and
+    /// character names may collide with statement keywords (Ren'Py parity,
+    /// spec §4.3a) — `scene menu`, `show pause happy`. Transition keywords
+    /// (`at`, `with`) and operators are never names.
+    fn expect_name(&mut self) -> Result<String, ParseError> {
+        match self.bump() {
+            Some(Token::Ident(name)) => Ok(name.clone()),
+            Some(token) => match token.as_name_word() {
+                Some(word) => Ok(word.to_owned()),
+                None => Err(Self::error("expected a name")),
+            },
+            None => Err(Self::error("expected a name")),
+        }
+    }
+
     /// Consumes a string literal and returns its value.
     fn expect_str(&mut self) -> Result<String, ParseError> {
         match self.bump() {
@@ -182,7 +197,7 @@ impl Parser<'_> {
         self.bump();
         match self.bump() {
             Some(Token::Scene) => {
-                let name = self.expect_ident()?;
+                let name = self.expect_name()?;
                 let mut variant = None;
                 if self.peek() == Some(&Token::At) {
                     self.bump();
@@ -192,10 +207,11 @@ impl Parser<'_> {
                 Ok(Statement::PreloadScene { name, variant })
             }
             Some(Token::Ident(word)) if word == "character" => {
-                let name = self.expect_ident()?;
-                let expression = match self.peek() {
-                    Some(Token::Ident(_)) => Some(self.expect_ident()?),
-                    _ => None,
+                let name = self.expect_name()?;
+                let expression = if self.peek().is_some_and(Token::is_name) {
+                    Some(self.expect_name()?)
+                } else {
+                    None
                 };
                 self.end_statement()?;
                 Ok(Statement::PreloadCharacter { name, expression })
@@ -208,7 +224,7 @@ impl Parser<'_> {
 
     fn parse_scene(&mut self) -> Result<Statement, ParseError> {
         self.bump();
-        let image = self.expect_ident()?;
+        let image = self.expect_name()?;
         let mut at = None;
         let mut with = None;
         while matches!(self.peek(), Some(Token::At | Token::With)) {
@@ -226,9 +242,9 @@ impl Parser<'_> {
     /// with spaces so the definition key matches `show`/`scene` lookup keys.
     fn parse_image(&mut self) -> Result<Statement, ParseError> {
         self.bump();
-        let mut words = vec![self.expect_ident()?];
-        while matches!(self.peek(), Some(Token::Ident(_))) {
-            words.push(self.expect_ident()?);
+        let mut words = vec![self.expect_name()?];
+        while self.peek().is_some_and(Token::is_name) {
+            words.push(self.expect_name()?);
         }
         if self.bump() != Some(&Token::Assign) {
             return Err(Self::error("expected `=` after the image name"));
@@ -243,9 +259,9 @@ impl Parser<'_> {
 
     fn parse_show(&mut self) -> Result<Statement, ParseError> {
         self.bump();
-        let character = self.expect_ident()?;
-        let expression = if matches!(self.peek(), Some(Token::Ident(_))) {
-            Some(self.expect_ident()?)
+        let character = self.expect_name()?;
+        let expression = if self.peek().is_some_and(Token::is_name) {
+            Some(self.expect_name()?)
         } else {
             None
         };
@@ -265,7 +281,7 @@ impl Parser<'_> {
 
     fn parse_hide(&mut self) -> Result<Statement, ParseError> {
         self.bump();
-        let character = self.expect_ident()?;
+        let character = self.expect_name()?;
         self.end_statement()?;
         Ok(Statement::Hide { character })
     }
@@ -471,6 +487,99 @@ mod tests {
     }
 
     #[test]
+    fn parses_scene_with_keyword_image_name() {
+        // Ren'Py parity: image and character names may collide with
+        // statement keywords (spec §4.3a) — `scene menu`.
+        assert_eq!(
+            ast("label start:\n    scene menu"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Scene {
+                    image: "menu".to_owned(),
+                    at: None,
+                    with: None,
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_show_with_keyword_character_name() {
+        assert_eq!(
+            ast("label start:\n    show menu at left"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Show {
+                    character: "menu".to_owned(),
+                    expression: None,
+                    transform: Some("left".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_show_with_keyword_expression() {
+        assert_eq!(
+            ast("label start:\n    show mei menu"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Show {
+                    character: "mei".to_owned(),
+                    expression: Some("menu".to_owned()),
+                    transform: None,
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_hide_with_keyword_character_name() {
+        assert_eq!(
+            ast("label start:\n    hide pause"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Hide {
+                    character: "pause".to_owned(),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_image_definition_with_keyword_name_words() {
+        assert_eq!(
+            ast("image pause menu = \"cg.png\""),
+            vec![Statement::Image {
+                name: "pause menu".to_owned(),
+                path: "cg.png".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_preload_scene_with_keyword_name() {
+        assert_eq!(
+            ast("label start:\n    preload scene menu"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::PreloadScene {
+                    name: "menu".to_owned(),
+                    variant: None,
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_transition_keywords_as_names() {
+        // `at` and `with` are syntax where a name could sit — they never
+        // become names (spec §4.3a).
+        assert!(error("label start:\n    scene at").contains("expected a name"));
+        assert!(error("label start:\n    scene with").contains("expected a name"));
+    }
+
+    #[test]
     fn parses_label_with_narrator() {
         assert_eq!(
             ast("label start:\n    narrator \"hi\""),
@@ -610,7 +719,7 @@ mod tests {
     fn rejects_preload_scene_without_a_name() {
         assert_eq!(
             error("label start:\n    preload scene at dusk\n"),
-            "expected an identifier"
+            "expected a name"
         );
     }
 
@@ -856,10 +965,7 @@ mod tests {
 
     #[test]
     fn image_definition_requires_a_name() {
-        assert_eq!(
-            error("image = \"art/street.png\"\n"),
-            "expected an identifier"
-        );
+        assert_eq!(error("image = \"art/street.png\"\n"), "expected a name");
     }
 
     #[test]
