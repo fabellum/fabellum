@@ -5,8 +5,9 @@
 
 use super::expr::{rust_standalone, rust_string, rust_write};
 use super::render;
+use super::usage::block_usage;
 use super::{CodegenError, error, line, rust_ident, save, ty};
-use crate::ast::{AssignOp, Branch, Choice, Expr, Statement};
+use crate::ast::{AssignOp, Branch, Choice, Statement};
 
 /// What every statement emission needs beyond the statement itself.
 pub(super) struct Ctx<'a> {
@@ -25,7 +26,7 @@ pub(super) fn generate_label(
     vars: &[(String, ty::RustType)],
     transforms: &[&str],
 ) -> Result<(), CodegenError> {
-    let usage = block_usage(body);
+    let usage = block_usage(body, !vars.is_empty());
     let game = if usage.game { "game" } else { "_game" };
     let story = if usage.story { "story" } else { "_story" };
     line(
@@ -43,123 +44,6 @@ pub(super) fn generate_label(
     generate_block(out, body, 1, &ctx)?;
     line(out, "}");
     Ok(())
-}
-
-/// Which generated parameters (`game`, `story`) a body actually references.
-struct Usage {
-    game: bool,
-    story: bool,
-}
-
-fn block_usage(stmts: &[Statement]) -> Usage {
-    let mut usage = Usage {
-        game: false,
-        story: false,
-    };
-    for stmt in stmts {
-        let used = statement_usage(stmt);
-        usage.game |= used.game;
-        usage.story |= used.story;
-    }
-    usage
-}
-
-fn statement_usage(stmt: &Statement) -> Usage {
-    match stmt {
-        Statement::Scene { .. }
-        | Statement::Show { .. }
-        | Statement::Hide { .. }
-        | Statement::Narrator { .. }
-        | Statement::Say { .. }
-        | Statement::Music { .. }
-        | Statement::Sound { .. }
-        | Statement::Voice { .. }
-        | Statement::Style { .. }
-        | Statement::Language { .. }
-        | Statement::Jump { .. } => Usage {
-            game: true,
-            story: false,
-        },
-        // Call runs another label; Load restores state and steers game.
-        Statement::Call { .. } | Statement::Load { .. } => Usage {
-            game: true,
-            story: true,
-        },
-        Statement::Menu { choices } => {
-            let mut usage = Usage {
-                game: true,
-                story: false,
-            };
-            for choice in choices {
-                let nested = block_usage(&choice.body);
-                usage.game |= nested.game;
-                usage.story |= nested.story;
-            }
-            usage
-        }
-        Statement::If {
-            branches,
-            else_body,
-        } => {
-            let mut usage = Usage {
-                game: false,
-                story: false,
-            };
-            for branch in branches {
-                usage.story |= expr_uses_story(&branch.condition);
-                let nested = block_usage(&branch.body);
-                usage.game |= nested.game;
-                usage.story |= nested.story;
-            }
-            if let Some(body) = else_body {
-                let nested = block_usage(body);
-                usage.game |= nested.game;
-                usage.story |= nested.story;
-            }
-            usage
-        }
-        // Let/Assign always write `story.<name>`; Save captures those fields.
-        Statement::Let { .. } | Statement::Assign { .. } | Statement::Save { .. } => Usage {
-            game: false,
-            story: true,
-        },
-        Statement::Expr { expr } => Usage {
-            game: false,
-            story: expr_uses_story(expr),
-        },
-        Statement::Return
-        | Statement::Label { .. }
-        | Statement::Image { .. }
-        | Statement::Transform { .. }
-        | Statement::Table { .. }
-        | Statement::Break
-        | Statement::Continue => Usage {
-            game: false,
-            story: false,
-        },
-        Statement::While { condition, body } => {
-            let mut usage = Usage {
-                game: false,
-                story: expr_uses_story(condition),
-            };
-            for stmt in body {
-                let inner = statement_usage(stmt);
-                usage.game |= inner.game;
-                usage.story |= inner.story;
-            }
-            usage
-        }
-    }
-}
-
-fn expr_uses_story(expr: &Expr) -> bool {
-    match expr {
-        Expr::Var(_) => true,
-        Expr::Unary { expr, .. } => expr_uses_story(expr),
-        Expr::Binary { left, right, .. } => expr_uses_story(left) || expr_uses_story(right),
-        Expr::Call { args, .. } => args.iter().any(expr_uses_story),
-        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::Null => false,
-    }
 }
 
 fn generate_block(
@@ -182,22 +66,15 @@ fn generate_statement(
 ) -> Result<(), CodegenError> {
     let pad = "    ".repeat(depth);
     match stmt {
-        Statement::Show { transform, .. } => {
-            if let Some(name) = transform
-                && !ctx.transforms.contains(&name.as_str())
-            {
-                return Err(error(format!("unknown transform `{name}`")));
-            }
-            render::generate(out, stmt, &pad)?;
-        }
-        Statement::Scene { .. }
+        Statement::Show { .. }
+        | Statement::Scene { .. }
         | Statement::Hide { .. }
-        | Statement::Narrator { .. }
-        | Statement::Say { .. }
         | Statement::Music { .. }
         | Statement::Sound { .. }
         | Statement::Voice { .. }
-        | Statement::Style { .. } => render::generate(out, stmt, &pad)?,
+        | Statement::Style { .. }
+        | Statement::Narrator { .. }
+        | Statement::Say { .. } => generate_render(out, stmt, &pad, ctx)?,
         Statement::Jump { label } => {
             line(out, &format!("{pad}game.jump({});", rust_string(label)));
             line(out, &format!("{pad}return;"));
@@ -282,6 +159,30 @@ fn generate_statement(
     Ok(())
 }
 
+/// Emits the visual statements: `scene`/`show`/`hide`, audio and `style`
+/// directives render directly, while input statements (`narrator`, `say`)
+/// suspend for the player and are followed by the overlay guard.
+fn generate_render(
+    out: &mut String,
+    stmt: &Statement,
+    pad: &str,
+    ctx: &Ctx,
+) -> Result<(), CodegenError> {
+    if let Statement::Show {
+        transform: Some(name),
+        ..
+    } = stmt
+        && !ctx.transforms.contains(&name.as_str())
+    {
+        return Err(error(format!("unknown transform `{name}`")));
+    }
+    render::generate(out, stmt, pad)?;
+    if matches!(stmt, Statement::Narrator { .. } | Statement::Say { .. }) {
+        save::generate_overlay_check(out, pad, ctx);
+    }
+    Ok(())
+}
+
 fn generate_if(
     out: &mut String,
     branches: &[Branch],
@@ -320,15 +221,19 @@ fn generate_menu(
     ctx: &Ctx,
 ) -> Result<(), CodegenError> {
     let pad = "    ".repeat(depth);
-    let mut call = String::from("match game.menu(&[");
+    let mut call = String::from("let fbl_choice = game.menu(&[");
     for (index, choice) in choices.iter().enumerate() {
         if index > 0 {
             call.push_str(", ");
         }
         call.push_str(&rust_string(&choice.prompt));
     }
-    call.push_str("]).await {");
+    call.push_str("]).await;");
     line(out, &format!("{pad}{call}"));
+    // The overlay guard runs after the await but before the arms, so a load
+    // jumps away instead of executing the chosen branch.
+    save::generate_overlay_check(out, &pad, ctx);
+    line(out, &format!("{pad}match fbl_choice {{"));
     let last = choices.len().saturating_sub(1);
     for (index, choice) in choices.iter().enumerate() {
         let pattern = if index == last {

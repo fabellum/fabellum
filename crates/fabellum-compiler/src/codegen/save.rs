@@ -19,8 +19,55 @@ pub(super) fn generate_save(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) 
         rust_string(ctx.label),
         rust_string(slot)
     );
+    emit_capture(out, pad, ctx, &header, ");");
+}
+
+/// Emits the checkpoint read for `load "slot"`: restore the variables, then
+/// jump to the saved label and stop this label's execution.
+pub(super) fn generate_load(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) {
+    let header = format!(
+        "{pad}if let Some(state) = fabellum_runtime::save::read({}, ",
+        rust_string(slot)
+    );
+    emit_restore(out, pad, ctx, &header, ") {");
+    line(out, &format!("{pad}    game.jump(&state.label);"));
+    line(out, &format!("{pad}    return;"));
+    line(out, &format!("{pad}}}"));
+}
+
+/// Emits the overlay guard that follows every input statement: a pending save
+/// writes the checkpoint here, a pending load restores the variables and jumps
+/// to the saved label.
+pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
+    let inner = format!("{pad}    ");
+    line(
+        out,
+        &format!("{pad}if let Some(slot) = game.take_save_request() {{"),
+    );
+    let header = format!(
+        "{inner}fabellum_runtime::save::write({}, &slot, ",
+        rust_string(ctx.label)
+    );
+    emit_capture(out, &inner, ctx, &header, ");");
+    line(out, &format!("{pad}}}"));
+    line(
+        out,
+        &format!("{pad}if let Some(slot) = game.take_load_request() {{"),
+    );
+    let header = format!("{inner}if let Some(state) = fabellum_runtime::save::read(&slot, ");
+    emit_restore(out, &inner, ctx, &header, ") {");
+    line(out, &format!("{inner}    game.jump(&state.label);"));
+    line(out, &format!("{inner}    return;"));
+    line(out, &format!("{inner}}}"));
+    line(out, &format!("{pad}}}"));
+}
+
+/// Emits `header` plus the capture closure (`|vars| { inserts }`, or
+/// `|_vars| {}` when the program has no variables) and `tail`, which closes
+/// the call: `);` for a statement, `) {` for an `if let` header.
+fn emit_capture(out: &mut String, pad: &str, ctx: &Ctx, header: &str, tail: &str) {
     if ctx.vars.is_empty() {
-        line(out, &format!("{header}|_vars| {{}});"));
+        line(out, &format!("{header}|_vars| {{}}{tail}"));
         return;
     }
     line(out, &format!("{header}|vars| {{"));
@@ -34,28 +81,22 @@ pub(super) fn generate_save(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) 
             ),
         );
     }
-    line(out, &format!("{pad}}});"));
+    line(out, &format!("{pad}}}{tail}"));
 }
 
-/// Emits the checkpoint read for `load "slot"`: restore the variables, then
-/// jump to the saved label and stop this label's execution.
-pub(super) fn generate_load(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) {
-    let header = format!(
-        "{pad}if let Some(state) = fabellum_runtime::save::read({}, ",
-        rust_string(slot)
-    );
+/// Emits `header` plus the restore closure (one type-guarded assignment per
+/// variable, or `|_vars| {}` when there are none) and `tail`, as for
+/// [`emit_capture`].
+fn emit_restore(out: &mut String, pad: &str, ctx: &Ctx, header: &str, tail: &str) {
     if ctx.vars.is_empty() {
-        line(out, &format!("{header}|_vars| {{}}) {{"));
-    } else {
-        line(out, &format!("{header}|vars| {{"));
-        for (name, ty) in ctx.vars {
-            restore_variable(out, pad, name, *ty);
-        }
-        line(out, &format!("{pad}}}) {{"));
+        line(out, &format!("{header}|_vars| {{}}{tail}"));
+        return;
     }
-    line(out, &format!("{pad}    game.jump(&state.label);"));
-    line(out, &format!("{pad}    return;"));
-    line(out, &format!("{pad}}}"));
+    line(out, &format!("{header}|vars| {{"));
+    for (name, ty) in ctx.vars {
+        restore_variable(out, pad, name, *ty);
+    }
+    line(out, &format!("{pad}}}{tail}"));
 }
 
 /// Restores one variable from the checkpoint map, guarded by its type.
