@@ -1,11 +1,57 @@
 # examples/demo-vn/story.fbl — a complete little story for the Fabellum demo.
 #
-# Exercises the full v0.1 feature set: scenes with variants and transitions,
-# character expressions, variables, menus, conditionals, music and sound
-# effects, and two endings. Run it with: fabellum run examples/demo-vn
+# Showcases the full v0.1 feature set: a main menu, a CG gallery backed by
+# unlocks, save/load (an auto-checkpoint plus `load` from the menu; graphics
+# mode also has the Esc overlay), scenes with transitions, character
+# expressions, variables, menus, conditionals, music and sound effects, and
+# two endings.
+#
+# Run it with: fabellum run examples/demo-vn --graphics
+# Terminal mode works too: fabellum run examples/demo-vn
 
 label start:
+    menu:
+        "New Game":
+            jump opening
+        "Gallery":
+            jump gallery
+        "Load Game":
+            load "auto"
+            jump opening
+
+label gallery:
+    narrator "Gallery — the scenes you have seen."
+    jump gallery_menu
+
+label gallery_menu:
+    menu:
+        "Street at night":
+            if is_unlocked("cg_street"):
+                scene street at night with fade
+                narrator "Seen: the city, humming after midnight."
+            else:
+                narrator "You have not seen this scene yet."
+            jump gallery_menu
+        "The office":
+            if is_unlocked("cg_office"):
+                scene office with dissolve
+                narrator "Seen: the office, warm and quiet."
+            else:
+                narrator "You have not seen this scene yet."
+            jump gallery_menu
+        "Rooftop at dawn":
+            if is_unlocked("cg_rooftop"):
+                scene rooftop at dawn with fade
+                narrator "Seen: dawn spreading over the rooftop."
+            else:
+                narrator "You have not seen this scene yet."
+            jump gallery_menu
+        "Back":
+            jump start
+
+label opening:
     scene street at night with fade
+    $ unlock("cg_street")
     music "assets/audio/theme.wav"
     let trust = 0
     narrator "The city hums after midnight."
@@ -25,6 +71,7 @@ label start:
 
 label hand_over:
     scene office with dissolve
+    $ unlock("cg_office")
     narrator "The office is warm and quiet."
     show mei happy
     mei "Thank you. I knew I could count on you."
@@ -32,6 +79,7 @@ label hand_over:
 
 label deflect:
     scene office with dissolve
+    $ unlock("cg_office")
     show mei annoyed
     mei "Very funny. Just hand it over."
     narrator "She stares until you comply."
@@ -39,6 +87,7 @@ label deflect:
     jump wrap_up
 
 label wrap_up:
+    save "auto"
     show mei neutral
     mei "One more thing. Tomorrow, 9 AM. Don't be late again."
     hide mei
@@ -53,12 +102,14 @@ label wrap_up:
 
 label good_end:
     scene rooftop at dawn with fade
+    $ unlock("cg_rooftop")
     narrator "You walk home as the sun rises."
     narrator "THE END — a good night's work."
     jump fin
 
 label bad_end:
     scene rooftop at dawn with dissolve
+    $ unlock("cg_rooftop")
     narrator "You walk home under a rain that never quite stopped."
     narrator "THE END — trust is fragile."
     jump fin
@@ -66,3 +117,8 @@ label bad_end:
 label fin:
     music stop
     narrator "Thanks for playing the Fabellum demo."
+    menu:
+        "Main Menu":
+            jump start
+        "Play Again":
+            jump opening

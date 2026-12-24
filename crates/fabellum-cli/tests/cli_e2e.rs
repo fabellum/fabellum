@@ -278,6 +278,65 @@ fn saves_and_loads_a_checkpoint() {
 }
 
 #[test]
+fn demo_example_showcases_menu_gallery_and_saves() {
+    let scratch = Scratch::new("demo-vn");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo-vn/story.fbl");
+    std::fs::copy(&example, scratch.path().join("demo/story.fbl")).expect("copy example story");
+    assert!(run(scratch.path(), &["build", "demo"]).status.success());
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    // Gallery while everything is locked → back → new game → hand the file
+    // over → good ending → main menu → gallery with the street unlocked →
+    // back → load the auto-save → resumes at the checkpoint → main menu.
+    let mut child = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"2\n1\n4\n1\n1\n1\n2\n1\n4\n3\n1\n")
+            .expect("write choices");
+    }
+    let out = child.wait_with_output().expect("game output");
+    assert!(out.status.success());
+    let played = stdout_text(&out);
+    assert!(played.contains("1. New Game"), "{played}");
+    assert!(played.contains("3. Load Game"), "{played}");
+    // First gallery visit: the scene is still locked.
+    assert!(
+        played.contains("You have not seen this scene yet."),
+        "{played}"
+    );
+    // After playing it: the gallery shows the unlocked street.
+    assert!(
+        played.contains("Seen: the city, humming after midnight."),
+        "{played}"
+    );
+    // The good ending plays, then the load resumes from the checkpoint.
+    assert_eq!(
+        played.matches("THE END — a good night's work.").count(),
+        2,
+        "{played}"
+    );
+    let notes = stderr_text(&out);
+    assert!(notes.contains("saved auto"), "{notes}");
+    assert!(notes.contains("loaded auto"), "{notes}");
+    let save =
+        std::fs::read_to_string(scratch.path().join("demo/saves/auto.json")).expect("save file");
+    assert!(save.contains("\"label\": \"wrap_up\""), "{save}");
+    assert!(save.contains("\"trust\": 1"), "{save}");
+}
+
+#[test]
 fn import_converts_a_renpy_script() {
     let scratch = Scratch::new("import");
     std::fs::write(
