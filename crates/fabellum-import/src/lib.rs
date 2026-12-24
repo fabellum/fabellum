@@ -121,6 +121,47 @@ label letter:
     }
 
     #[test]
+    fn while_loops_break_and_continue_pass_through() {
+        let source = "\
+label start:
+    $ trust = 0
+    while trust < 3:
+        narrator \"tick\"
+        $ trust += 1
+    while true:
+        narrator \"loop\"
+        continue
+    while true:
+        break
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+label start:
+    let trust = 0
+    while trust < 3:
+        narrator \"tick\"
+        $ trust += 1
+    while true:
+        narrator \"loop\"
+        continue
+    while true:
+        break
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_while_without_a_condition_is_an_error() {
+        let errors = import("label start:\n    while\n").expect_err("fails");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].line, 2);
+        assert!(errors[0].message.contains("while"), "{}", errors[0]);
+    }
+
+    #[test]
     fn dialogue_with_an_expression_shows_the_sprite() {
         let result = imported("label start:\n    mei happy \"Hi.\"\n");
         assert_eq!(

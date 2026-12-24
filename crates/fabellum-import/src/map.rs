@@ -115,6 +115,8 @@ impl Mapper {
             "else" => self.else_(line, tail),
             "jump" | "call" => self.transfer(line, keyword, tail),
             "return" => self.emit(line, "return"),
+            "while" => self.while_(line, tail),
+            "break" | "continue" => self.emit(line, keyword),
             "play" => self.play(line, tail),
             "stop" => self.stop(line, tail),
             "queue" | "voice" | "with" => {

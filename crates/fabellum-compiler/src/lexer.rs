@@ -106,6 +106,15 @@ mod tests {
     }
 
     #[test]
+    fn lexes_loop_keywords() {
+        let tokens = lex("while break continue");
+        assert_eq!(
+            tokens,
+            vec![Token::While, Token::Break, Token::Continue, Token::Eof]
+        );
+    }
+
+    #[test]
     fn lexes_audio_keywords() {
         let tokens = lex("music sound");
         assert_eq!(tokens, vec![Token::Music, Token::Sound, Token::Eof]);

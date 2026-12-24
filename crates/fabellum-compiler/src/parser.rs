@@ -130,6 +130,9 @@ impl Parser<'_> {
             Some(Token::Jump) => self.parse_jump(),
             Some(Token::Call) => self.parse_call(),
             Some(Token::Return) => self.parse_return(),
+            Some(Token::While) => self.parse_while(),
+            Some(Token::Break) => self.parse_break(),
+            Some(Token::Continue) => self.parse_continue(),
             Some(Token::Menu) => self.parse_menu(),
             Some(Token::If) => self.parse_if(),
             Some(Token::Let) => self.parse_let(),
@@ -276,6 +279,18 @@ impl Parser<'_> {
         self.bump();
         self.end_statement()?;
         Ok(Statement::Return)
+    }
+
+    fn parse_break(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        self.end_statement()?;
+        Ok(Statement::Break)
+    }
+
+    fn parse_continue(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        self.end_statement()?;
+        Ok(Statement::Continue)
     }
 
     fn parse_let(&mut self) -> Result<Statement, ParseError> {
@@ -1119,6 +1134,50 @@ mod tests {
                 else_body: None,
             }]
         );
+    }
+
+    #[test]
+    fn parses_while_loop() {
+        assert_eq!(
+            ast("while trust < 3:\n    narrator \"tick\"\n"),
+            vec![Statement::While {
+                condition: Expr::Binary {
+                    op: BinOp::Lt,
+                    left: Box::new(Expr::Var("trust".to_owned())),
+                    right: Box::new(Expr::Int(3)),
+                },
+                body: vec![Statement::Narrator {
+                    text: "tick".to_owned(),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_nested_while_with_break_and_continue() {
+        assert_eq!(
+            ast("while true:\n    while a:\n        break\n    continue\n"),
+            vec![Statement::While {
+                condition: Expr::Bool(true),
+                body: vec![
+                    Statement::While {
+                        condition: Expr::Var("a".to_owned()),
+                        body: vec![Statement::Break],
+                    },
+                    Statement::Continue,
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_while_without_colon() {
+        assert_eq!(error("while trust < 3\n    return\n"), "expected `:`");
+    }
+
+    #[test]
+    fn rejects_while_without_block() {
+        assert_eq!(error("while true:\n"), "expected an indented block");
     }
 
     #[test]

@@ -127,10 +127,24 @@ fn statement_usage(stmt: &Statement) -> Usage {
         Statement::Return
         | Statement::Label { .. }
         | Statement::Image { .. }
-        | Statement::Transform { .. } => Usage {
+        | Statement::Transform { .. }
+        | Statement::Break
+        | Statement::Continue => Usage {
             game: false,
             story: false,
         },
+        Statement::While { condition, body } => {
+            let mut usage = Usage {
+                game: false,
+                story: expr_uses_story(condition),
+            };
+            for stmt in body {
+                let inner = statement_usage(stmt);
+                usage.game |= inner.game;
+                usage.story |= inner.story;
+            }
+            usage
+        }
     }
 }
 
@@ -228,6 +242,16 @@ fn generate_statement(
         Statement::Menu { choices } => {
             generate_menu(out, choices, depth, ctx)?;
         }
+        Statement::While { condition, body } => {
+            line(
+                out,
+                &format!("{pad}while {} {{", rust_standalone(condition, ctx.vars)?),
+            );
+            generate_block(out, body, depth + 1, ctx)?;
+            line(out, &format!("{pad}}}"));
+        }
+        Statement::Break => line(out, &format!("{pad}break;")),
+        Statement::Continue => line(out, &format!("{pad}continue;")),
         Statement::Save { slot } => save::generate_save(out, &pad, ctx, slot),
         Statement::Load { slot } => save::generate_load(out, &pad, ctx, slot),
         Statement::Label { .. } => {

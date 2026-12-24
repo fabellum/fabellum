@@ -55,6 +55,16 @@ pub enum Statement {
     Call { label: String },
     /// `return`.
     Return,
+    /// `while condition:` with an indented body; the condition is
+    /// re-evaluated before every iteration.
+    While {
+        condition: Expr,
+        body: Vec<Statement>,
+    },
+    /// `break` — leaves the innermost `while` loop.
+    Break,
+    /// `continue` — jumps to the next iteration of the innermost `while`.
+    Continue,
     /// `save "slot"` — checkpoint the current label and variables.
     Save { slot: String },
     /// `load "slot"` — restore a checkpoint and jump to its label.

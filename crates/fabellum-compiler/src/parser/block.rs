@@ -103,6 +103,19 @@ impl Parser<'_> {
         Ok(Choice { prompt, body })
     }
 
+    /// Parses a `while` loop: a condition, a colon, and an indented body.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed conditions or blocks.
+    pub(super) fn parse_while(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let condition = self.parse_expr()?;
+        self.expect(&Token::Colon, "`:`")?;
+        let body = self.parse_indented_block(Self::parse_statement)?;
+        Ok(Statement::While { condition, body })
+    }
+
     /// Parses an `if`/`elif`/`else` chain into flat branches.
     ///
     /// # Errors

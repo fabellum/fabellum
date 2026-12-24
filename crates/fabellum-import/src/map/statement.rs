@@ -133,6 +133,15 @@ impl Mapper {
         self.emit(line, "else:");
     }
 
+    pub(super) fn while_(&mut self, line: &Line, tail: &str) {
+        let Some(condition) = tail.strip_suffix(':') else {
+            self.error(line, "expected `while ...:`");
+            return;
+        };
+        let condition = condition.trim();
+        self.emit(line, &format!("while {condition}:"));
+    }
+
     pub(super) fn transfer(&mut self, line: &Line, keyword: &str, tail: &str) {
         let name = tail.trim();
         if name.is_empty() || !is_label_name(name) {

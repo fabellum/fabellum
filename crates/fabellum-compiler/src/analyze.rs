@@ -29,7 +29,8 @@ fn error(message: impl Into<String>) -> AnalyzeError {
 }
 
 /// Check a parsed program: unique labels, an existing `start` entry point,
-/// defined `jump`/`call` targets, and declared variables only (spec §3, §4.9).
+/// defined `jump`/`call` targets, declared variables only (spec §3, §4.9),
+/// and `break`/`continue` inside loops.
 ///
 /// # Errors
 ///
@@ -43,7 +44,7 @@ pub fn analyze(program: &Program) -> Result<(), AnalyzeError> {
     if !labels.contains("start") {
         return Err(error("missing entry point `start`"));
     }
-    check(program, &labels, &vars)
+    check(program, &labels, &vars, 0)
 }
 
 /// Collect label and variable names, rejecting duplicates. Labels are
@@ -86,6 +87,7 @@ fn collect(
                     collect(body, labels, vars)?;
                 }
             }
+            Statement::While { body, .. } => collect(body, labels, vars)?,
             _ => {}
         }
     }
@@ -93,11 +95,13 @@ fn collect(
 }
 
 /// Verify `jump`/`call` targets and variable uses against the collected
-/// inventories.
+/// inventories. `depth` counts enclosing `while` loops, so `break` and
+/// `continue` are only accepted inside one.
 fn check(
     stmts: &[Statement],
     labels: &HashSet<String>,
     vars: &HashSet<String>,
+    depth: usize,
 ) -> Result<(), AnalyzeError> {
     for stmt in stmts {
         match stmt {
@@ -120,17 +124,27 @@ fn check(
             } => {
                 for branch in branches {
                     check_expr(&branch.condition, vars)?;
-                    check(&branch.body, labels, vars)?;
+                    check(&branch.body, labels, vars, depth)?;
                 }
                 if let Some(body) = else_body {
-                    check(body, labels, vars)?;
+                    check(body, labels, vars, depth)?;
                 }
             }
-            Statement::Label { body, .. } => check(body, labels, vars)?,
+            Statement::Label { body, .. } => check(body, labels, vars, depth)?,
             Statement::Menu { choices } => {
                 for choice in choices {
-                    check(&choice.body, labels, vars)?;
+                    check(&choice.body, labels, vars, depth)?;
                 }
+            }
+            Statement::While { condition, body } => {
+                check_expr(condition, vars)?;
+                check(body, labels, vars, depth + 1)?;
+            }
+            Statement::Break if depth == 0 => {
+                return Err(error("`break` outside a loop"));
+            }
+            Statement::Continue if depth == 0 => {
+                return Err(error("`continue` outside a loop"));
             }
             _ => {}
         }
@@ -386,6 +400,49 @@ mod tests {
     fn rejects_float_literal_for_int_annotation() {
         let source = "label start:\n    let x: int = 5.0\n";
         assert_eq!(error(source), "type mismatch: expected int, found float");
+    }
+
+    #[test]
+    fn accepts_while_loop_with_break_and_continue() {
+        let source = concat!(
+            "label start:\n",
+            "    let trust = 0\n",
+            "    while trust < 3:\n",
+            "        trust += 1\n",
+            "    narrator \"done.\"\n",
+        );
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn rejects_break_outside_a_loop() {
+        let source = "label start:\n    break\n";
+        assert_eq!(error(source), "`break` outside a loop");
+    }
+
+    #[test]
+    fn rejects_continue_outside_a_loop() {
+        let source = "label start:\n    continue\n";
+        assert_eq!(error(source), "`continue` outside a loop");
+    }
+
+    #[test]
+    fn rejects_undefined_variable_in_while_condition() {
+        let source = "label start:\n    while ghost:\n        narrator \"?\"\n";
+        assert_eq!(error(source), "undefined variable `ghost`");
+    }
+
+    #[test]
+    fn accepts_break_inside_a_menu_inside_a_loop() {
+        // A menu choice is not a loop, so `break` still binds to the `while`.
+        let source = concat!(
+            "label start:\n",
+            "    while true:\n",
+            "        menu:\n",
+            "            \"Go.\":\n",
+            "                break\n",
+        );
+        assert!(analyze_source(source).is_ok());
     }
 
     #[test]

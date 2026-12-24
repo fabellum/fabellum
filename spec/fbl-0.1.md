@@ -61,8 +61,8 @@ character names, and variable names follow this rule.
 ### 2.5 Keywords
 
 Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `narrator`, `music`,
-`sound`, `menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `let`, `with`, `at`, `and`,
-`or`, `not`, `true`, `false`, `null`, `save`, `load`.
+`sound`, `menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `while`, `break`, `continue`,
+`let`, `with`, `at`, `and`, `or`, `not`, `true`, `false`, `null`, `save`, `load`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -335,6 +335,25 @@ safe filenames. A missing or corrupt slot warns on stderr and lets the story con
 never crashes a playthrough. Saves are per-project, not per-save-file metadata: the engine
 does not yet ship a save/load UI.
 
+### 4.13 `while`
+
+`while condition:` runs an indented body until the condition becomes false. `break` leaves the
+innermost loop immediately; `continue` skips to the next iteration.
+
+```fbl
+label start:
+    let trust = 0
+    while trust < 3:
+        narrator "Tick."
+        let trust = trust + 1
+    narrator "Done."
+```
+
+A `while` whose condition never changes runs forever — as in Ren'Py, the script must change
+the condition or `break` out. `break` and `continue` outside a `while` are compile-time
+errors. `jump` and `call` inside a loop body work as usual: `jump` ends the loop and moves
+to the target label (§4.7).
+
 ## 5. Expressions
 
 v0.1 expressions support:
@@ -432,6 +451,8 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `jump label`          | `jump label`               | identical                               |
 | `call label` / `return` | `call label` / `return`  | identical                               |
 | `if cond:`            | `if cond:`                 | identical                               |
+| `while cond:`         | `while cond:`              | identical (§4.13)                       |
+| `break` / `continue`  | `break` / `continue`       | identical                               |
 
 Known gaps (not in v0.1, by design):
 
@@ -448,10 +469,9 @@ is reported as a warning (skipped) or an error (with a line number).
 
 ## 9. Out of scope for v0.1
 
-Deferred to later versions: loops (`while`), voice, localization tables, a save/load UI,
-gallery/achievements, animated transform properties (tweens), custom windows/styles,
-`init` blocks, and arbitrary code blocks. The core in §4–§6 is what v0.1
-guarantees.
+Deferred to later versions: voice, localization tables, a save/load UI, gallery/achievements,
+animated transform properties (tweens), custom windows/styles, `init` blocks, and arbitrary
+code blocks. The core in §4–§6 is what v0.1 guarantees.
 
 ## 10. Example
 

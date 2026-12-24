@@ -172,6 +172,24 @@ fn a_story_with_audio_runs_in_the_terminal() {
 }
 
 #[test]
+fn a_story_with_loops_runs_in_the_terminal() {
+    let scratch = Scratch::new("loops");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    let trust = 0\n    while trust < 3:\n        narrator \"tick\"\n        trust += 1\n    narrator \"counted\"\n    let i = 0\n    while true:\n        i += 1\n        if i > 2:\n            break\n        narrator \"step\"\n    narrator \"escaped\"\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert_eq!(played.matches("tick").count(), 3, "{played}");
+    assert!(played.contains("counted"), "{played}");
+    assert_eq!(played.matches("step").count(), 2, "{played}");
+    assert!(played.contains("escaped"), "{played}");
+}
+
+#[test]
 fn image_definitions_override_the_conventional_lookup() {
     let scratch = Scratch::new("image-defs");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
