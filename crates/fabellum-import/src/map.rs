@@ -11,7 +11,8 @@ use std::collections::HashSet;
 
 use super::scan::Line;
 use super::text::{
-    find_string_span, is_ident_start, is_label_name, simple_assign, split_first_word,
+    find_string_span, is_character_call, is_ident_start, is_label_name, simple_assign,
+    split_first_word,
 };
 use crate::Diagnostic;
 
@@ -48,8 +49,8 @@ impl Mapper {
         self.skip_from = None;
         let (keyword, tail) = split_first_word(&line.text);
         match keyword {
-            "define" | "default" | "image" | "transform" | "style" | "screen" | "python"
-            | "init" => {
+            "define" | "default" => self.default_define(line, keyword, tail),
+            "image" | "transform" | "style" | "screen" | "python" | "init" => {
                 self.skip_config(line, keyword, tail);
             }
             "label" => self.label(line, tail),
@@ -74,10 +75,31 @@ impl Mapper {
         }
     }
 
+    /// `default x = expr` and `define NAME = expr` introduce game-wide
+    /// variables — the counterpart is a top-level `let` (spec §8). A
+    /// `define` of a `Character(...)` is a character definition; character
+    /// names are implicit in Fabellum, so it is skipped with a warning.
+    fn default_define(&mut self, line: &Line, keyword: &str, tail: &str) {
+        let Some((name, rhs)) = simple_assign(tail) else {
+            self.warn(
+                line,
+                &format!("`{keyword}` skipped; only simple `name = value` forms map to `let`"),
+            );
+            return;
+        };
+        if is_character_call(&rhs) {
+            self.warn(
+                line,
+                "`define` of a Character skipped; character names are implicit in Fabellum Script",
+            );
+            return;
+        }
+        self.declared.insert(name.clone());
+        self.emit(line, &format!("let {name} = {rhs}"));
+    }
+
     fn skip_config(&mut self, line: &Line, keyword: &str, tail: &str) {
         let message: String = match keyword {
-            "define" => "`define` skipped; character names are implicit in Fabellum Script".into(),
-            "default" => "`default` skipped; declare variables with `let` inside a label".into(),
             "image" | "transform" | "style" | "screen" => {
                 format!("`{keyword}` skipped; presentation is not in Fabellum Script yet")
             }

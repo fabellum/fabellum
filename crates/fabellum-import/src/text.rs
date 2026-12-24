@@ -42,6 +42,14 @@ pub(super) fn is_label_name(name: &str) -> bool {
     name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
+/// True when `rhs` is a call to `Character(...)`, i.e. a Ren'Py character
+/// definition rather than a plain value.
+pub(super) fn is_character_call(rhs: &str) -> bool {
+    rhs.trim_start()
+        .strip_prefix("Character")
+        .is_some_and(|rest| rest.trim_start().starts_with('('))
+}
+
 /// If `text` (everything after a `$`) is a plain `name = rhs` assignment — not
 /// a comparison (`==`) or a compound operator (`+=`, `-=`, …) — returns the
 /// variable name and the right-hand side.
@@ -70,4 +78,25 @@ pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
         return None;
     }
     Some((name.to_string(), rhs.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_character_call;
+
+    #[test]
+    fn detects_character_calls() {
+        assert!(is_character_call("Character(\"Eileen\")"));
+        assert!(is_character_call("Character (\"Eileen\")"));
+        assert!(is_character_call("  Character()"));
+    }
+
+    #[test]
+    fn plain_values_and_similar_names_are_not_character_calls() {
+        assert!(!is_character_call("0"));
+        assert!(!is_character_call("3.5"));
+        assert!(!is_character_call("Character_count"));
+        assert!(!is_character_call("character"));
+        assert!(!is_character_call("(5 + 3)"));
+    }
 }

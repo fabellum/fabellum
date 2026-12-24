@@ -280,6 +280,33 @@ fn a_top_level_let_initializes_before_the_first_label() {
 }
 
 #[test]
+fn an_imported_script_with_default_and_define_builds_and_runs() {
+    let scratch = Scratch::new("import-init");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("game.rpy"),
+        "default trust = 2\ndefine MAX_LIVES = 3\nlabel start:\n    if trust < MAX_LIVES:\n        narrator \"lives left\"\n    $ trust = 9\n    if trust > MAX_LIVES:\n        narrator \"no lives left\"\n",
+    )
+    .expect("write rpy");
+    assert!(
+        run(scratch.path(), &["import", "game.rpy"])
+            .status
+            .success()
+    );
+    let script = std::fs::read_to_string(scratch.path().join("game.fbl")).expect("read fbl");
+    assert!(
+        script.starts_with("let trust = 2\nlet MAX_LIVES = 3\n"),
+        "{script}"
+    );
+    std::fs::write(scratch.path().join("demo/story.fbl"), &script).expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("lives left"), "{played}");
+    assert!(played.contains("no lives left"), "{played}");
+}
+
+#[test]
 fn build_without_a_story_fails_cleanly() {
     let scratch = Scratch::new("nostory");
     std::fs::create_dir(scratch.path().join("empty")).expect("create empty dir");

@@ -147,7 +147,7 @@ label start:
             .map(|warning| warning.message.as_str())
             .collect();
         assert!(
-            messages.iter().any(|m| m.contains("define")),
+            messages.iter().any(|m| m.contains("Character")),
             "{messages:?}"
         );
         assert!(messages.iter().any(|m| m.contains("image")), "{messages:?}");
@@ -159,6 +159,50 @@ label start:
             messages.iter().any(|m| m.contains("python")),
             "{messages:?}"
         );
+    }
+
+    #[test]
+    fn default_and_define_become_top_level_let() {
+        let source = "\
+default trust = 0
+define MAX_LIVES = 3
+label start:
+    if trust < MAX_LIVES:
+        narrator \"You have lives left.\"
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+let trust = 0
+let MAX_LIVES = 3
+label start:
+    if trust < MAX_LIVES:
+        narrator \"You have lives left.\"
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn declared_default_makes_later_dollar_assignments_plain() {
+        let source = "\
+default trust = 0
+label start:
+    $ trust = 5
+    $ trust += 1
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+let trust = 0
+label start:
+    $ trust = 5
+    $ trust += 1
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]

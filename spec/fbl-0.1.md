@@ -381,6 +381,8 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `stop music`          | `music stop`               | stops the music                         |
 | `play sound "click"`  | `sound "click"`            | one-shot sound effect                   |
 | `$ trust += 1`        | `trust += 1` / `$ trust += 1` | `$` kept as sugar                    |
+| `default x = 0`       | `let x = 0`                | top-level initialization (§4.9)       |
+| `define MAX = 3`      | `let MAX = 3`              | `Character(...)` definitions are skipped — character names are implicit |
 | `jump label`          | `jump label`               | identical                               |
 | `call label` / `return` | `call label` / `return`  | identical                               |
 | `if cond:`            | `if cond:`                 | identical                               |
@@ -391,16 +393,17 @@ Known gaps (not in v0.1, by design):
   not a Python superset. Complex logic belongs in the engine API or (later) host integration.
 - Ren'Py is **dynamically typed**; `.fbl` is typed (inferred). Importing may require annotations
   or accepting inference.
-- `init` / `define` / `default` blocks, `image`/`transform` definitions, and styles are not in
-  v0.1; they may return in later versions or be handled by the importer.
+- `init` blocks, `image`/`transform` definitions, and styles are not in v0.1; they may return in
+  later versions or be handled by the importer.
 
-A dedicated `.rpy` importer is a planned later step; the language is shaped now to keep it open.
+The `.rpy` importer (`fabellum import`) applies the mapping above; everything it cannot represent
+is reported as a warning (skipped) or an error (with a line number).
 
 ## 9. Out of scope for v0.1
 
 Deferred to later versions: loops (`while`), voice, localization tables, a save/load UI,
 gallery/achievements, image and transform definitions, custom windows/styles,
-`init`/`define`/`default` blocks, and arbitrary code blocks. The core in §4–§6 is what v0.1
+`init` blocks, and arbitrary code blocks. The core in §4–§6 is what v0.1
 guarantees.
 
 ## 10. Example
