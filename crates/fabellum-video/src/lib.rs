@@ -34,6 +34,7 @@ mod assets;
 mod audio;
 mod backdrop;
 mod gpu;
+mod layout;
 mod menu;
 mod textbox;
 mod transition;

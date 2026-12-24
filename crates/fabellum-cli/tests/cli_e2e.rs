@@ -681,6 +681,45 @@ fn a_graphics_game_loads_defined_images() {
 }
 
 #[test]
+fn a_graphics_game_applies_transforms() {
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-transforms");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "image mei happy = \"art/mei_happy.png\"\n\
+         transform tilted:\n    \
+         xalign 0.0\n    \
+         yalign 1.0\n    \
+         zoom 1.2\n    \
+         rotate 5\n    \
+         alpha 0.8\n\
+         label start:\n    \
+         show mei happy at tilted\n    \
+         show eileen sad\n    \
+         narrator \"Hello.\"\n",
+    )
+    .expect("write story");
+    write_png(&dir.join("demo/art/mei_happy.png"), 64, 64, [199, 60, 90]);
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(
+        played.contains("loaded art/mei_happy.png"),
+        "the sprite was not picked up: {played}"
+    );
+}
+
+#[test]
 fn the_fbl_alias_behaves_like_fabellum() {
     let scratch = Scratch::new("alias");
     let out = Command::new(env!("CARGO_BIN_EXE_fbl"))

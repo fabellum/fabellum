@@ -20,15 +20,12 @@ use macroquad::window::{clear_background, next_frame, screen_height, screen_widt
 use crate::assets::{TextureBook, character_candidates, scene_candidates};
 use crate::audio::{MusicChannel, SoundBook};
 use crate::backdrop::{placeholder_color, scene_color};
+use crate::layout::{SPRITE_SLOT, TEXTBOX_HEIGHT, placement};
 use crate::menu::{ROW_HEIGHT, row_at, top_of};
 use crate::textbox::wrap_text;
 use crate::transition::{Transition, TransitionState, play_transition, resolve_transition};
 
 const TRANSITION_FRAMES: f32 = 30.0;
-const SPRITE_WIDTH: f32 = 180.0;
-const SPRITE_HEIGHT: f32 = 380.0;
-const SPRITE_SLOT: f32 = 260.0;
-const TEXTBOX_HEIGHT: f32 = 150.0;
 const CHAR_WIDTH: f32 = 12.0;
 const LINE_HEIGHT: f32 = 28.0;
 const SMOKE_FRAME_CAP: u64 = 600;
@@ -49,6 +46,7 @@ const NUMBER_CODES: [KeyCode; 9] = [
 struct Sprite {
     name: String,
     expression: Option<String>,
+    transform: Option<Transform>,
     texture: Option<Texture2D>,
 }
 
@@ -182,11 +180,18 @@ impl Gpu {
     }
 
     /// Puts `character` on stage with the first loadable of `paths`.
-    async fn place_sprite(&mut self, character: &str, paths: &[String], expression: Option<&str>) {
+    async fn place_sprite(
+        &mut self,
+        character: &str,
+        paths: &[String],
+        expression: Option<&str>,
+        transform: Option<&Transform>,
+    ) {
         let texture = self.textures.load(paths).await;
         self.sprites.push(Sprite {
             name: character.to_string(),
             expression: expression.map(str::to_string),
+            transform: transform.cloned(),
             texture,
         });
         self.pump(8).await;
@@ -210,25 +215,34 @@ impl Gpu {
 
     fn draw_sprites(&self) {
         let total: f32 = self.sprites.iter().map(|_| SPRITE_SLOT).sum();
-        let mut x = (screen_width() - total) / 2.0;
-        let top = screen_height() - TEXTBOX_HEIGHT - SPRITE_HEIGHT - 20.0;
+        let mut row_x = (screen_width() - total) / 2.0;
         for sprite in &self.sprites {
+            let placed = placement(
+                row_x,
+                screen_width(),
+                screen_height(),
+                sprite.transform.as_ref(),
+            );
             if let Some(texture) = &sprite.texture {
                 let params = DrawTextureParams {
-                    dest_size: Some(vec2(SPRITE_WIDTH, SPRITE_HEIGHT)),
+                    dest_size: Some(vec2(placed.width, placed.height)),
+                    rotation: placed.rotation,
                     ..Default::default()
                 };
-                draw_texture_ex(texture, x, top, WHITE, params);
+                let tint = Color::new(1.0, 1.0, 1.0, placed.alpha);
+                draw_texture_ex(texture, placed.x, placed.y, tint, params);
             } else {
-                let color = placeholder_color(&sprite.name);
-                draw_rectangle(x, top, SPRITE_WIDTH, SPRITE_HEIGHT, color);
+                let base = placeholder_color(&sprite.name);
+                let color = Color::new(base.r, base.g, base.b, base.a * placed.alpha);
+                draw_rectangle(placed.x, placed.y, placed.width, placed.height, color);
                 let label = match &sprite.expression {
                     Some(expression) => format!("{} ({expression})", sprite.name),
                     None => sprite.name.clone(),
                 };
-                draw_text(&label, x, top - 10.0, 20.0, WHITE);
+                let tint = Color::new(1.0, 1.0, 1.0, placed.alpha);
+                draw_text(&label, placed.x, placed.y - 10.0, 20.0, tint);
             }
-            x += SPRITE_SLOT;
+            row_x += SPRITE_SLOT;
         }
     }
 
@@ -314,12 +328,13 @@ impl Renderer for Gpu {
         &mut self,
         character: &str,
         expression: Option<&str>,
-        _transform: Option<&Transform>,
+        transform: Option<&Transform>,
     ) {
         self.place_sprite(
             character,
             &character_candidates(character, expression),
             expression,
+            transform,
         )
         .await;
     }
@@ -334,9 +349,9 @@ impl Renderer for Gpu {
         character: &str,
         path: &str,
         expression: Option<&str>,
-        _transform: Option<&Transform>,
+        transform: Option<&Transform>,
     ) {
-        self.place_sprite(character, &[path.to_string()], expression)
+        self.place_sprite(character, &[path.to_string()], expression, transform)
             .await;
     }
 
