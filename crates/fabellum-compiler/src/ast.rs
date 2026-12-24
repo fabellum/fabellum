@@ -17,16 +17,23 @@ pub enum Statement {
         at: Option<String>,
         with: Option<String>,
     },
-    /// `show character [expression]`.
+    /// `show character [expression] [at transform]`.
     Show {
         character: String,
         expression: Option<String>,
+        transform: Option<String>,
     },
     /// `hide character`.
     Hide { character: String },
     /// `image name [words...] = "path"` — an image definition registered at
     /// startup; only valid at the top level.
     Image { name: String, path: String },
+    /// `transform name:` with an indented body of `property value` lines —
+    /// a reusable sprite placement; only valid at the top level.
+    Transform {
+        name: String,
+        props: Vec<(String, f64)>,
+    },
     /// `music "track"` starts looping background music; `music stop` stops it.
     Music { track: Option<String> },
     /// `sound "path"` plays a one-shot sound effect.

@@ -121,6 +121,7 @@ impl Parser<'_> {
             Some(Token::Show) => self.parse_show(),
             Some(Token::Hide) => self.parse_hide(),
             Some(Token::Image) => self.parse_image(),
+            Some(Token::Transform) => self.parse_transform(),
             Some(Token::Narrator) => self.parse_narrator(),
             Some(Token::Music) => self.parse_music(),
             Some(Token::Sound) => self.parse_sound(),
@@ -209,10 +210,17 @@ impl Parser<'_> {
         } else {
             None
         };
+        let transform = if self.peek() == Some(&Token::At) {
+            self.bump();
+            Some(self.expect_ident()?)
+        } else {
+            None
+        };
         self.end_statement()?;
         Ok(Statement::Show {
             character,
             expression,
+            transform,
         })
     }
 
@@ -456,6 +464,7 @@ mod tests {
                     Statement::Show {
                         character: "mei".to_owned(),
                         expression: Some("happy".to_owned()),
+                        transform: None,
                     },
                     Statement::Hide {
                         character: "mei".to_owned(),
@@ -474,8 +483,77 @@ mod tests {
                 body: vec![Statement::Show {
                     character: "mei".to_owned(),
                     expression: None,
+                    transform: None,
                 }],
             }]
+        );
+    }
+
+    #[test]
+    fn parses_show_with_transform() {
+        assert_eq!(
+            ast("label start:\n    show mei happy at center\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Show {
+                    character: "mei".to_owned(),
+                    expression: Some("happy".to_owned()),
+                    transform: Some("center".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_show_with_transform_only() {
+        assert_eq!(
+            ast("label start:\n    show mei at center\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Show {
+                    character: "mei".to_owned(),
+                    expression: None,
+                    transform: Some("center".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_transform_block() {
+        assert_eq!(
+            ast("transform center:\n    xalign 0.5\n    yalign 1.0\n"),
+            vec![Statement::Transform {
+                name: "center".to_owned(),
+                props: vec![("xalign".to_owned(), 0.5), ("yalign".to_owned(), 1.0)],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_transform_with_negative_value() {
+        assert_eq!(
+            ast("transform flip:\n    rotate -90\n"),
+            vec![Statement::Transform {
+                name: "flip".to_owned(),
+                props: vec![("rotate".to_owned(), -90.0)],
+            }]
+        );
+    }
+
+    #[test]
+    fn transform_rejects_unknown_property() {
+        assert_eq!(
+            error("transform center:\n    bounce 2\n"),
+            "unknown transform property `bounce`"
+        );
+    }
+
+    #[test]
+    fn transform_rejects_non_numeric_value() {
+        assert_eq!(
+            error("transform center:\n    zoom high\n"),
+            "expected a numeric value"
         );
     }
 

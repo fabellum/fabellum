@@ -62,6 +62,7 @@ fn hello_start_label_is_complete() {
             Statement::Show {
                 character: "mei".into(),
                 expression: Some("neutral".into()),
+                transform: None,
             },
             Statement::Say {
                 speaker: "mei".into(),

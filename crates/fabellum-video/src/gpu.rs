@@ -4,7 +4,7 @@
 //! The GPU backend: draws scenes, sprite placeholders, dialogue, and menus
 //! through macroquad, driving the story frame by frame.
 
-use fabellum_runtime::render::Renderer;
+use fabellum_runtime::render::{Renderer, Transform};
 use macroquad::audio::play_sound_once;
 use macroquad::color::Color;
 use macroquad::color::colors::{BLACK, WHITE, YELLOW};
@@ -310,7 +310,12 @@ impl Renderer for Gpu {
         .await;
     }
 
-    async fn show(&mut self, character: &str, expression: Option<&str>) {
+    async fn show(
+        &mut self,
+        character: &str,
+        expression: Option<&str>,
+        _transform: Option<&Transform>,
+    ) {
         self.place_sprite(
             character,
             &character_candidates(character, expression),
@@ -324,7 +329,13 @@ impl Renderer for Gpu {
             .await;
     }
 
-    async fn show_defined(&mut self, character: &str, path: &str, expression: Option<&str>) {
+    async fn show_defined(
+        &mut self,
+        character: &str,
+        path: &str,
+        expression: Option<&str>,
+        _transform: Option<&Transform>,
+    ) {
         self.place_sprite(character, &[path.to_string()], expression)
             .await;
     }

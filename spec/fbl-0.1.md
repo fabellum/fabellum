@@ -60,9 +60,9 @@ character names, and variable names follow this rule.
 
 ### 2.5 Keywords
 
-Reserved words: `label`, `scene`, `show`, `hide`, `image`, `narrator`, `music`, `sound`,
-`menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `let`, `with`, `at`, `and`, `or`,
-`not`, `true`, `false`, `null`, `save`, `load`.
+Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `narrator`, `music`,
+`sound`, `menu`, `if`, `elif`, `else`, `jump`, `call`, `return`, `let`, `with`, `at`, `and`,
+`or`, `not`, `true`, `false`, `null`, `save`, `load`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -112,12 +112,13 @@ variants are a `fabellum-runtime` concern — the spec fixes the syntax.
 Displays or removes a character sprite.
 
 ```fbl
-show <character> <expression>
+show <character> <expression> [at <transform>]
 hide <character>
 ```
 
 `show mei happy` displays character `mei` with expression `happy`; `hide mei` removes them.
-Sprites and expressions are resolved by the runtime; the spec fixes the syntax.
+`at center` places the sprite with the transform `center` (§4.3b). Sprites and expressions are
+resolved by the runtime; the spec fixes the syntax.
 
 ### 4.3a `image`
 
@@ -134,6 +135,30 @@ The name is one or more words joined with spaces, so it matches the lookup keys 
 shown, a definition is consulted first: the specific key (`street`, `eileen happy`) wins over
 the bare name; a miss falls back to the conventional asset lookup. Redefining a name replaces
 its path. The lookup itself is a `fabellum-runtime` concern — the spec fixes the syntax.
+
+### 4.3b `transform`
+
+Defines a reusable sprite placement, used by `show ... at NAME` (§4.3). Definitions live at
+the top level of a file and are registered once, at startup; redefining a name replaces it.
+
+```fbl
+transform center:
+    xalign 0.5
+    yalign 1.0
+```
+
+Each line sets one property to a numeric value (optionally negative):
+
+| Property | Meaning                                   |
+| -------- | ----------------------------------------- |
+| `xalign` | horizontal anchor, 0.0 (left) to 1.0 (right) |
+| `yalign` | vertical anchor, 0.0 (top) to 1.0 (bottom)  |
+| `zoom`   | scale factor, 1.0 is the natural size       |
+| `rotate` | rotation in degrees, clockwise              |
+| `alpha`  | opacity, 1.0 fully opaque, 0.0 invisible    |
+
+Unset properties keep the renderer's default. Animated properties (tweens, e.g.
+`linear 1.0 xalign 0.5`) are deferred — v0.1 values are static.
 
 ### 4.4 Character dialogue
 
@@ -412,8 +437,9 @@ Known gaps (not in v0.1, by design):
   not a Python superset. Complex logic belongs in the engine API or (later) host integration.
 - Ren'Py is **dynamically typed**; `.fbl` is typed (inferred). Importing may require annotations
   or accepting inference.
-- `init` blocks, `transform` definitions, and styles are not in v0.1; they may return in
-  later versions or be handled by the importer.
+- `init` blocks and styles are not in v0.1; they may return in later versions or be handled
+  by the importer. `transform` definitions are in v0.1 as static placements (§4.3b);
+  animated properties (tweens) are not.
 
 The `.rpy` importer (`fabellum import`) applies the mapping above; everything it cannot represent
 is reported as a warning (skipped) or an error (with a line number).
@@ -421,7 +447,7 @@ is reported as a warning (skipped) or an error (with a line number).
 ## 9. Out of scope for v0.1
 
 Deferred to later versions: loops (`while`), voice, localization tables, a save/load UI,
-gallery/achievements, transform definitions, custom windows/styles,
+gallery/achievements, animated transform properties (tweens), custom windows/styles,
 `init` blocks, and arbitrary code blocks. The core in §4–§6 is what v0.1
 guarantees.
 

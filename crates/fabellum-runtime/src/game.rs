@@ -4,7 +4,7 @@
 //! `Game`: the object transpiled stories drive — commands mutate the flow,
 //! queries read it (CQRS).
 
-use crate::render::{Renderer, TerminalRenderer};
+use crate::render::{Renderer, TerminalRenderer, Transform};
 
 /// Drives a transpiled story: dispatches labels, renders text, reads choices.
 ///
@@ -14,6 +14,7 @@ use crate::render::{Renderer, TerminalRenderer};
 pub struct Game<R> {
     pending_label: Option<String>,
     images: Vec<(String, String)>,
+    transforms: Vec<Transform>,
     renderer: R,
 }
 
@@ -38,6 +39,7 @@ impl<R: Renderer> Game<R> {
         Self {
             pending_label: None,
             images: Vec::new(),
+            transforms: Vec::new(),
             renderer,
         }
     }
@@ -84,15 +86,38 @@ impl<R: Renderer> Game<R> {
         self.images.push((name.to_string(), path.to_string()));
     }
 
-    /// Puts `character` on stage with an optional expression; a matching image
-    /// definition overrides the conventional asset lookup.
-    pub async fn show(&mut self, character: &str, expression: Option<&str>) {
+    /// Registers the transform `transform` under its own name for `show ... at
+    /// NAME`; registering a name again replaces the definition.
+    pub fn define_transform(&mut self, transform: Transform) {
+        self.transforms.retain(|known| known.name != transform.name);
+        self.transforms.push(transform);
+    }
+
+    /// Puts `character` on stage with an optional expression and transform
+    /// name; a matching image definition overrides the conventional asset
+    /// lookup. An unknown transform name is ignored.
+    pub async fn show(
+        &mut self,
+        character: &str,
+        expression: Option<&str>,
+        transform: Option<&str>,
+    ) {
+        let transform = transform
+            .and_then(|name| {
+                self.transforms
+                    .iter()
+                    .rev()
+                    .find(|known| known.name == name)
+            })
+            .cloned();
         if let Some(path) = self.resolve_image(character, expression) {
             self.renderer
-                .show_defined(character, &path, expression)
+                .show_defined(character, &path, expression, transform.as_ref())
                 .await;
         } else {
-            self.renderer.show(character, expression).await;
+            self.renderer
+                .show(character, expression, transform.as_ref())
+                .await;
         }
     }
 
@@ -202,7 +227,7 @@ impl<R: Renderer> SceneCall<'_, R> {
 mod tests {
     use super::Game;
     use crate::exec::block_on;
-    use crate::render::Renderer;
+    use crate::render::{Renderer, Transform};
     use std::cell::RefCell;
     use std::future::Future;
     use std::rc::Rc;
@@ -217,8 +242,8 @@ mod tests {
             transition: Option<String>,
         },
         SceneDefined(String, String, Option<String>),
-        Show(String, Option<String>),
-        ShowDefined(String, String, Option<String>),
+        Show(String, Option<String>, Option<String>),
+        ShowDefined(String, String, Option<String>, Option<String>),
         Hide(String),
         Choose(Vec<String>),
         Music(Option<String>),
@@ -249,10 +274,16 @@ mod tests {
                 transition: transition.map(str::to_string),
             });
         }
-        async fn show(&mut self, character: &str, expression: Option<&str>) {
+        async fn show(
+            &mut self,
+            character: &str,
+            expression: Option<&str>,
+            transform: Option<&Transform>,
+        ) {
             self.events.borrow_mut().push(Event::Show(
                 character.to_string(),
                 expression.map(str::to_string),
+                transform.map(|transform| transform.name.clone()),
             ));
         }
         async fn scene_defined(&mut self, name: &str, path: &str, transition: Option<&str>) {
@@ -262,11 +293,18 @@ mod tests {
                 transition.map(str::to_string),
             ));
         }
-        async fn show_defined(&mut self, character: &str, path: &str, expression: Option<&str>) {
+        async fn show_defined(
+            &mut self,
+            character: &str,
+            path: &str,
+            expression: Option<&str>,
+            transform: Option<&Transform>,
+        ) {
             self.events.borrow_mut().push(Event::ShowDefined(
                 character.to_string(),
                 path.to_string(),
                 expression.map(str::to_string),
+                transform.map(|transform| transform.name.clone()),
             ));
         }
         async fn hide(&mut self, character: &str) {
@@ -378,15 +416,15 @@ mod tests {
     fn show_and_hide_render_events() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.show("mei", Some("neutral")).await;
-            game.show("mei", None).await;
+            game.show("mei", Some("neutral"), None).await;
+            game.show("mei", None, None).await;
             game.hide("mei").await;
         });
         assert_eq!(
             *events.borrow(),
             vec![
-                Event::Show("mei".to_string(), Some("neutral".to_string())),
-                Event::Show("mei".to_string(), None),
+                Event::Show("mei".to_string(), Some("neutral".to_string()), None),
+                Event::Show("mei".to_string(), None, None),
                 Event::Hide("mei".to_string()),
             ]
         );
@@ -398,8 +436,8 @@ mod tests {
         game.define_image("eileen happy", "art/happy.png");
         game.define_image("street", "art/street.png");
         block_on(async {
-            game.show("eileen", Some("happy")).await;
-            game.show("eileen", None).await;
+            game.show("eileen", Some("happy"), None).await;
+            game.show("eileen", None, None).await;
             game.scene("street").play().await;
             game.scene("hall").play().await;
         });
@@ -410,8 +448,9 @@ mod tests {
                     "eileen".to_string(),
                     "art/happy.png".to_string(),
                     Some("happy".to_string()),
+                    None,
                 ),
-                Event::Show("eileen".to_string(), None),
+                Event::Show("eileen".to_string(), None, None),
                 Event::SceneDefined("street".to_string(), "art/street.png".to_string(), None,),
                 Event::Scene {
                     image: "hall".to_string(),
@@ -502,6 +541,40 @@ mod tests {
                 Event::Music(Some("theme.ogg".to_string())),
                 Event::Sound("click.ogg".to_string()),
                 Event::Music(None),
+            ]
+        );
+    }
+
+    #[test]
+    fn transforms_reach_the_renderer() {
+        let (mut game, events) = record(&[]);
+        game.define_transform(Transform {
+            name: "center".to_string(),
+            xalign: Some(0.5),
+            ..Transform::default()
+        });
+        game.define_transform(Transform {
+            name: "big".to_string(),
+            zoom: Some(2.0),
+            ..Transform::default()
+        });
+        block_on(async {
+            game.show("mei", None, Some("center")).await;
+            game.show("mei", Some("happy"), Some("big")).await;
+            game.show("mei", None, Some("nowhere")).await;
+            game.show("mei", None, None).await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                Event::Show("mei".to_string(), None, Some("center".to_string()),),
+                Event::Show(
+                    "mei".to_string(),
+                    Some("happy".to_string()),
+                    Some("big".to_string()),
+                ),
+                Event::Show("mei".to_string(), None, None),
+                Event::Show("mei".to_string(), None, None),
             ]
         );
     }

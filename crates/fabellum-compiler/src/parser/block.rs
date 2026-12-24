@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Block-structured statements: `label`, `menu`, and `if`/`elif`/`else`.
+//! Block-structured statements: `label`, `menu`, `transform`, and
+//! `if`/`elif`/`else`.
 
 use crate::ast::{Branch, Choice, Statement};
 use crate::lexer::Token;
 
 use super::{ParseError, Parser};
+
+/// The transform properties accepted in v0.1 (spec §4.3b).
+const TRANSFORM_PROPS: &[&str] = &["xalign", "yalign", "zoom", "rotate", "alpha"];
 
 impl Parser<'_> {
     /// Parses `label name:` followed by an indented block.
@@ -20,6 +24,43 @@ impl Parser<'_> {
         self.expect(&Token::Colon, "`:`")?;
         let body = self.parse_indented_block(Self::parse_statement)?;
         Ok(Statement::Label { name, body })
+    }
+
+    /// Parses `transform name:` followed by an indented block of
+    /// `property value` lines (spec §4.3b).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed transforms or properties.
+    pub(super) fn parse_transform(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let name = self.expect_ident()?;
+        self.expect(&Token::Colon, "`:`")?;
+        let props = self.parse_indented_block(Self::parse_transform_prop)?;
+        Ok(Statement::Transform { name, props })
+    }
+
+    /// Parses one `property value` line inside a transform block.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on unknown properties or non-numeric values.
+    fn parse_transform_prop(&mut self) -> Result<(String, f64), ParseError> {
+        let name = self.expect_ident()?;
+        if !TRANSFORM_PROPS.contains(&name.as_str()) {
+            return Err(Self::error(format!("unknown transform property `{name}`")));
+        }
+        let negative = self.peek() == Some(&Token::Minus);
+        if negative {
+            self.bump();
+        }
+        let value = match self.bump() {
+            Some(Token::Int(number)) => int_as_f64(*number),
+            Some(Token::Float(value)) => *value,
+            _ => return Err(Self::error("expected a numeric value")),
+        };
+        self.end_statement()?;
+        Ok((name, if negative { -value } else { value }))
     }
 
     /// Parses an indented block: newline, `Indent`, items, `Dedent`.
@@ -97,4 +138,12 @@ impl Parser<'_> {
             else_body,
         })
     }
+}
+
+/// Converts an integer literal to `f64` for a transform value.
+///
+/// A direct `i64 as f64` cast can lose precision above 2^53, so the decimal
+/// form is parsed instead: it rounds correctly and never fails for `i64`.
+fn int_as_f64(number: i64) -> f64 {
+    number.to_string().parse().unwrap_or(f64::MAX)
 }

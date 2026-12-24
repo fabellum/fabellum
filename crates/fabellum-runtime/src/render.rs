@@ -5,6 +5,26 @@
 
 use std::future::Future;
 
+/// A reusable sprite placement defined by `transform NAME:` (spec §4.3b).
+///
+/// Every property is optional; a missing property keeps the renderer's
+/// default. Values are static in v0.1 — animated tweens come later.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Transform {
+    /// The definition name used by `show ... at NAME`.
+    pub name: String,
+    /// Horizontal anchor of the sprite, from 0.0 (left) to 1.0 (right).
+    pub xalign: Option<f32>,
+    /// Vertical anchor of the sprite, from 0.0 (top) to 1.0 (bottom).
+    pub yalign: Option<f32>,
+    /// Scale factor: 1.0 is the sprite's natural size.
+    pub zoom: Option<f32>,
+    /// Rotation in degrees, clockwise.
+    pub rotate: Option<f32>,
+    /// Opacity: 1.0 is fully opaque, 0.0 is invisible.
+    pub alpha: Option<f32>,
+}
+
 /// Receives everything the story shows; implemented by the terminal renderer,
 /// the graphics renderer (`fabellum-video`), and test or embedding recorders.
 ///
@@ -23,8 +43,13 @@ pub trait Renderer {
         variant: Option<&str>,
         transition: Option<&str>,
     ) -> impl Future<Output = ()>;
-    /// Puts `character` on stage with an optional expression.
-    fn show(&mut self, character: &str, expression: Option<&str>) -> impl Future<Output = ()>;
+    /// Puts `character` on stage with an optional expression and transform.
+    fn show(
+        &mut self,
+        character: &str,
+        expression: Option<&str>,
+        transform: Option<&Transform>,
+    ) -> impl Future<Output = ()>;
     /// Shows the scene registered under `name` by `image NAME = "path"`;
     /// `path` overrides the conventional asset lookup. The default ignores
     /// the path and renders the scene conventionally.
@@ -44,8 +69,9 @@ pub trait Renderer {
         character: &str,
         _path: &str,
         expression: Option<&str>,
+        transform: Option<&Transform>,
     ) -> impl Future<Output = ()> {
-        self.show(character, expression)
+        self.show(character, expression, transform)
     }
     /// Takes `character` off stage.
     fn hide(&mut self, character: &str) -> impl Future<Output = ()>;
@@ -74,6 +100,19 @@ pub trait Renderer {
 #[derive(Default)]
 pub struct TerminalRenderer;
 
+/// Appends ` (expression)` and ` at transform` details to a show line.
+fn show_details(line: &mut String, expression: Option<&str>, transform: Option<&Transform>) {
+    if let Some(expression) = expression {
+        line.push_str(" (");
+        line.push_str(expression);
+        line.push(')');
+    }
+    if let Some(transform) = transform {
+        line.push_str(" at ");
+        line.push_str(&transform.name);
+    }
+}
+
 impl Renderer for TerminalRenderer {
     async fn narrate(&mut self, text: &str) {
         println!("{text}");
@@ -94,12 +133,16 @@ impl Renderer for TerminalRenderer {
         line.push(']');
         println!("{line}");
     }
-    async fn show(&mut self, character: &str, expression: Option<&str>) {
-        let message = match expression {
-            Some(expression) => format!("[show {character} ({expression})]"),
-            None => format!("[show {character}]"),
-        };
-        println!("{message}");
+    async fn show(
+        &mut self,
+        character: &str,
+        expression: Option<&str>,
+        transform: Option<&Transform>,
+    ) {
+        let mut line = format!("[show {character}");
+        show_details(&mut line, expression, transform);
+        line.push(']');
+        println!("{line}");
     }
     async fn scene_defined(&mut self, name: &str, path: &str, transition: Option<&str>) {
         let mut line = format!("[scene: {name} = {path}");
@@ -110,12 +153,17 @@ impl Renderer for TerminalRenderer {
         line.push(']');
         println!("{line}");
     }
-    async fn show_defined(&mut self, character: &str, path: &str, expression: Option<&str>) {
-        let message = match expression {
-            Some(expression) => format!("[show {character} = {path} ({expression})]"),
-            None => format!("[show {character} = {path}]"),
-        };
-        println!("{message}");
+    async fn show_defined(
+        &mut self,
+        character: &str,
+        path: &str,
+        expression: Option<&str>,
+        transform: Option<&Transform>,
+    ) {
+        let mut line = format!("[show {character} = {path}");
+        show_details(&mut line, expression, transform);
+        line.push(']');
+        println!("{line}");
     }
     async fn hide(&mut self, character: &str) {
         println!("[hide {character}]");

@@ -10,7 +10,7 @@ mod stmt;
 mod ty;
 
 use crate::ast::{Program, Statement};
-use std::fmt;
+use std::fmt::{self, Write};
 
 /// A code generation error (e.g. an uninferable variable type).
 #[derive(Debug, Clone, PartialEq)]
@@ -76,12 +76,22 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
         line(&mut out, "}");
     }
     line(&mut out, "");
+    // Transforms may be defined after the labels that use them, so their
+    // names are collected first and validated while generating label bodies.
+    let transform_names: Vec<&str> = program
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Statement::Transform { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
     let mut inits: Vec<String> = Vec::new();
     let mut defines: Vec<String> = Vec::new();
+    let mut transforms: Vec<String> = Vec::new();
     for stmt in program {
         match stmt {
             Statement::Label { name, body } => {
-                stmt::generate_label(&mut out, name, body, &vars)?;
+                stmt::generate_label(&mut out, name, body, &vars, &transform_names)?;
                 line(&mut out, "");
             }
             // Top-level `let` runs once at startup, before the first label.
@@ -96,10 +106,15 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
                 expr::rust_string(name),
                 expr::rust_string(path)
             )),
+            // Top-level `transform` registers a reusable placement at startup.
+            Statement::Transform { name, props } => transforms.push(format!(
+                "    game.define_transform({});",
+                transform_literal(name, props)
+            )),
             _ => return Err(error("statement outside a label is not supported")),
         }
     }
-    generate_main(&mut out, flavor, program, &defines, &inits);
+    generate_main(&mut out, flavor, program, &defines, &transforms, &inits);
     Ok(out)
 }
 
@@ -108,6 +123,7 @@ fn generate_main(
     flavor: Flavor,
     program: &Program,
     defines: &[String],
+    transforms: &[String],
     inits: &[String],
 ) {
     match flavor {
@@ -117,6 +133,9 @@ fn generate_main(
             line(out, "    let mut story = Story::default();");
             for define in defines {
                 line(out, define);
+            }
+            for transform in transforms {
+                line(out, transform);
             }
             for init in inits {
                 line(out, init);
@@ -141,6 +160,9 @@ fn generate_main(
             line(out, "    let mut story = Story::default();");
             for define in defines {
                 line(out, define);
+            }
+            for transform in transforms {
+                line(out, transform);
             }
             for init in inits {
                 line(out, init);
@@ -177,6 +199,33 @@ fn emit_dispatch(out: &mut String, pad: &str, program: &Program) {
 fn line(out: &mut String, text: &str) {
     out.push_str(text);
     out.push('\n');
+}
+
+/// Emits the runtime literal for a `transform` definition (spec §4.3b):
+/// set properties become `Some(value)` fields, the rest stay `None`.
+fn transform_literal(name: &str, props: &[(String, f64)]) -> String {
+    let mut literal = format!(
+        "Transform {{ name: {}.to_string(),",
+        expr::rust_string(name)
+    );
+    for (prop, value) in props {
+        // `write!` to a `String` never fails; the result is dropped on purpose.
+        let _ = write!(literal, " {prop}: Some({}),", float_lit(*value));
+    }
+    literal.push_str(" ..Transform::default() }");
+    literal
+}
+
+/// Formats an `f64` as a Rust float literal.
+///
+/// Whole values keep an explicit `.0` suffix: a bare `1` inside `Some(..)`
+/// infers as an integer and fails to compile against `Option<f32>` fields.
+fn float_lit(value: f64) -> String {
+    if value.is_finite() && value.fract() == 0.0 {
+        format!("{value:.1}")
+    } else {
+        value.to_string()
+    }
 }
 
 /// Rust keywords and reserved words that cannot appear as plain identifiers
@@ -275,7 +324,7 @@ struct Story {}
 async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     game.scene("room").at("dusk").with("fade").play().await;
     game.narrator("Wake up.").await;
-    game.show("mei", Some("neutral")).await;
+    game.show("mei", Some("neutral"), None).await;
     game.say("mei", "Hello.").await;
     game.hide("mei").await;
     greet(game, story).await;
@@ -409,7 +458,7 @@ fn main() {
     fn emits_bare_scene_and_show_without_expression() {
         let source = generate_source("label start:\n    scene room\n    show mei\n");
         assert!(source.contains(r#"game.scene("room").play().await;"#));
-        assert!(source.contains(r#"game.show("mei", None).await;"#));
+        assert!(source.contains(r#"game.show("mei", None, None).await;"#));
     }
 
     #[test]
@@ -792,5 +841,61 @@ label end:
         let program = parse(&tokens).expect("valid program");
         let err = generate(&program).expect_err("image inside a label should fail generation");
         assert_eq!(err.message, "image definitions must be at the top level");
+    }
+
+    #[test]
+    fn emits_define_transform_calls() {
+        let source = generate_source(
+            "transform center:\n    xalign 0.5\n    yalign 1.0\n\
+             label start:\n    show mei happy at center\n",
+        );
+        assert!(
+            source.contains(
+                "game.define_transform(Transform { name: \"center\".to_string(), \
+                 xalign: Some(0.5), yalign: Some(1.0), ..Transform::default() });"
+            ),
+            "{source}"
+        );
+        assert!(
+            source.contains(r#"game.show("mei", Some("happy"), Some("center")).await;"#),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn emits_define_transform_calls_in_graphics_main() {
+        let tokens =
+            tokenize("transform center:\n    zoom 2\nlabel start:\n    show mei at center\n")
+                .expect("valid source");
+        let program = parse(&tokens).expect("valid program");
+        let source = generate_with(&program, Flavor::Graphics).expect("generation succeeds");
+        assert!(
+            source.contains(
+                "game.define_transform(Transform { name: \"center\".to_string(), \
+                 zoom: Some(2.0), ..Transform::default() });"
+            ),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_transform() {
+        let tokens =
+            tokenize("label start:\n    show mei happy at nowhere\n").expect("valid source");
+        let program = parse(&tokens).expect("valid program");
+        let err = generate(&program).expect_err("unknown transform should fail generation");
+        assert_eq!(err.message, "unknown transform `nowhere`");
+    }
+
+    #[test]
+    fn rejects_transform_inside_a_label() {
+        let tokens = tokenize("label start:\n    transform center:\n        xalign 0.5\n")
+            .expect("valid source");
+        let program = parse(&tokens).expect("valid program");
+        let err = generate(&program).expect_err("transform inside a label should fail generation");
+        assert_eq!(
+            err.message,
+            "transform definitions must be at the top level"
+        );
     }
 }

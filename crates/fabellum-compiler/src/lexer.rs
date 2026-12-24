@@ -124,6 +124,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_transform_keyword() {
+        let tokens = lex("transform");
+        assert_eq!(tokens, vec![Token::Transform, Token::Eof]);
+    }
+
+    #[test]
     fn lexes_literal_keywords() {
         let tokens = lex("true false null");
         assert_eq!(

@@ -14,6 +14,8 @@ pub(super) struct Ctx<'a> {
     pub(super) label: &'a str,
     /// Every `let` variable in declaration order; saves capture them.
     pub(super) vars: &'a [(String, ty::RustType)],
+    /// Every top-level `transform` name; `show ... at NAME` must match one.
+    pub(super) transforms: &'a [&'a str],
 }
 
 pub(super) fn generate_label(
@@ -21,6 +23,7 @@ pub(super) fn generate_label(
     name: &str,
     body: &[Statement],
     vars: &[(String, ty::RustType)],
+    transforms: &[&str],
 ) -> Result<(), CodegenError> {
     let usage = block_usage(body);
     let game = if usage.game { "game" } else { "_game" };
@@ -32,7 +35,11 @@ pub(super) fn generate_label(
             rust_ident(name)
         ),
     );
-    let ctx = Ctx { label: name, vars };
+    let ctx = Ctx {
+        label: name,
+        vars,
+        transforms,
+    };
     generate_block(out, body, 1, &ctx)?;
     line(out, "}");
     Ok(())
@@ -117,7 +124,10 @@ fn statement_usage(stmt: &Statement) -> Usage {
             game: false,
             story: expr_uses_story(expr),
         },
-        Statement::Return | Statement::Label { .. } | Statement::Image { .. } => Usage {
+        Statement::Return
+        | Statement::Label { .. }
+        | Statement::Image { .. }
+        | Statement::Transform { .. } => Usage {
             game: false,
             story: false,
         },
@@ -154,8 +164,15 @@ fn generate_statement(
 ) -> Result<(), CodegenError> {
     let pad = "    ".repeat(depth);
     match stmt {
+        Statement::Show { transform, .. } => {
+            if let Some(name) = transform
+                && !ctx.transforms.contains(&name.as_str())
+            {
+                return Err(error(format!("unknown transform `{name}`")));
+            }
+            render::generate(out, stmt, &pad)?;
+        }
         Statement::Scene { .. }
-        | Statement::Show { .. }
         | Statement::Hide { .. }
         | Statement::Narrator { .. }
         | Statement::Say { .. }
@@ -218,6 +235,9 @@ fn generate_statement(
         }
         Statement::Image { .. } => {
             return Err(error("image definitions must be at the top level"));
+        }
+        Statement::Transform { .. } => {
+            return Err(error("transform definitions must be at the top level"));
         }
     }
     Ok(())

@@ -31,14 +31,22 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
         Statement::Show {
             character,
             expression,
+            transform,
         } => {
             let expr = match expression {
                 Some(e) => format!("Some({})", rust_string(e)),
                 None => "None".to_string(),
             };
+            let placed = match transform {
+                Some(name) => format!("Some({})", rust_string(name)),
+                None => "None".to_string(),
+            };
             line(
                 out,
-                &format!("{pad}game.show({}, {expr}).await;", rust_string(character)),
+                &format!(
+                    "{pad}game.show({}, {expr}, {placed}).await;",
+                    rust_string(character)
+                ),
             );
         }
         Statement::Hide { character } => {
