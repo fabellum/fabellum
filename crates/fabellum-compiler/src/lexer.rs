@@ -81,6 +81,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_pause_keyword() {
+        let tokens = lex("pause");
+        assert_eq!(tokens, vec![Token::Pause, Token::Eof]);
+    }
+
+    #[test]
     fn lexes_statement_keywords() {
         let tokens = lex("scene show hide narrator menu if elif else jump call return let with at");
         assert_eq!(

@@ -61,6 +61,9 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
                 &format!("{pad}game.narrator({}).await;", rust_string(text)),
             );
         }
+        Statement::Pause => {
+            line(out, &format!("{pad}game.pause().await;"));
+        }
         Statement::Say { speaker, text } => {
             line(
                 out,

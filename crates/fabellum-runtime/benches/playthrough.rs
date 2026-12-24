@@ -23,6 +23,8 @@ impl Renderer for Noop {
 
     async fn say(&mut self, _speaker: &str, _text: &str) {}
 
+    async fn pause(&mut self) {}
+
     async fn scene(&mut self, _image: &str, _variant: Option<&str>, _transition: Option<&str>) {}
 
     async fn show(

@@ -85,6 +85,8 @@ pub enum Statement {
     Call { label: String },
     /// `return`.
     Return,
+    /// `pause` — waits for the player to advance, showing nothing new.
+    Pause,
     /// `while condition:` with an indented body; the condition is
     /// re-evaluated before every iteration.
     While {

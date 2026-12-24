@@ -41,9 +41,10 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
             game: true,
             story: false,
         },
-        // The overlay check after an input statement captures every variable,
-        // so any program-wide variable makes the label reference `story`.
-        Statement::Narrator { .. } | Statement::Say { .. } => Usage {
+        // The overlay check after an input statement (narration, dialogue,
+        // pause) captures every variable, so any program-wide variable makes
+        // the label reference `story`.
+        Statement::Narrator { .. } | Statement::Say { .. } | Statement::Pause => Usage {
             game: true,
             story: has_vars,
         },

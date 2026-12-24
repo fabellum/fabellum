@@ -62,7 +62,7 @@ character names, and variable names follow this rule.
 
 Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `table`,
 `language`, `narrator`, `music`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`,
-`call`, `return`, `while`, `break`, `continue`, `let`, `with`, `at`, `and`, `or`, `not`,
+`call`, `return`, `pause`, `while`, `break`, `continue`, `let`, `with`, `at`, `and`, `or`, `not`,
 `true`, `false`, `null`, `save`, `load`, `preload`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
@@ -107,6 +107,11 @@ scene <image> [at <variant>] [with <transition>]
 `scene study at dusk with fade` sets the background to image `study`; `at dusk` selects a
 variant/position; `with fade` plays a transition while the change happens. Image loading and
 variants are a `fabellum-runtime` concern — the spec fixes the syntax.
+
+A `scene` statement resets the dialogue frame: sprites, the menu, and the textbox are
+cleared, so the new picture is shown without previous text. The textbox band itself is
+drawn only when there is text — a screen without dialogue (a menu, a gallery, a `pause`)
+displays the picture as-is.
 
 ### 4.3 `show` / `hide`
 
@@ -225,6 +230,20 @@ Narration with no visible speaker.
 ```fbl
 narrator "The rain hadn't stopped for three days."
 ```
+
+### 4.4b `pause`
+
+Waits for the player to advance, showing nothing new.
+
+```fbl
+scene cg_rooftop with fade
+pause
+```
+
+A `pause` is the "look at the picture" beat: in graphics mode the current frame stays on
+screen until the player clicks or presses Space or Enter; in terminal mode it waits for one
+line of input. It changes no state — text, speaker, and sprites are untouched — which makes
+it the building block of CG galleries. A timed pause (`pause 2.5`) is deferred (§9).
 
 ### 4.5 `menu`
 
@@ -480,7 +499,8 @@ Standard transition names in v0.1: `fade`, `dissolve`, `wipe`, `slide`, `none`. 
 `.fbl` is **transpiled to Rust**. In broad strokes:
 
 - Each `label` becomes a Rust function (or a `match` arm keyed on story position).
-- `scene` / `show` / `hide` / dialogue / `narrator` become calls into `fabellum-runtime`.
+- `scene` / `show` / `hide` / dialogue / `narrator` / `pause` become calls into
+  `fabellum-runtime`.
 - Top-level `image` definitions (§4.3a) become `game.define_image(name, path)` calls at
   startup, before the first label runs.
 - `menu` becomes code that presents the choices and branches (e.g. a `match` on the chosen index).
@@ -552,6 +572,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `if cond:`            | `if cond:`                 | identical                               |
 | `while cond:`         | `while cond:`              | identical (§4.13)                       |
 | `break` / `continue`  | `break` / `continue`       | identical                               |
+| `pause`               | `pause`                    | identical; timed `pause 2.5` deferred   |
 
 Known gaps (not in v0.1, by design):
 
@@ -570,7 +591,8 @@ is reported as a warning (skipped) or an error (with a line number).
 ## 9. Out of scope for v0.1
 
 Deferred to later versions: animated transform properties (tweens), fully custom windows
-(Ren'Py-style screens), `init` blocks, arbitrary code blocks, and a built-in gallery component
+(Ren'Py-style screens), `init` blocks, arbitrary code blocks, timed pauses (`pause 2.5`),
+and a built-in gallery component
 (scripts assemble galleries from `unlock` / `is_unlocked`, as `examples/demo-vn` does).
 Textbox styling is in v0.1 (§4.3c). The core in §4–§6 is what v0.1 guarantees.
 

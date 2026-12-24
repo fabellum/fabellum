@@ -59,6 +59,8 @@ pub trait Renderer {
     fn narrate(&mut self, text: &str) -> impl Future<Output = ()>;
     /// Shows one character's line.
     fn say(&mut self, speaker: &str, text: &str) -> impl Future<Output = ()>;
+    /// Waits for the player to advance, showing nothing new (spec §4.4b).
+    fn pause(&mut self) -> impl Future<Output = ()>;
     /// Shows a scene with optional variant and transition.
     fn scene(
         &mut self,
@@ -189,6 +191,17 @@ impl Renderer for TerminalRenderer {
     }
     async fn say(&mut self, speaker: &str, text: &str) {
         println!("{speaker}: {text}");
+    }
+    fn pause(&mut self) -> impl Future<Output = ()> {
+        // Ren'Py parity: a pause prints nothing — it only waits for the
+        // player. EOF ends the story quietly, like a declined menu. The
+        // wait happens inside read (stdin blocks), so the returned future
+        // is already complete — the same shape as the no-op defaults above.
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap_or(0) == 0 {
+            std::process::exit(0);
+        }
+        std::future::ready(())
     }
     async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         let mut line = format!("[scene: {image}");

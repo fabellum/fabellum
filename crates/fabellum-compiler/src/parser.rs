@@ -135,6 +135,7 @@ impl Parser<'_> {
             Some(Token::Jump) => self.parse_jump(),
             Some(Token::Call) => self.parse_call(),
             Some(Token::Return) => self.parse_return(),
+            Some(Token::Pause) => self.parse_pause(),
             Some(Token::While) => self.parse_while(),
             Some(Token::Break) => self.parse_break(),
             Some(Token::Continue) => self.parse_continue(),
@@ -336,6 +337,12 @@ impl Parser<'_> {
         Ok(Statement::Return)
     }
 
+    fn parse_pause(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        self.end_statement()?;
+        Ok(Statement::Pause)
+    }
+
     fn parse_break(&mut self) -> Result<Statement, ParseError> {
         self.bump();
         self.end_statement()?;
@@ -450,6 +457,17 @@ mod tests {
     #[test]
     fn parses_empty_program() {
         assert_eq!(ast(""), Vec::new());
+    }
+
+    #[test]
+    fn parses_pause_statement() {
+        assert_eq!(
+            ast("label start:\n    pause"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Pause],
+            }]
+        );
     }
 
     #[test]

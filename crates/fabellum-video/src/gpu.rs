@@ -100,6 +100,10 @@ impl Gpu {
         self.sprites.clear();
         self.menu.clear();
         self.hover = None;
+        // A new scene resets the dialogue frame: the picture is shown without
+        // the previous text or speaker (spec §4.3a).
+        self.text.clear();
+        self.speaker.clear();
         let kind = resolve_transition(transition, self.autoclose);
         if kind == Transition::None {
             self.scene_texture = next;
@@ -224,6 +228,12 @@ impl Renderer for Gpu {
         self.menu = prompts.iter().map(|prompt| (*prompt).to_string()).collect();
         self.hover = None;
         self.wait_choice().await
+    }
+
+    async fn pause(&mut self) {
+        // A pause changes no state: the current picture stays on screen until
+        // the player advances (click, Space, or Enter).
+        self.wait_advance().await;
     }
 
     async fn play_music(&mut self, track: &str) {

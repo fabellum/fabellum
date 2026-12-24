@@ -604,6 +604,17 @@ fn main() {
     }
 
     #[test]
+    fn emits_pause_with_overlay_check() {
+        let source = generate_source("label start:\n    pause\n");
+        assert!(
+            source.contains(
+                "    game.pause().await;\n    if let Some(slot) = game.take_save_request() {"
+            ),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn overlay_check_captures_and_restores_every_variable() {
         let source = generate_source("label start:\n    let trust = 0\n    narrator \"Hi.\"\n");
         assert!(

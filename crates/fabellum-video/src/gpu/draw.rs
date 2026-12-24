@@ -19,7 +19,7 @@ use crate::backdrop::placeholder_color;
 use crate::font::metrics;
 use crate::layout::{
     LINE_HEIGHT, SPRITE_SLOT, TEXTBOX_HEIGHT, first_line_baseline, placement, speaker_baseline,
-    textbox_top,
+    textbox_top, textbox_visible,
 };
 use crate::menu::{ROW_HEIGHT, band_top, baseline_in_row, row_index_at};
 use crate::textbox::wrap_text;
@@ -69,7 +69,9 @@ impl Gpu {
         }
         self.draw_sprites();
         self.draw_menu();
-        self.draw_textbox();
+        if textbox_visible(&self.text) {
+            self.draw_textbox();
+        }
         self.draw_overlay();
     }
 

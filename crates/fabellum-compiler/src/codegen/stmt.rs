@@ -75,6 +75,7 @@ fn generate_statement(
         | Statement::Style { .. }
         | Statement::Narrator { .. }
         | Statement::Say { .. }
+        | Statement::Pause
         | Statement::PreloadScene { .. }
         | Statement::PreloadCharacter { .. } => generate_render(out, stmt, &pad, ctx)?,
         Statement::Jump { label } => {
@@ -179,7 +180,13 @@ fn generate_render(
         return Err(error(format!("unknown transform `{name}`")));
     }
     render::generate(out, stmt, pad)?;
-    if matches!(stmt, Statement::Narrator { .. } | Statement::Say { .. }) {
+    // Narration, dialogue, and pause all wait for the player, so the overlay
+    // guard runs after each of them: a load requested while waiting must not
+    // be silently dropped.
+    if matches!(
+        stmt,
+        Statement::Narrator { .. } | Statement::Say { .. } | Statement::Pause
+    ) {
         save::generate_overlay_check(out, pad, ctx);
     }
     Ok(())

@@ -92,6 +92,11 @@ impl<R: Renderer> Game<R> {
         self.renderer.say(speaker, &translated).await;
     }
 
+    /// Waits for the player to advance, showing nothing new (spec §4.4b).
+    pub async fn pause(&mut self) {
+        self.renderer.pause().await;
+    }
+
     /// Registers the image `name` (a `show`/`scene` key such as `eileen happy`
     /// or `street night`) at asset `path`, overriding the conventional lookup.
     /// Registering a name again replaces its path.
@@ -400,6 +405,7 @@ mod tests {
     enum Event {
         Narrate(String),
         Say(String, String),
+        Pause,
         Scene {
             image: String,
             variant: Option<String>,
@@ -436,6 +442,9 @@ mod tests {
             self.events
                 .borrow_mut()
                 .push(Event::Say(speaker.to_string(), text.to_string()));
+        }
+        async fn pause(&mut self) {
+            self.events.borrow_mut().push(Event::Pause);
         }
         async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
             self.events.borrow_mut().push(Event::Scene {
@@ -589,6 +598,15 @@ mod tests {
                 Event::Say("mei".to_string(), "Hello.".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn pause_reaches_the_renderer() {
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.pause().await;
+        });
+        assert_eq!(*events.borrow(), vec![Event::Pause]);
     }
 
     #[test]

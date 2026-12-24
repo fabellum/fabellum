@@ -50,7 +50,6 @@ label load_menu:
             jump start
 
 label gallery:
-    narrator "Gallery — the scenes you have seen."
     jump gallery_menu
 
 label gallery_menu:
@@ -58,18 +57,21 @@ label gallery_menu:
         "Street at night":
             if is_unlocked("cg_street"):
                 scene street at night with fade
+                pause
             else:
                 narrator "You have not seen this scene yet."
             jump gallery_menu
         "The office":
             if is_unlocked("cg_office"):
                 scene office with dissolve
+                pause
             else:
                 narrator "You have not seen this scene yet."
             jump gallery_menu
         "Rooftop at dawn":
             if is_unlocked("cg_rooftop"):
                 scene rooftop at dawn with fade
+                pause
             else:
                 narrator "You have not seen this scene yet."
             jump gallery_menu

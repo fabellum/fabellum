@@ -288,7 +288,8 @@ fn demo_example_showcases_menu_gallery_and_saves() {
         .path()
         .join("demo/.fabellum/build/target/debug/demo");
     // Gallery while everything is locked → back → new game → hand the file
-    // over → good ending → main menu → gallery with the street unlocked →
+    // over → good ending → main menu → gallery with the street unlocked (the
+    // empty line advances the `pause` that lets the player look at the CG) →
     // back → load menu → auto slot → resumes at the checkpoint (picture and
     // music included) → main menu.
     let mut child = Command::new(&binary)
@@ -304,7 +305,7 @@ fn demo_example_showcases_menu_gallery_and_saves() {
             .stdin
             .as_mut()
             .expect("piped stdin")
-            .write_all(b"2\n1\n4\n1\n1\n1\n2\n1\n4\n3\n1\n1\n")
+            .write_all(b"2\n1\n4\n1\n1\n1\n2\n1\n\n4\n3\n1\n1\n")
             .expect("write choices");
     }
     let out = child.wait_with_output().expect("game output");
@@ -320,8 +321,13 @@ fn demo_example_showcases_menu_gallery_and_saves() {
         played.contains("You have not seen this scene yet."),
         "{played}"
     );
-    // The gallery shows pictures only — no captions for seen scenes.
+    // The gallery shows pictures only — no captions for seen scenes, and no
+    // header line lingering over the viewed CG.
     assert!(!played.contains("Seen:"), "{played}");
+    assert!(
+        !played.contains("Gallery — the scenes you have seen."),
+        "{played}"
+    );
     // After playing it: the gallery shows the unlocked street (the opening
     // shows it once too, hence the count).
     assert_eq!(

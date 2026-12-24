@@ -86,6 +86,14 @@ pub(crate) fn textbox_top(screen_height: f32, yalign: Option<f32>) -> f32 {
     (screen_height - TEXTBOX_HEIGHT) * yalign.unwrap_or(1.0)
 }
 
+/// Whether the textbox band should be drawn: only when there is text to show.
+/// Menus, galleries, and pauses display the picture as-is — an empty band
+/// reads as a hole cut out of the screen.
+#[must_use]
+pub(crate) fn textbox_visible(text: &str) -> bool {
+    !text.is_empty()
+}
+
 /// Baseline of the speaker name: its ink top sits `INK_TOP` below the
 /// textbox top. `ascent` is the font's ascent at the drawn size; `scale`
 /// is the style's size ratio and scales the margin with it.
@@ -112,6 +120,12 @@ mod tests {
 
     /// 800×600 stage; a 1-sprite row starts at (800 − 260) / 2 = 270.
     const ROW_1: f32 = 270.0;
+
+    #[test]
+    fn the_textbox_shows_only_when_there_is_text() {
+        assert!(!textbox_visible(""));
+        assert!(textbox_visible("Hi."));
+    }
 
     #[test]
     fn a_sprite_without_a_transform_keeps_its_row_slot() {
