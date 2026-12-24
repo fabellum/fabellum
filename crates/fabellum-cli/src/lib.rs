@@ -12,26 +12,27 @@ pub mod import;
 pub mod play;
 pub mod project;
 
+use clap::error::ErrorKind;
 use std::path::Path;
 
 /// Runs one CLI invocation and returns the process exit code.
 ///
-/// Exit codes: `0` success, `1` project/build failure, `2` usage error.
+/// Exit codes: `0` success (including `--help`/`--version`), `1`
+/// project/build failure, `2` usage error.
 #[must_use]
 pub fn execute(argv: &[String]) -> i32 {
     match args::parse(argv) {
         Err(err) => {
-            eprintln!("error: {}\n\n{}", err.message, args::USAGE);
-            2
-        }
-        Ok(args::Command::Help) => {
-            println!("{}", args::USAGE);
-            0
-        }
-        Ok(args::Command::Version) => {
-            const VERSION: &str = env!("CARGO_PKG_VERSION");
-            println!("fabellum v{VERSION} — Stories, compiled.");
-            0
+            // clap prints help/version to stdout and errors to stderr.
+            let _ = err.print();
+            if matches!(
+                err.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) {
+                0
+            } else {
+                2
+            }
         }
         Ok(args::Command::New { name }) => match project::scaffold(Path::new(&name)) {
             Ok(()) => {

@@ -1,179 +1,173 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Command-line argument parsing: argv → [`Command`].
+//! Command-line argument parsing: argv → [`Command`], backed by clap.
+//!
+//! Uses clap's builder API instead of `derive`: the workspace forbids clippy
+//! lints on the command line, and derive macros expand to code carrying
+//! `#[allow]` attributes, which clash with `forbid` and become a hard error in
+//! a future Rust release (rust-lang/rust#81670).
 
-use std::fmt;
+use clap::error::ErrorKind;
+use clap::{Arg, ArgAction, ArgMatches, Command as ClapCommand};
 
 /// One parsed CLI invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// `fabellum new <name>` — create a story project.
+    /// Create a new story project named `<name>`.
     New { name: String },
-    /// `fabellum build [path] [--release] [--graphics]` — transpile and compile a story.
+    /// Compile the story in `[path]` (default: current dir).
     Build {
         path: Option<String>,
         release: bool,
         graphics: bool,
     },
-    /// `fabellum run [path] [--release] [--graphics]` — build a story, then play it.
+    /// Build and play the story in `[path]` (default: current dir).
     Run {
         path: Option<String>,
         release: bool,
         graphics: bool,
     },
-    /// `fabellum import <source.rpy> [dest.fbl]` — convert a Ren'Py script.
+    /// Convert a Ren'Py script `[src.rpy]` to Fabellum Script.
     Import {
         source: String,
         output: Option<String>,
     },
-    /// `fabellum --version` / `fabellum -V`.
-    Version,
-    /// `fabellum help` / `--help` / `-h`.
-    Help,
 }
 
-/// Why parsing failed; `message` is the user-facing explanation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArgsError {
-    /// Human-readable description of the problem.
-    pub message: String,
+/// Builds the full `fabellum` command tree.
+fn cli() -> ClapCommand {
+    ClapCommand::new("fabellum")
+        .about("Stories, compiled.")
+        .version(concat!(
+            "v",
+            env!("CARGO_PKG_VERSION"),
+            " — Stories, compiled."
+        ))
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(new_command())
+        .subcommand(game_command(
+            "build",
+            "Compile the story in [path] (default: current dir)",
+        ))
+        .subcommand(game_command(
+            "run",
+            "Build and play the story in [path] (default: current dir)",
+        ))
+        .subcommand(import_command())
 }
 
-impl fmt::Display for ArgsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.message)
-    }
+fn new_command() -> ClapCommand {
+    ClapCommand::new("new")
+        .about("Create a new story project named <name>")
+        .arg(Arg::new("name").required(true).help("Project name"))
 }
 
-impl std::error::Error for ArgsError {}
-
-fn error(message: impl Into<String>) -> ArgsError {
-    ArgsError {
-        message: message.into(),
-    }
+/// The `build` and `run` subcommands share one shape: a project path plus
+/// two build-mode flags.
+fn game_command(name: &'static str, about: &'static str) -> ClapCommand {
+    ClapCommand::new(name)
+        .about(about)
+        .arg(Arg::new("path").help("Project directory (default: current dir)"))
+        .arg(
+            Arg::new("release")
+                .long("release")
+                .action(ArgAction::SetTrue)
+                .help("Build an optimized binary"),
+        )
+        .arg(
+            Arg::new("graphics")
+                .long("graphics")
+                .action(ArgAction::SetTrue)
+                .help("Build a graphics game in a macroquad window"),
+        )
 }
 
-/// The usage text printed for `help` and after every usage error.
-pub const USAGE: &str = "\
-fabellum — Stories, compiled.
-
-Usage:
-  fabellum new <name>    Create a new story project named <name>
-  fabellum build [path]  Compile the story in [path] (default: current dir)
-  fabellum run [path]    Build and play the story in [path] (default: current dir)
-  fabellum import <src>  Convert a Ren'Py script [src.rpy] to Fabellum Script
-  fabellum --version     Print the CLI version
-  fabellum help          Print this message
-
-Options:
-  --release   Build an optimized binary (build and run only)
-  --graphics  Build a graphics game in a macroquad window (build and run only)
-";
+fn import_command() -> ClapCommand {
+    ClapCommand::new("import")
+        .about("Convert a Ren'Py script [src.rpy] to Fabellum Script")
+        .arg(
+            Arg::new("source")
+                .required(true)
+                .help("Ren'Py script to convert"),
+        )
+        .arg(Arg::new("output").help("Output Fabellum Script path"))
+}
 
 /// Parses `args` (the command line without the program name).
 ///
 /// # Errors
 ///
-/// Returns [`ArgsError`] with a user-facing message when the invocation is
-/// unknown, incomplete, or carries invalid options.
-pub fn parse(args: &[String]) -> Result<Command, ArgsError> {
-    match args {
-        [] => Err(error("expected a command")),
-        [flag] if matches!(flag.as_str(), "--version" | "-V") => Ok(Command::Version),
-        [flag] if matches!(flag.as_str(), "help" | "--help" | "-h") => Ok(Command::Help),
-        [command, rest @ ..] => match command.as_str() {
-            "new" => parse_new(rest),
-            "build" | "run" => parse_project(command, rest),
-            "import" => parse_import(rest),
-            other => Err(error(format!("unknown command '{other}'"))),
+/// Returns a [`clap::Error`] when the invocation is unknown, incomplete, or
+/// carries invalid options. `--help`/`--version` surface as
+/// [`ErrorKind::DisplayHelp`] / [`ErrorKind::DisplayVersion`] for the caller
+/// to print.
+pub fn parse(args: &[String]) -> Result<Command, clap::Error> {
+    let matches = cli()
+        .try_get_matches_from(std::iter::once("fabellum".to_owned()).chain(args.iter().cloned()))?;
+    let Some((name, sub)) = matches.subcommand() else {
+        // Unreachable: `subcommand_required` rejects empty invocations.
+        return Err(clap::Error::raw(
+            ErrorKind::MissingSubcommand,
+            "missing subcommand",
+        ));
+    };
+    Ok(match name {
+        "new" => Command::New {
+            name: required_text(sub, "name"),
         },
-    }
-}
-
-fn parse_new(rest: &[String]) -> Result<Command, ArgsError> {
-    match rest {
-        [name] => Ok(Command::New { name: name.clone() }),
-        [] => Err(error("new requires a project name")),
-        _ => Err(error("new takes exactly one project name")),
-    }
-}
-
-fn parse_import(rest: &[String]) -> Result<Command, ArgsError> {
-    let mut positional = Vec::new();
-    for arg in rest {
-        if arg.starts_with('-') && arg.len() > 1 {
-            return Err(error(format!("unknown option '{arg}'")));
+        "build" => Command::Build {
+            path: sub.get_one::<String>("path").cloned(),
+            release: sub.get_flag("release"),
+            graphics: sub.get_flag("graphics"),
+        },
+        "run" => Command::Run {
+            path: sub.get_one::<String>("path").cloned(),
+            release: sub.get_flag("release"),
+            graphics: sub.get_flag("graphics"),
+        },
+        "import" => Command::Import {
+            source: required_text(sub, "source"),
+            output: sub.get_one::<String>("output").cloned(),
+        },
+        other => {
+            return Err(clap::Error::raw(
+                ErrorKind::InvalidSubcommand,
+                format!("unknown subcommand {other:?}"),
+            ));
         }
-        positional.push(arg.clone());
-    }
-    match positional.as_slice() {
-        [source] => Ok(Command::Import {
-            source: source.clone(),
-            output: None,
-        }),
-        [source, output] => Ok(Command::Import {
-            source: source.clone(),
-            output: Some(output.clone()),
-        }),
-        [] => Err(error("import requires a Ren'Py script path")),
-        _ => Err(error(
-            "import takes a script path and an optional output path",
-        )),
-    }
+    })
 }
 
-fn parse_project(command: &str, rest: &[String]) -> Result<Command, ArgsError> {
-    let (path, release, graphics) = parse_options(rest)?;
-    if command == "build" {
-        Ok(Command::Build {
-            path,
-            release,
-            graphics,
-        })
-    } else {
-        Ok(Command::Run {
-            path,
-            release,
-            graphics,
-        })
-    }
-}
-
-fn parse_options(rest: &[String]) -> Result<(Option<String>, bool, bool), ArgsError> {
-    let mut path: Option<String> = None;
-    let mut release = false;
-    let mut graphics = false;
-    for arg in rest {
-        match arg.as_str() {
-            "--release" => release = true,
-            "--graphics" => graphics = true,
-            other if other.starts_with('-') && other.len() > 1 => {
-                return Err(error(format!("unknown option '{other}'")));
-            }
-            _ => {
-                if path.is_some() {
-                    return Err(error(format!("unexpected argument '{arg}'")));
-                }
-                path = Some(arg.clone());
-            }
-        }
-    }
-    Ok((path, release, graphics))
+/// Returns a required argument's value; clap validation guarantees presence.
+fn required_text(sub: &ArgMatches, id: &str) -> String {
+    sub.get_one::<String>(id)
+        .expect("required argument present after successful parse")
+        .clone()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, USAGE, parse};
+    use super::{Command, cli, parse};
+    use clap::error::ErrorKind;
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_string()).collect()
     }
 
+    fn expect_err(items: &[&str]) -> clap::Error {
+        parse(&args(items)).expect_err("parsing should fail")
+    }
+
     #[test]
     fn no_args_is_a_usage_error() {
-        let err = parse(&args(&[])).expect_err("no command");
-        assert!(err.message.contains("command"), "{}", err.message);
+        // clap surfaces the missing subcommand as a usage error (exit 2),
+        // not as a successful help display.
+        assert_eq!(
+            expect_err(&[]).kind(),
+            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        );
     }
 
     #[test]
@@ -184,8 +178,14 @@ mod tests {
                 name: "demo".to_string()
             }
         );
-        assert!(parse(&args(&["new"])).is_err());
-        assert!(parse(&args(&["new", "a", "b"])).is_err());
+        assert_eq!(
+            expect_err(&["new"]).kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+        assert_eq!(
+            expect_err(&["new", "a", "b"]).kind(),
+            ErrorKind::UnknownArgument
+        );
     }
 
     #[test]
@@ -253,25 +253,25 @@ mod tests {
     }
 
     #[test]
-    fn version_and_help_have_short_forms() {
+    fn version_and_help_are_handled_by_clap() {
         for flag in ["--version", "-V"] {
-            assert_eq!(parse(&args(&[flag])).expect("valid"), Command::Version);
+            assert_eq!(expect_err(&[flag]).kind(), ErrorKind::DisplayVersion);
         }
         for flag in ["help", "--help", "-h"] {
-            assert_eq!(parse(&args(&[flag])).expect("valid"), Command::Help);
+            assert_eq!(expect_err(&[flag]).kind(), ErrorKind::DisplayHelp);
         }
     }
 
     #[test]
     fn unknown_command_is_rejected() {
-        let err = parse(&args(&["frobnicate"])).expect_err("unknown command");
-        assert!(err.message.contains("unknown command"), "{}", err.message);
+        let err = expect_err(&["frobnicate"]);
+        assert!(err.to_string().contains("frobnicate"), "{err}");
     }
 
     #[test]
     fn unknown_option_is_rejected() {
-        let err = parse(&args(&["build", "--fast"])).expect_err("unknown option");
-        assert!(err.message.contains("--fast"), "{}", err.message);
+        let err = expect_err(&["build", "--fast"]);
+        assert!(err.to_string().contains("--fast"), "{err}");
     }
 
     #[test]
@@ -300,17 +300,19 @@ mod tests {
     }
 
     #[test]
-    fn usage_covers_every_command() {
-        for word in [
-            "new",
-            "build",
-            "run",
-            "import",
-            "--version",
-            "help",
-            "--graphics",
-        ] {
-            assert!(USAGE.contains(word), "USAGE misses {word}");
+    fn help_covers_every_command_and_flag() {
+        let mut cli = cli();
+        let help = cli.render_help().to_string();
+        for word in ["new", "build", "run", "import", "--version"] {
+            assert!(help.contains(word), "top-level help misses {word}: {help}");
+        }
+        let mut build = cli
+            .find_subcommand("build")
+            .expect("build subcommand")
+            .clone();
+        let build = build.render_help().to_string();
+        for word in ["--release", "--graphics"] {
+            assert!(build.contains(word), "build help misses {word}: {build}");
         }
     }
 }

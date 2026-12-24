@@ -598,7 +598,7 @@ fn unknown_command_exits_with_usage() {
     let out = run(scratch.path(), &["frobnicate"]);
     assert_eq!(out.status.code(), Some(2));
     let err = stderr_text(&out);
-    assert!(err.contains("unknown command"), "{err}");
+    assert!(err.contains("frobnicate"), "{err}");
     assert!(err.contains("Usage:"), "{err}");
 }
 

@@ -18,6 +18,7 @@ name = "fbl"
 path = "src/bin/fbl.rs"
 
 [dependencies]
+clap = "4.6.10"
 fabellum-compiler = { path = "../fabellum-compiler" }
 fabellum-import = { path = "../fabellum-import" }
 
