@@ -13,6 +13,7 @@ use crate::render::{Renderer, TerminalRenderer};
 /// `R` is the renderer — terminal, graphics, or a test recorder.
 pub struct Game<R> {
     pending_label: Option<String>,
+    images: Vec<(String, String)>,
     renderer: R,
 }
 
@@ -36,6 +37,7 @@ impl<R: Renderer> Game<R> {
     pub fn with_renderer(renderer: R) -> Self {
         Self {
             pending_label: None,
+            images: Vec::new(),
             renderer,
         }
     }
@@ -74,9 +76,24 @@ impl<R: Renderer> Game<R> {
         self.renderer.say(speaker, text).await;
     }
 
-    /// Puts `character` on stage with an optional expression.
+    /// Registers the image `name` (a `show`/`scene` key such as `eileen happy`
+    /// or `street night`) at asset `path`, overriding the conventional lookup.
+    /// Registering a name again replaces its path.
+    pub fn define_image(&mut self, name: &str, path: &str) {
+        self.images.retain(|(known, _)| known != name);
+        self.images.push((name.to_string(), path.to_string()));
+    }
+
+    /// Puts `character` on stage with an optional expression; a matching image
+    /// definition overrides the conventional asset lookup.
     pub async fn show(&mut self, character: &str, expression: Option<&str>) {
-        self.renderer.show(character, expression).await;
+        if let Some(path) = self.resolve_image(character, expression) {
+            self.renderer
+                .show_defined(character, &path, expression)
+                .await;
+        } else {
+            self.renderer.show(character, expression).await;
+        }
     }
 
     /// Takes `character` off stage.
@@ -119,7 +136,32 @@ impl<R: Renderer> Game<R> {
     }
 
     async fn commit_scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
-        self.renderer.scene(image, variant, transition).await;
+        if let Some(path) = self.resolve_image(image, variant) {
+            self.renderer.scene_defined(image, &path, transition).await;
+        } else {
+            self.renderer.scene(image, variant, transition).await;
+        }
+    }
+
+    /// Resolves `base` (plus the optional `detail` — a variant or expression)
+    /// through the image definitions: the specific key is tried first, then
+    /// the bare name. Later definitions win.
+    fn resolve_image(&self, base: &str, detail: Option<&str>) -> Option<String> {
+        if let Some(detail) = detail
+            && let Some(path) = self.defined_path(&format!("{base} {detail}"))
+        {
+            return Some(path);
+        }
+        self.defined_path(base)
+    }
+
+    /// The path registered for `name`, when a definition exists.
+    fn defined_path(&self, name: &str) -> Option<String> {
+        self.images
+            .iter()
+            .rev()
+            .find(|(known, _)| known == name)
+            .map(|(_, path)| path.clone())
     }
 }
 
@@ -174,7 +216,9 @@ mod tests {
             variant: Option<String>,
             transition: Option<String>,
         },
+        SceneDefined(String, String, Option<String>),
         Show(String, Option<String>),
+        ShowDefined(String, String, Option<String>),
         Hide(String),
         Choose(Vec<String>),
         Music(Option<String>),
@@ -208,6 +252,20 @@ mod tests {
         async fn show(&mut self, character: &str, expression: Option<&str>) {
             self.events.borrow_mut().push(Event::Show(
                 character.to_string(),
+                expression.map(str::to_string),
+            ));
+        }
+        async fn scene_defined(&mut self, name: &str, path: &str, transition: Option<&str>) {
+            self.events.borrow_mut().push(Event::SceneDefined(
+                name.to_string(),
+                path.to_string(),
+                transition.map(str::to_string),
+            ));
+        }
+        async fn show_defined(&mut self, character: &str, path: &str, expression: Option<&str>) {
+            self.events.borrow_mut().push(Event::ShowDefined(
+                character.to_string(),
+                path.to_string(),
                 expression.map(str::to_string),
             ));
         }
@@ -331,6 +389,88 @@ mod tests {
                 Event::Show("mei".to_string(), None),
                 Event::Hide("mei".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn defined_images_override_the_conventional_lookup() {
+        let (mut game, events) = record(&[]);
+        game.define_image("eileen happy", "art/happy.png");
+        game.define_image("street", "art/street.png");
+        block_on(async {
+            game.show("eileen", Some("happy")).await;
+            game.show("eileen", None).await;
+            game.scene("street").play().await;
+            game.scene("hall").play().await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                Event::ShowDefined(
+                    "eileen".to_string(),
+                    "art/happy.png".to_string(),
+                    Some("happy".to_string()),
+                ),
+                Event::Show("eileen".to_string(), None),
+                Event::SceneDefined("street".to_string(), "art/street.png".to_string(), None,),
+                Event::Scene {
+                    image: "hall".to_string(),
+                    variant: None,
+                    transition: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn scene_definitions_prefer_the_specific_key() {
+        let (mut game, events) = record(&[]);
+        game.define_image("street night", "art/street_night.png");
+        block_on(async {
+            game.scene("street").at("night").with("fade").play().await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![Event::SceneDefined(
+                "street".to_string(),
+                "art/street_night.png".to_string(),
+                Some("fade".to_string()),
+            )]
+        );
+    }
+
+    #[test]
+    fn scene_definition_falls_back_to_the_base_name() {
+        let (mut game, events) = record(&[]);
+        game.define_image("street", "art/street.png");
+        block_on(async {
+            game.scene("street").at("night").play().await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![Event::SceneDefined(
+                "street".to_string(),
+                "art/street.png".to_string(),
+                None,
+            )]
+        );
+    }
+
+    #[test]
+    fn redefining_an_image_replaces_its_path() {
+        let (mut game, events) = record(&[]);
+        game.define_image("street", "art/street_v1.png");
+        game.define_image("street", "art/street_v2.png");
+        block_on(async {
+            game.scene("street").play().await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![Event::SceneDefined(
+                "street".to_string(),
+                "art/street_v2.png".to_string(),
+                None,
+            )]
         );
     }
 

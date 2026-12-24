@@ -25,6 +25,28 @@ pub trait Renderer {
     ) -> impl Future<Output = ()>;
     /// Puts `character` on stage with an optional expression.
     fn show(&mut self, character: &str, expression: Option<&str>) -> impl Future<Output = ()>;
+    /// Shows the scene registered under `name` by `image NAME = "path"`;
+    /// `path` overrides the conventional asset lookup. The default ignores
+    /// the path and renders the scene conventionally.
+    fn scene_defined(
+        &mut self,
+        name: &str,
+        _path: &str,
+        transition: Option<&str>,
+    ) -> impl Future<Output = ()> {
+        self.scene(name, None, transition)
+    }
+    /// Shows the sprite registered under `name` by `image NAME = "path"` for
+    /// `character`; `path` overrides the conventional asset lookup. The
+    /// default ignores the path and shows the character conventionally.
+    fn show_defined(
+        &mut self,
+        character: &str,
+        _path: &str,
+        expression: Option<&str>,
+    ) -> impl Future<Output = ()> {
+        self.show(character, expression)
+    }
     /// Takes `character` off stage.
     fn hide(&mut self, character: &str) -> impl Future<Output = ()>;
     /// Presents the menu and returns the chosen index.
@@ -76,6 +98,22 @@ impl Renderer for TerminalRenderer {
         let message = match expression {
             Some(expression) => format!("[show {character} ({expression})]"),
             None => format!("[show {character}]"),
+        };
+        println!("{message}");
+    }
+    async fn scene_defined(&mut self, name: &str, path: &str, transition: Option<&str>) {
+        let mut line = format!("[scene: {name} = {path}");
+        if let Some(transition) = transition {
+            line.push_str(" with ");
+            line.push_str(transition);
+        }
+        line.push(']');
+        println!("{line}");
+    }
+    async fn show_defined(&mut self, character: &str, path: &str, expression: Option<&str>) {
+        let message = match expression {
+            Some(expression) => format!("[show {character} = {path} ({expression})]"),
+            None => format!("[show {character} = {path}]"),
         };
         println!("{message}");
     }
