@@ -8,6 +8,7 @@
 //! label-granular: transpiled code keeps no instruction pointer). Slots live
 //! in `saves/<slot>.json` under the game's working directory.
 
+use std::cmp::Ordering;
 use std::fs;
 use std::path::PathBuf;
 
@@ -84,6 +85,60 @@ pub fn read(slot: &str, restore: impl FnOnce(&Map<String, Value>)) -> Option<Sav
     })
 }
 
+/// One listed checkpoint: the slot's name and the label it resumes at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlotMeta {
+    /// The slot name (the file stem under `saves/`).
+    pub slot: String,
+    /// The label the checkpoint resumes at.
+    pub label: String,
+}
+
+/// Lists the checkpoints on disk: every readable `saves/*.json` with a label,
+/// sorted numerically where the slot names allow it. Corrupt, unlabeled, and
+/// non-JSON files are skipped — the overlay uses this to fill its slot list.
+#[must_use]
+pub fn slots() -> Vec<SlotMeta> {
+    let Ok(entries) = fs::read_dir("saves") else {
+        return Vec::new();
+    };
+    let mut listed = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_json = path
+            .extension()
+            .is_some_and(|ext| ext.to_str() == Some("json"));
+        if !is_json {
+            continue;
+        }
+        let Some(stem) = path.file_stem() else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(label) = parsed.get("label").and_then(Value::as_str) else {
+            continue;
+        };
+        listed.push(SlotMeta {
+            slot: stem.to_string_lossy().to_string(),
+            label: label.to_string(),
+        });
+    }
+    listed.sort_by(
+        |a, b| match (a.slot.parse::<u64>(), b.slot.parse::<u64>()) {
+            (Ok(x), Ok(y)) => x.cmp(&y),
+            (Ok(_), Err(_)) => Ordering::Less,
+            (Err(_), Ok(_)) => Ordering::Greater,
+            (Err(_), Err(_)) => a.slot.cmp(&b.slot),
+        },
+    );
+    listed
+}
+
 /// `saves/<slot>.json` under the working directory.
 fn slot_path(slot: &str) -> PathBuf {
     PathBuf::from("saves").join(format!("{}.json", safe_name(slot)))
@@ -110,7 +165,7 @@ mod tests {
 
     use serde_json::{Map, Value};
 
-    use super::{read, write};
+    use super::{read, slots, write};
 
     /// Tests share the crate's working directory, so slots stay unique.
     fn cleanup(slot: &str) {
@@ -166,5 +221,32 @@ mod tests {
         let state = read("unit/weird:slot", |_| {}).expect("round trip");
         assert_eq!(state.label, "mid");
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn slots_list_valid_checkpoints_sorted_numerically() {
+        write("act1", "1", |_| {});
+        write("act2", "2", |_| {});
+        write("act10", "10", |_| {});
+        fs::create_dir_all("saves").expect("saves dir");
+        fs::write("saves/bad.json", "{ not json").expect("write junk");
+        fs::write("saves/note.txt", "not a save").expect("write note");
+        let names: Vec<(String, String)> = slots()
+            .into_iter()
+            .filter(|meta| ["1", "2", "10"].contains(&meta.slot.as_str()))
+            .map(|meta| (meta.slot, meta.label))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("1".to_string(), "act1".to_string()),
+                ("2".to_string(), "act2".to_string()),
+                ("10".to_string(), "act10".to_string()),
+            ]
+        );
+        for slot in ["1", "2", "10", "bad"] {
+            cleanup(slot);
+        }
+        let _ = fs::remove_file("saves/note.txt");
     }
 }

@@ -202,6 +202,20 @@ impl<R: Renderer> Game<R> {
         self.pending_label.is_some()
     }
 
+    /// Takes the renderer's pending save request (the slot its overlay asked
+    /// to save to), clearing it; renderers without an overlay report none.
+    #[must_use]
+    pub fn take_save_request(&mut self) -> Option<String> {
+        self.renderer.take_save_request()
+    }
+
+    /// Takes the renderer's pending load request (the slot its overlay asked
+    /// to load from), clearing it; renderers without an overlay report none.
+    #[must_use]
+    pub fn take_load_request(&mut self) -> Option<String> {
+        self.renderer.take_load_request()
+    }
+
     async fn commit_scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         if let Some(path) = self.resolve_image(image, variant) {
             self.renderer.scene_defined(image, &path, transition).await;
@@ -309,6 +323,8 @@ mod tests {
     struct Recorder {
         events: Rc<RefCell<Vec<Event>>>,
         picks: std::collections::VecDeque<usize>,
+        save_requests: std::collections::VecDeque<String>,
+        load_requests: std::collections::VecDeque<String>,
     }
 
     impl Renderer for Recorder {
@@ -396,6 +412,12 @@ mod tests {
         async fn set_style(&mut self, style: &Style) {
             self.events.borrow_mut().push(Event::Style(style.clone()));
         }
+        fn take_save_request(&mut self) -> Option<String> {
+            self.save_requests.pop_front()
+        }
+        fn take_load_request(&mut self) -> Option<String> {
+            self.load_requests.pop_front()
+        }
     }
 
     fn record(picks: &[usize]) -> (Game<Recorder>, Rc<RefCell<Vec<Event>>>) {
@@ -403,6 +425,8 @@ mod tests {
         let recorder = Recorder {
             events: Rc::clone(&events),
             picks: picks.to_vec().into(),
+            save_requests: std::collections::VecDeque::new(),
+            load_requests: std::collections::VecDeque::new(),
         };
         (Game::with_renderer(recorder), events)
     }
@@ -738,5 +762,26 @@ mod tests {
         assert!(!game.jump_pending());
         game.begin("start");
         assert_eq!(game.take_label(), Some("start".to_string()));
+    }
+
+    #[test]
+    fn save_and_load_requests_delegate_to_the_renderer() {
+        let mut game = Game::with_renderer(Recorder {
+            events: Rc::new(RefCell::new(Vec::new())),
+            picks: std::collections::VecDeque::new(),
+            save_requests: vec!["1".to_string()].into(),
+            load_requests: vec!["2".to_string()].into(),
+        });
+        assert_eq!(game.take_save_request(), Some("1".to_string()));
+        assert_eq!(game.take_save_request(), None);
+        assert_eq!(game.take_load_request(), Some("2".to_string()));
+        assert_eq!(game.take_load_request(), None);
+    }
+
+    #[test]
+    fn the_terminal_renderer_reports_no_requests() {
+        let mut game = Game::new();
+        assert_eq!(game.take_save_request(), None);
+        assert_eq!(game.take_load_request(), None);
     }
 }

@@ -100,6 +100,18 @@ pub trait Renderer {
     fn hide(&mut self, character: &str) -> impl Future<Output = ()>;
     /// Presents the menu and returns the chosen index.
     fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize>;
+    /// Takes the overlay's pending save request (the slot to save to),
+    /// clearing it; renderers without an overlay report none (default).
+    #[must_use]
+    fn take_save_request(&mut self) -> Option<String> {
+        None
+    }
+    /// Takes the overlay's pending load request (the slot to load from),
+    /// clearing it; the default reports none.
+    #[must_use]
+    fn take_load_request(&mut self) -> Option<String> {
+        None
+    }
     /// Starts looping background music at `track`; renderers without audio
     /// ignore it (default no-op).
     fn play_music(&mut self, _track: &str) -> impl Future<Output = ()> {
