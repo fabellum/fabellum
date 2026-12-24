@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! In-label statements: `scene`, `show`, `hide`, control flow, audio, and
+//! dialogue lines.
+
+use crate::scan::Line;
+use crate::text::{find_string_span, is_ident_start, is_label_name, split_first_word};
+
+use super::{Mapper, POSITION_WORDS};
+
+impl Mapper {
+    pub(super) fn label(&mut self, line: &Line, tail: &str) {
+        let Some(name) = tail.strip_suffix(':') else {
+            self.error(line, "expected `label <name>:`");
+            return;
+        };
+        let name = name.trim();
+        if name.is_empty() || !is_label_name(name) {
+            self.error(line, "`label` needs a name");
+            return;
+        }
+        self.emit(line, &format!("label {name}:"));
+    }
+
+    pub(super) fn scene(&mut self, line: &Line, tail: &str) {
+        let mut words = tail.split_whitespace();
+        let first = words.next();
+        let image = if first == Some("bg") || first == Some("cg") {
+            words.next()
+        } else {
+            first
+        };
+        let Some(image) = image else {
+            self.error(line, "`scene` needs an image");
+            return;
+        };
+        let mut at = None;
+        let mut with = None;
+        let mut dropped = false;
+        while let Some(word) = words.next() {
+            match word {
+                "at" => at = words.next(),
+                "with" => with = words.next(),
+                _ => dropped = true,
+            }
+        }
+        if dropped {
+            self.warn(line, "extra `scene` details dropped");
+        }
+        let variant = at.map_or_default(|v| format!(" at {v}"));
+        let transition = with.map_or_default(|t| format!(" with {t}"));
+        self.emit(line, &format!("scene {image}{variant}{transition}"));
+    }
+
+    pub(super) fn show(&mut self, line: &Line, tail: &str) {
+        let mut words = tail.split_whitespace();
+        let Some(character) = words.next() else {
+            self.error(line, "`show` needs a character");
+            return;
+        };
+        let expression = words.next().filter(|word| !POSITION_WORDS.contains(word));
+        let extras: Vec<&str> = words.collect();
+        if !extras.is_empty() {
+            self.warn(line, "extra `show` details dropped");
+        }
+        let expr = expression.map_or_default(|e| format!(" {e}"));
+        self.emit(line, &format!("show {character}{expr}"));
+    }
+
+    pub(super) fn hide(&mut self, line: &Line, tail: &str) {
+        let mut words = tail.split_whitespace();
+        let Some(character) = words.next() else {
+            self.error(line, "`hide` needs a character");
+            return;
+        };
+        let extras: Vec<&str> = words.collect();
+        if !extras.is_empty() {
+            self.warn(line, "extra `hide` details dropped");
+        }
+        self.emit(line, &format!("hide {character}"));
+    }
+
+    pub(super) fn menu(&mut self, line: &Line, tail: &str) {
+        if !tail.is_empty() {
+            self.error(line, "expected `menu:`");
+            return;
+        }
+        self.emit(line, "menu:");
+    }
+
+    pub(super) fn branch(&mut self, line: &Line, keyword: &str, tail: &str) {
+        let Some(condition) = tail.strip_suffix(':') else {
+            self.error(line, &format!("expected `{keyword} ...:`"));
+            return;
+        };
+        let condition = condition.trim();
+        self.emit(line, &format!("{keyword} {condition}:"));
+    }
+
+    pub(super) fn else_(&mut self, line: &Line, tail: &str) {
+        if !tail.is_empty() {
+            self.error(line, "expected `else:`");
+            return;
+        }
+        self.emit(line, "else:");
+    }
+
+    pub(super) fn transfer(&mut self, line: &Line, keyword: &str, tail: &str) {
+        let name = tail.trim();
+        if name.is_empty() || !is_label_name(name) {
+            self.error(line, &format!("`{keyword}` needs a label name"));
+            return;
+        }
+        self.emit(line, &format!("{keyword} {name}"));
+    }
+
+    pub(super) fn play(&mut self, line: &Line, tail: &str) {
+        let mut words = tail.split_whitespace();
+        let Some(kind) = words.next() else {
+            self.error(line, "`play` needs music or sound");
+            return;
+        };
+        if kind != "music" && kind != "sound" {
+            self.warn(line, "`play` skipped; only music and sound are supported");
+            return;
+        }
+        let Some((string, start, end)) = find_string_span(tail) else {
+            self.error(line, "`play music` and `play sound` need a file path");
+            return;
+        };
+        let before: Vec<&str> = tail[..start].split_whitespace().skip(1).collect();
+        let after: Vec<&str> = tail[end..].split_whitespace().collect();
+        if !before.is_empty() || !after.is_empty() {
+            self.warn(line, "extra `play` details dropped");
+        }
+        self.emit(line, &format!("{kind} {string}"));
+    }
+
+    pub(super) fn stop(&mut self, line: &Line, tail: &str) {
+        match tail.split_whitespace().next() {
+            Some("music") => self.emit(line, "music stop"),
+            Some(other) => self.warn(
+                line,
+                &format!("`stop {other}` skipped; Fabellum sounds are one-shots"),
+            ),
+            None => self.warn(line, "`stop` skipped; Fabellum sounds are one-shots"),
+        }
+    }
+
+    pub(super) fn other(&mut self, line: &Line) {
+        if line.text.starts_with('"') || line.text.starts_with('\'') {
+            self.string_line(line);
+        } else if is_ident_start(&line.text) {
+            self.dialogue(line);
+        } else {
+            self.error(line, &format!("unsupported statement `{}`", line.text));
+        }
+    }
+
+    fn string_line(&mut self, line: &Line) {
+        let Some((string, _, end)) = find_string_span(&line.text) else {
+            self.error(line, "expected a string");
+            return;
+        };
+        let after = line.text[end..].trim();
+        if after.is_empty() {
+            self.emit(line, &format!("narrator {string}"));
+        } else if after == ":" {
+            self.emit(line, &format!("{string}:"));
+        } else {
+            let (word, rest) = split_first_word(after);
+            if word == "if" && rest.ends_with(':') {
+                self.warn(
+                    line,
+                    "choice condition dropped; the choice is always available",
+                );
+                self.emit(line, &format!("{string}:"));
+            } else if word == "with" {
+                self.warn(line, "`with` dropped from narration");
+                self.emit(line, &format!("narrator {string}"));
+            } else {
+                self.error(line, &format!("unsupported `{after}` after a string"));
+            }
+        }
+    }
+
+    fn dialogue(&mut self, line: &Line) {
+        let Some((string, start, end)) = find_string_span(&line.text) else {
+            self.error(line, &format!("unsupported statement `{}`", line.text));
+            return;
+        };
+        let character = line.text.split_whitespace().next().unwrap_or("");
+        let between = &line.text[character.len()..start];
+        let extras: Vec<&str> = between.split_whitespace().collect();
+        let tail = line.text[end..].trim();
+        if let Some(expr) = extras.first() {
+            if extras.len() > 1 || !tail.is_empty() {
+                self.warn(line, "extra dialogue attributes dropped");
+            }
+            self.emit(line, &format!("show {character} {expr}"));
+        } else if !tail.is_empty() {
+            self.warn(line, "`with` dropped from dialogue");
+        }
+        self.emit(line, &format!("{character} {string}"));
+    }
+}
