@@ -334,6 +334,36 @@ fn an_imported_script_with_default_and_define_builds_and_runs() {
 }
 
 #[test]
+fn an_imported_image_definition_builds_and_runs() {
+    let scratch = Scratch::new("import-image");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("game.rpy"),
+        "image bg street = \"art/street.png\"\nimage eileen happy = \"art/happy.png\"\nlabel start:\n    scene bg street\n    show eileen happy\n    narrator \"the end\"\n",
+    )
+    .expect("write rpy");
+    assert!(
+        run(scratch.path(), &["import", "game.rpy"])
+            .status
+            .success()
+    );
+    let script = std::fs::read_to_string(scratch.path().join("game.fbl")).expect("read fbl");
+    std::fs::write(scratch.path().join("demo/story.fbl"), &script).expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(
+        played.contains("[scene: street = art/street.png]"),
+        "{played}"
+    );
+    assert!(
+        played.contains("[show eileen = art/happy.png (happy)]"),
+        "{played}"
+    );
+    assert!(played.contains("the end"), "{played}");
+}
+
+#[test]
 fn a_float_story_builds_and_runs() {
     let scratch = Scratch::new("float-story");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

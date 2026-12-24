@@ -5,8 +5,10 @@
 //!
 //! [`import`] maps the Ren'Py constructions that have a Fabellum equivalent
 //! (see spec §8) and reports everything else: project configuration
-//! (`define`, `image`, `python`, ...) is skipped with a warning, while
-//! statements the importer cannot represent are errors with line numbers.
+//! (`define` of a `Character`, `transform`, `python`, ...) is skipped with a
+//! warning, while statements the importer cannot represent are errors with
+//! line numbers. `image` definitions are mapped and hoisted to the top of
+//! the output, since Fabellum requires them at the top level (spec §4.3a).
 
 mod map;
 mod scan;
@@ -140,7 +142,10 @@ label start:
     e \"Hello.\"
 ";
         let result = imported(source);
-        assert_eq!(result.script, "label start:\n    e \"Hello.\"\n");
+        assert_eq!(
+            result.script,
+            "image street = \"bg.png\"\nlabel start:\n    e \"Hello.\"\n"
+        );
         let messages: Vec<&str> = result
             .warnings
             .iter()
@@ -150,7 +155,6 @@ label start:
             messages.iter().any(|m| m.contains("Character")),
             "{messages:?}"
         );
-        assert!(messages.iter().any(|m| m.contains("image")), "{messages:?}");
         assert!(
             messages.iter().any(|m| m.contains("transform")),
             "{messages:?}"
@@ -158,6 +162,68 @@ label start:
         assert!(
             messages.iter().any(|m| m.contains("python")),
             "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn image_definitions_are_hoisted_to_the_top() {
+        let source = "\
+label start:
+    image bg street = \"art/street.png\"
+    scene bg street
+    image eileen happy = \"art/happy.png\"
+    show eileen happy
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+image street = \"art/street.png\"
+image eileen happy = \"art/happy.png\"
+label start:
+    scene street
+    show eileen happy
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn image_inside_an_init_block_is_mapped() {
+        let source = "\
+init:
+    image street = \"art/street.png\"
+label start:
+    scene street
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "image street = \"art/street.png\"\nlabel start:\n    scene street\n"
+        );
+    }
+
+    #[test]
+    fn image_with_a_non_string_value_is_skipped() {
+        let source = "image bg menu = Composite((200, 200), im.FactorScale(\"btn.png\", 0.5))\n\
+label start:\n    narrator \"x\"\n";
+        let result = imported(source);
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("image")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_broken_image_line_is_skipped_with_a_warning() {
+        let result = imported("image bg street\nlabel start:\n    narrator \"x\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("image")),
+            "{:?}",
+            result.warnings
         );
     }
 

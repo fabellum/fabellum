@@ -42,6 +42,28 @@ pub(super) fn is_label_name(name: &str) -> bool {
     name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
+/// Splits `text` (everything after `image`) at the first `=` outside string
+/// literals, returning the trimmed name and value parts. Backslash escapes
+/// inside strings are skipped. Returns `None` when there is no unquoted `=`.
+pub(super) fn split_image_assign(text: &str) -> Option<(&str, &str)> {
+    let bytes = text.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' if quote.is_some() => index += 2,
+            c if quote.is_none() && (c == b'"' || c == b'\'') => quote = Some(c),
+            c if Some(c) == quote => quote = None,
+            b'=' if quote.is_none() => {
+                return Some((text[..index].trim(), text[index + 1..].trim()));
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
 /// True when `rhs` is a call to `Character(...)`, i.e. a Ren'Py character
 /// definition rather than a plain value.
 pub(super) fn is_character_call(rhs: &str) -> bool {
@@ -82,7 +104,20 @@ pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_character_call;
+    use super::{is_character_call, split_image_assign};
+
+    #[test]
+    fn splits_image_assignments_at_the_first_top_level_equals() {
+        assert_eq!(
+            split_image_assign("bg street = \"a.png\""),
+            Some(("bg street", "\"a.png\""))
+        );
+        assert_eq!(
+            split_image_assign("x = \"a = b.png\""),
+            Some(("x", "\"a = b.png\""))
+        );
+        assert_eq!(split_image_assign("x"), None);
+    }
 
     #[test]
     fn detects_character_calls() {

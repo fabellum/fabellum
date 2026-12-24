@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use super::scan::Line;
 use super::text::{
     find_string_span, is_character_call, is_ident_start, is_label_name, simple_assign,
-    split_first_word,
+    split_first_word, split_image_assign,
 };
 use crate::Diagnostic;
 
@@ -25,7 +25,11 @@ pub(super) fn map(lines: &[Line]) -> (Vec<String>, Vec<Diagnostic>, Vec<Diagnost
     for line in lines {
         mapper.line(line);
     }
-    (mapper.out, mapper.warnings, mapper.errors)
+    // Hoisted image definitions come first: Fabellum requires them at the
+    // top level regardless of where Ren'Py allowed them.
+    let mut out = mapper.defines;
+    out.extend(mapper.out);
+    (out, mapper.warnings, mapper.errors)
 }
 
 #[derive(Default)]
@@ -35,8 +39,14 @@ struct Mapper {
     errors: Vec<Diagnostic>,
     /// Indentation of a config block whose body is being skipped.
     skip_from: Option<usize>,
+    /// True while skipping a plain `init:` block: `image` lines inside it
+    /// still map (spec §4.3a allows only top-level definitions, but the
+    /// definitions themselves are valid).
+    skip_init: bool,
     /// Variables already introduced with `let`, so later `$ x = …` reassigns.
     declared: HashSet<String>,
+    /// Mapped `image` definitions, hoisted to the top of the output.
+    defines: Vec<String>,
 }
 
 impl Mapper {
@@ -44,13 +54,21 @@ impl Mapper {
         if let Some(header) = self.skip_from
             && line.indent > header
         {
+            if self.skip_init {
+                let (keyword, tail) = split_first_word(&line.text);
+                if keyword == "image" {
+                    self.image(line, tail);
+                }
+            }
             return;
         }
         self.skip_from = None;
+        self.skip_init = false;
         let (keyword, tail) = split_first_word(&line.text);
         match keyword {
             "define" | "default" => self.default_define(line, keyword, tail),
-            "image" | "transform" | "style" | "screen" | "python" | "init" => {
+            "image" => self.image(line, tail),
+            "transform" | "style" | "screen" | "python" | "init" => {
                 self.skip_config(line, keyword, tail);
             }
             "label" => self.label(line, tail),
@@ -98,9 +116,52 @@ impl Mapper {
         self.emit(line, &format!("let {name} = {rhs}"));
     }
 
+    /// `image NAME [words...] = "path"` — an image definition. The `bg`/`cg`
+    /// prefix carries no meaning in Fabellum and is stripped; definitions are
+    /// hoisted to the top of the output because Fabellum only allows them at
+    /// the top level (spec §4.3a). Only plain string paths map; `im`/
+    /// `Composite` values and trailing `at` transforms are skipped with a
+    /// warning.
+    fn image(&mut self, line: &Line, tail: &str) {
+        let Some((name, value)) = split_image_assign(tail) else {
+            self.warn(line, "`image` skipped; expected `image NAME = \"path\"`");
+            return;
+        };
+        let mut words: Vec<&str> = name.split_whitespace().collect();
+        if let Some(first) = words.first()
+            && (*first == "bg" || *first == "cg")
+        {
+            words.remove(0);
+        }
+        if words.is_empty() || !words.iter().all(|word| is_label_name(word)) {
+            self.warn(
+                line,
+                "`image` skipped; the name must be plain identifier words",
+            );
+            return;
+        }
+        if !value.starts_with(['"', '\'']) {
+            self.warn(
+                line,
+                "`image` skipped; only string paths map, `im`/`Composite` values do not",
+            );
+            return;
+        }
+        let Some((path, _, end)) = find_string_span(value) else {
+            self.warn(line, "`image` skipped; the path string is not closed");
+            return;
+        };
+        if end != value.len() {
+            self.warn(line, "`image` skipped; trailing content after the path");
+            return;
+        }
+        self.defines
+            .push(format!("image {} = {path}", words.join(" ")));
+    }
+
     fn skip_config(&mut self, line: &Line, keyword: &str, tail: &str) {
         let message: String = match keyword {
-            "image" | "transform" | "style" | "screen" => {
+            "transform" | "style" | "screen" => {
                 format!("`{keyword}` skipped; presentation is not in Fabellum Script yet")
             }
             "python" => "`python` skipped; arbitrary code is not in Fabellum Script".into(),
@@ -120,6 +181,11 @@ impl Mapper {
         self.warn(line, &message);
         if line.text.ends_with(':') {
             self.skip_from = Some(line.indent);
+            self.skip_init = keyword == "init"
+                && tail
+                    .split_whitespace()
+                    .next()
+                    .is_none_or(|sub| sub != "python");
         }
     }
 
