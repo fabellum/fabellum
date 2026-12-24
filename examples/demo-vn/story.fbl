@@ -50,6 +50,8 @@ label gallery_menu:
             jump start
 
 label opening:
+    preload scene office
+    preload character mei happy
     scene street at night with fade
     $ unlock("cg_street")
     music "assets/audio/theme.wav"

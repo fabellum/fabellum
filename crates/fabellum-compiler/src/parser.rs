@@ -131,6 +131,7 @@ impl Parser<'_> {
             Some(Token::Voice) => self.parse_voice(),
             Some(Token::Save) => self.parse_save(),
             Some(Token::Load) => self.parse_load(),
+            Some(Token::Preload) => self.parse_preload(),
             Some(Token::Jump) => self.parse_jump(),
             Some(Token::Call) => self.parse_call(),
             Some(Token::Return) => self.parse_return(),
@@ -172,6 +173,36 @@ impl Parser<'_> {
         };
         self.end_statement()?;
         Ok(slot)
+    }
+
+    /// Parses `preload scene <name> [at <variant>]` and
+    /// `preload character <name> [<expression>]` (spec §4.3d).
+    fn parse_preload(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        match self.bump() {
+            Some(Token::Scene) => {
+                let name = self.expect_ident()?;
+                let mut variant = None;
+                if self.peek() == Some(&Token::At) {
+                    self.bump();
+                    variant = Some(self.expect_ident()?);
+                }
+                self.end_statement()?;
+                Ok(Statement::PreloadScene { name, variant })
+            }
+            Some(Token::Ident(word)) if word == "character" => {
+                let name = self.expect_ident()?;
+                let expression = match self.peek() {
+                    Some(Token::Ident(_)) => Some(self.expect_ident()?),
+                    _ => None,
+                };
+                self.end_statement()?;
+                Ok(Statement::PreloadCharacter { name, expression })
+            }
+            _ => Err(Self::error(
+                "expected `scene` or `character` after `preload`",
+            )),
+        }
     }
 
     fn parse_scene(&mut self) -> Result<Statement, ParseError> {
@@ -490,6 +521,78 @@ mod tests {
                     with: Some("fade".to_owned()),
                 }],
             }]
+        );
+    }
+
+    #[test]
+    fn parses_preload_scene_with_variant() {
+        assert_eq!(
+            ast("label start:\n    preload scene study at dusk\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::PreloadScene {
+                    name: "study".to_owned(),
+                    variant: Some("dusk".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_preload_scene_without_variant() {
+        assert_eq!(
+            ast("label start:\n    preload scene room\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::PreloadScene {
+                    name: "room".to_owned(),
+                    variant: None,
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_preload_character_with_expression() {
+        assert_eq!(
+            ast("label start:\n    preload character mei happy\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::PreloadCharacter {
+                    name: "mei".to_owned(),
+                    expression: Some("happy".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_preload_character_without_expression() {
+        assert_eq!(
+            ast("label start:\n    preload character mei\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::PreloadCharacter {
+                    name: "mei".to_owned(),
+                    expression: None,
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_preload_without_a_kind() {
+        assert_eq!(
+            error("label start:\n    preload\n"),
+            "expected `scene` or `character` after `preload`"
+        );
+    }
+
+    #[test]
+    fn rejects_preload_scene_without_a_name() {
+        assert_eq!(
+            error("label start:\n    preload scene at dusk\n"),
+            "expected an identifier"
         );
     }
 

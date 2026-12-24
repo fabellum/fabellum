@@ -106,6 +106,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_preload_keyword() {
+        let tokens = lex("preload");
+        assert_eq!(tokens, vec![Token::Preload, Token::Eof]);
+    }
+
+    #[test]
     fn lexes_loop_keywords() {
         let tokens = lex("while break continue");
         assert_eq!(

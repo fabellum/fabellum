@@ -46,6 +46,7 @@ impl Gpu {
         loop {
             self.draw();
             next_frame().await;
+            self.textures.poll_pending();
             self.frames += 1;
             if self.autoclose {
                 if self.frames.is_multiple_of(20) {
@@ -87,6 +88,7 @@ impl Gpu {
             self.hover = row_index_at(mouse_y, screen_height(), self.menu.len());
             self.draw();
             next_frame().await;
+            self.textures.poll_pending();
             self.frames += 1;
             if self.autoclose {
                 if self.frames.is_multiple_of(30) {
@@ -129,6 +131,7 @@ impl Gpu {
         for _ in 0..frames {
             self.draw();
             next_frame().await;
+            self.textures.poll_pending();
         }
         self.frames = 0;
     }

@@ -99,7 +99,32 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
                 ),
             );
         }
+        Statement::PreloadScene { .. } | Statement::PreloadCharacter { .. } => {
+            generate_preload(out, stmt, pad);
+        }
         _ => return Err(error("not a render command")),
     }
     Ok(())
+}
+
+/// Emits a `preload scene`/`preload character` statement as an awaited
+/// `Game::preload_*` call with the optional detail as `Some(..)` or `None`.
+fn generate_preload(out: &mut String, stmt: &Statement, pad: &str) {
+    let (method, name, detail) = match stmt {
+        Statement::PreloadScene { name, variant } => {
+            ("preload_scene", name, variant.as_deref())
+        }
+        Statement::PreloadCharacter { name, expression } => {
+            ("preload_character", name, expression.as_deref())
+        }
+        _ => return,
+    };
+    let detail = match detail {
+        Some(value) => format!("Some({})", rust_string(value)),
+        None => "None".to_string(),
+    };
+    line(
+        out,
+        &format!("{pad}game.{method}({}, {detail}).await;", rust_string(name)),
+    );
 }

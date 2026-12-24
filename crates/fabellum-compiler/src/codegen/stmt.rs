@@ -74,7 +74,9 @@ fn generate_statement(
         | Statement::Voice { .. }
         | Statement::Style { .. }
         | Statement::Narrator { .. }
-        | Statement::Say { .. } => generate_render(out, stmt, &pad, ctx)?,
+        | Statement::Say { .. }
+        | Statement::PreloadScene { .. }
+        | Statement::PreloadCharacter { .. } => generate_render(out, stmt, &pad, ctx)?,
         Statement::Jump { label } => {
             line(out, &format!("{pad}game.jump({});", rust_string(label)));
             line(out, &format!("{pad}return;"));

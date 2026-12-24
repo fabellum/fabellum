@@ -1206,6 +1206,35 @@ label end:
     }
 
     #[test]
+    fn emits_preload_calls() {
+        let source = generate_source(
+            "label start:\n    preload scene street at night\n    preload character mei happy\n",
+        );
+        assert!(
+            source.contains(r#"game.preload_scene("street", Some("night")).await;"#),
+            "{source}"
+        );
+        assert!(
+            source.contains(r#"game.preload_character("mei", Some("happy")).await;"#),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn emits_preload_calls_without_details() {
+        let source =
+            generate_source("label start:\n    preload scene street\n    preload character mei\n");
+        assert!(
+            source.contains(r#"game.preload_scene("street", None).await;"#),
+            "{source}"
+        );
+        assert!(
+            source.contains(r#"game.preload_character("mei", None).await;"#),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn emits_define_image_calls() {
         let source = generate_source(
             "image street = \"art/street.png\"\n\

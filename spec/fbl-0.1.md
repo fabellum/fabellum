@@ -63,7 +63,7 @@ character names, and variable names follow this rule.
 Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `table`,
 `language`, `narrator`, `music`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`,
 `call`, `return`, `while`, `break`, `continue`, `let`, `with`, `at`, `and`, `or`, `not`,
-`true`, `false`, `null`, `save`, `load`.
+`true`, `false`, `null`, `save`, `load`, `preload`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -191,6 +191,23 @@ Each line sets one property:
 
 Colors are `#rrggbb` hex strings; any other format is rejected. Unset properties keep the
 renderer's default. The name is kept for organization; it carries no inheritance.
+
+### 4.3d `preload`
+
+Warms the renderer's asset cache in the background, so the first `scene` or `show` that
+uses the asset finds it already loaded:
+
+```fbl
+preload scene office
+preload scene street at night
+preload character mei happy
+```
+
+`preload scene` takes an image name and an optional `at` variant; `preload character`
+takes a character name and an optional expression. Names resolve through image definitions
+exactly like `scene` and `show` do (§4.3a). Preloading is a hint: renderers without a
+texture cache ignore it, and a missing asset simply falls back to its placeholder when it
+is used. It never blocks the story and never fails the run.
 
 ### 4.4 Character dialogue
 

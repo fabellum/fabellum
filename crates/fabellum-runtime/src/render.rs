@@ -137,6 +137,30 @@ pub trait Renderer {
     fn set_style(&mut self, _style: &Style) -> impl Future<Output = ()> {
         std::future::ready(())
     }
+    /// Warms the asset cache for the backdrop `image` with optional `variant`,
+    /// in the background. `path` overrides asset resolution when the image is
+    /// defined explicitly; renderers without a texture cache ignore it
+    /// (default no-op).
+    fn preload_scene(
+        &mut self,
+        _image: &str,
+        _variant: Option<&str>,
+        _path: Option<&str>,
+    ) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
+    /// Warms the asset cache for `character` with optional `expression`, in
+    /// the background. `path` overrides asset resolution when the character is
+    /// defined explicitly; renderers without a texture cache ignore it
+    /// (default no-op).
+    fn preload_character(
+        &mut self,
+        _character: &str,
+        _expression: Option<&str>,
+        _path: Option<&str>,
+    ) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
 }
 
 /// Renders to the terminal: text to stdout, choices from stdin.

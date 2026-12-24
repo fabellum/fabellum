@@ -188,6 +188,24 @@ impl<R: Renderer> Game<R> {
         self.renderer.set_style(style).await;
     }
 
+    /// Warms the asset cache for the backdrop `image` with optional `variant`,
+    /// in the background.
+    pub async fn preload_scene(&mut self, image: &str, variant: Option<&str>) {
+        let path = self.resolve_image(image, variant);
+        self.renderer
+            .preload_scene(image, variant, path.as_deref())
+            .await;
+    }
+
+    /// Warms the asset cache for `character` with optional `expression`, in
+    /// the background.
+    pub async fn preload_character(&mut self, character: &str, expression: Option<&str>) {
+        let path = self.resolve_image(character, expression);
+        self.renderer
+            .preload_character(character, expression, path.as_deref())
+            .await;
+    }
+
     // --- Queries ---
 
     /// Takes the pending label, if any, clearing it (dispatcher step).
@@ -312,6 +330,8 @@ mod tests {
         Show(String, Option<String>, Option<String>),
         ShowDefined(String, String, Option<String>, Option<String>),
         Hide(String),
+        PreloadScene(String, Option<String>, Option<String>),
+        PreloadCharacter(String, Option<String>, Option<String>),
         Choose(Vec<String>),
         Music(Option<String>),
         Sound(String),
@@ -382,6 +402,32 @@ mod tests {
             self.events
                 .borrow_mut()
                 .push(Event::Hide(character.to_string()));
+        }
+        fn preload_scene(
+            &mut self,
+            image: &str,
+            variant: Option<&str>,
+            path: Option<&str>,
+        ) -> impl Future<Output = ()> {
+            self.events.borrow_mut().push(Event::PreloadScene(
+                image.to_string(),
+                variant.map(str::to_string),
+                path.map(str::to_string),
+            ));
+            std::future::ready(())
+        }
+        fn preload_character(
+            &mut self,
+            character: &str,
+            expression: Option<&str>,
+            path: Option<&str>,
+        ) -> impl Future<Output = ()> {
+            self.events.borrow_mut().push(Event::PreloadCharacter(
+                character.to_string(),
+                expression.map(str::to_string),
+                path.map(str::to_string),
+            ));
+            std::future::ready(())
         }
         fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize> {
             std::future::ready({
@@ -783,5 +829,39 @@ mod tests {
         let mut game = Game::new();
         assert_eq!(game.take_save_request(), None);
         assert_eq!(game.take_load_request(), None);
+    }
+
+    #[test]
+    fn preload_scene_reaches_the_renderer() {
+        let (mut game, events) = record(&[]);
+        block_on(game.preload_scene("street", Some("night")));
+        assert!(events.borrow().contains(&Event::PreloadScene(
+            "street".to_string(),
+            Some("night".to_string()),
+            None
+        )));
+    }
+
+    #[test]
+    fn preload_scene_resolves_image_definitions() {
+        let (mut game, events) = record(&[]);
+        game.define_image("street night", "art/street.png");
+        block_on(game.preload_scene("street", Some("night")));
+        assert!(events.borrow().contains(&Event::PreloadScene(
+            "street".to_string(),
+            Some("night".to_string()),
+            Some("art/street.png".to_string())
+        )));
+    }
+
+    #[test]
+    fn preload_character_reaches_the_renderer() {
+        let (mut game, events) = record(&[]);
+        block_on(game.preload_character("mei", Some("happy")));
+        assert!(events.borrow().contains(&Event::PreloadCharacter(
+            "mei".to_string(),
+            Some("happy".to_string()),
+            None
+        )));
     }
 }

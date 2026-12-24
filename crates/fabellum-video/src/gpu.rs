@@ -17,6 +17,7 @@ use crate::backdrop::scene_color;
 use crate::font::FONT_BYTES;
 use crate::overlay::Overlay;
 use crate::transition::{Transition, TransitionState, play_transition, resolve_transition};
+use std::future::Future;
 
 mod draw;
 mod wait;
@@ -247,6 +248,34 @@ impl Renderer for Gpu {
 
     async fn set_style(&mut self, style: &Style) {
         self.style.clone_from(style);
+    }
+
+    fn preload_scene(
+        &mut self,
+        image: &str,
+        variant: Option<&str>,
+        path: Option<&str>,
+    ) -> impl Future<Output = ()> {
+        let candidates = match path {
+            Some(path) => vec![path.to_string()],
+            None => scene_candidates(image, variant),
+        };
+        self.textures.preload(&candidates);
+        std::future::ready(())
+    }
+
+    fn preload_character(
+        &mut self,
+        character: &str,
+        expression: Option<&str>,
+        path: Option<&str>,
+    ) -> impl Future<Output = ()> {
+        let candidates = match path {
+            Some(path) => vec![path.to_string()],
+            None => character_candidates(character, expression),
+        };
+        self.textures.preload(&candidates);
+        std::future::ready(())
     }
 
     fn take_save_request(&mut self) -> Option<String> {

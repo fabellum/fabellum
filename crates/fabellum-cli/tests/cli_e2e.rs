@@ -679,6 +679,56 @@ fn a_graphics_game_loads_real_assets() {
 }
 
 #[test]
+fn a_graphics_game_preloads_assets_in_the_background() {
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-preload");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n\
+         \x20   preload scene street\n\
+         \x20   preload character mei happy\n\
+         \x20   scene street\n\
+         \x20   show mei happy\n\
+         \x20   narrator \"Hello, night.\"\n\
+         \x20   narrator \"One more line.\"\n",
+    )
+    .expect("write story");
+    write_png(
+        &dir.join("demo/assets/scenes/street.png"),
+        64,
+        64,
+        [30, 34, 66],
+    );
+    write_png(
+        &dir.join("demo/assets/characters/mei_happy.png"),
+        32,
+        32,
+        [200, 120, 120],
+    );
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(
+        played.contains("preloaded assets/scenes/street.png"),
+        "the preloaded backdrop was not picked up: {played}"
+    );
+    assert!(
+        played.contains("preloaded assets/characters/mei_happy.png"),
+        "the preloaded sprite was not picked up: {played}"
+    );
+}
+
+#[test]
 fn a_graphics_game_loads_real_audio() {
     // Fixed directory on purpose: the macroquad build cache under .fabellum
     // survives across test runs so later runs stay incremental.

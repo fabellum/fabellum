@@ -35,6 +35,7 @@ pub enum Token {
     Voice,
     Save,
     Load,
+    Preload,
     // Literal keywords.
     True,
     False,
@@ -123,6 +124,7 @@ pub(super) fn keyword(word: &str) -> Option<Token> {
         "voice" => Some(Token::Voice),
         "save" => Some(Token::Save),
         "load" => Some(Token::Load),
+        "preload" => Some(Token::Preload),
         "and" => Some(Token::And),
         "or" => Some(Token::Or),
         "not" => Some(Token::Not),

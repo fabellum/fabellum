@@ -25,6 +25,18 @@ pub enum Statement {
     },
     /// `hide character`.
     Hide { character: String },
+    /// `preload scene <image> [at <variant>]` — warms the asset cache in the
+    /// background (spec §4.3d).
+    PreloadScene {
+        name: String,
+        variant: Option<String>,
+    },
+    /// `preload character <character> [<expression>]` — warms the asset cache
+    /// in the background (spec §4.3d).
+    PreloadCharacter {
+        name: String,
+        expression: Option<String>,
+    },
     /// `image name [words...] = "path"` — an image definition registered at
     /// startup; only valid at the top level.
     Image { name: String, path: String },
