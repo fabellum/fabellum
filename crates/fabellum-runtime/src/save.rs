@@ -10,11 +10,13 @@
 //! Loading restores the variables and the checkpoint, then jumps back to the
 //! label's top (saves are label-granular: transpiled code keeps no
 //! instruction pointer). Slots live in `saves/<slot>.json` under the game's
-//! working directory.
+//! working directory, stamped with `saved_at` (Unix seconds) and paired with
+//! an optional `saves/<slot>.png` thumbnail of the frame at save time.
 
 use std::cmp::Ordering;
 use std::fs;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -52,20 +54,24 @@ pub struct SaveState {
 }
 
 /// Writes checkpoint `slot`: captures the variables through `capture` and
-/// stores them together with `label` and the display `checkpoint`.
+/// stores them together with `label`, the display `checkpoint`, and a
+/// `saved_at` timestamp. `thumbnail` (PNG bytes) lands beside the slot as
+/// `saves/<slot>.png` for the overlay's pictures.
 ///
 /// Failures (unwritable slot, full disk) warn on stderr and leave the story
-/// running.
+/// running; a thumbnail that will not write never sinks the save itself.
 pub fn write(
     label: &str,
     slot: &str,
     checkpoint: &Checkpoint,
     capture: impl FnOnce(&mut Map<String, Value>),
+    thumbnail: Option<Vec<u8>>,
 ) {
     let mut variables = Map::new();
     capture(&mut variables);
     let save = serde_json::json!({
         "label": label,
+        "saved_at": now_secs(),
         "checkpoint": checkpoint,
         "variables": variables,
     });
@@ -86,6 +92,11 @@ pub fn write(
     if let Err(error) = fs::write(&path, text) {
         eprintln!("fabellum: cannot save {slot}: {error}");
     } else {
+        if let Some(bytes) = thumbnail
+            && let Err(error) = fs::write(thumbnail_path(slot), bytes)
+        {
+            eprintln!("fabellum: cannot save thumbnail for {slot}: {error}");
+        }
         eprintln!("fabellum: saved {slot}");
     }
 }
@@ -142,13 +153,19 @@ pub fn has(slot: &str) -> bool {
         .is_ok_and(|parsed| parsed.get("label").and_then(Value::as_str).is_some())
 }
 
-/// One listed checkpoint: the slot's name and the label it resumes at.
+/// One listed checkpoint: the slot's name, the label it resumes at, when it
+/// was written, and its thumbnail file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotMeta {
     /// The slot name (the file stem under `saves/`).
     pub slot: String,
     /// The label the checkpoint resumes at.
     pub label: String,
+    /// When the save was written (Unix seconds); `None` for saves written
+    /// before stamps existed.
+    pub saved_at: Option<u64>,
+    /// Path to the thumbnail PNG beside the slot; `None` when absent.
+    pub thumbnail: Option<String>,
 }
 
 /// Lists the checkpoints on disk: every readable `saves/*.json` with a label,
@@ -180,9 +197,14 @@ pub fn slots() -> Vec<SlotMeta> {
         let Some(label) = parsed.get("label").and_then(Value::as_str) else {
             continue;
         };
+        let saved_at = parsed.get("saved_at").and_then(Value::as_u64);
+        let thumb = thumbnail_path(&stem.to_string_lossy());
+        let thumbnail = thumb.exists().then(|| thumb.to_string_lossy().to_string());
         listed.push(SlotMeta {
             slot: stem.to_string_lossy().to_string(),
             label: label.to_string(),
+            saved_at,
+            thumbnail,
         });
     }
     listed.sort_by(
@@ -199,6 +221,18 @@ pub fn slots() -> Vec<SlotMeta> {
 /// `saves/<slot>.json` under the working directory.
 fn slot_path(slot: &str) -> PathBuf {
     PathBuf::from("saves").join(format!("{}.json", safe_name(slot)))
+}
+
+/// `saves/<slot>.png` under the working directory: the save's thumbnail.
+fn thumbnail_path(slot: &str) -> PathBuf {
+    PathBuf::from("saves").join(format!("{}.png", safe_name(slot)))
+}
+
+/// Seconds since the Unix epoch; 0 when the clock predates 1970.
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// Maps a slot name to a filename-safe stem: anything outside
@@ -227,16 +261,23 @@ mod tests {
     /// Tests share the crate's working directory, so slots stay unique.
     fn cleanup(slot: &str) {
         let _ = fs::remove_file(format!("saves/{slot}.json"));
+        let _ = fs::remove_file(format!("saves/{slot}.png"));
     }
 
     #[test]
     fn round_trips_label_and_every_variable_type() {
-        write("start", "unit-round-trip", &Checkpoint::default(), |vars| {
-            vars.insert("trust".into(), Value::from(5));
-            vars.insert("rate".into(), Value::from(1.5));
-            vars.insert("ready".into(), Value::from(true));
-            vars.insert("title".into(), Value::from("Act I"));
-        });
+        write(
+            "start",
+            "unit-round-trip",
+            &Checkpoint::default(),
+            |vars| {
+                vars.insert("trust".into(), Value::from(5));
+                vars.insert("rate".into(), Value::from(1.5));
+                vars.insert("ready".into(), Value::from(true));
+                vars.insert("title".into(), Value::from("Act I"));
+            },
+            None,
+        );
         let mut seen = Map::new();
         let state = read("unit-round-trip", |vars| {
             for key in ["trust", "rate", "ready", "title"] {
@@ -260,7 +301,7 @@ mod tests {
             scene: Some(("street".to_string(), Some("night".to_string()))),
             sprites: vec![("mei".to_string(), Some("happy".to_string()))],
         };
-        write("mid", "unit-checkpoint", &checkpoint, |_| {});
+        write("mid", "unit-checkpoint", &checkpoint, |_| {}, None);
         let state = read("unit-checkpoint", |_| {}).expect("checkpoint exists");
         assert_eq!(state.label, "mid");
         assert_eq!(state.checkpoint, checkpoint);
@@ -284,7 +325,7 @@ mod tests {
     #[test]
     fn has_reports_whether_a_slot_loads() {
         assert!(!has("unit-has-missing"));
-        write("mid", "unit-has", &Checkpoint::default(), |_| {});
+        write("mid", "unit-has", &Checkpoint::default(), |_| {}, None);
         assert!(has("unit-has"));
         cleanup("unit-has");
         fs::create_dir_all("saves").expect("saves dir");
@@ -310,9 +351,15 @@ mod tests {
 
     #[test]
     fn slot_names_become_safe_filenames() {
-        write("mid", "unit/weird:slot", &Checkpoint::default(), |vars| {
-            vars.insert("x".into(), Value::from(1));
-        });
+        write(
+            "mid",
+            "unit/weird:slot",
+            &Checkpoint::default(),
+            |vars| {
+                vars.insert("x".into(), Value::from(1));
+            },
+            None,
+        );
         let path = Path::new("saves/unit_weird_slot.json");
         assert!(path.exists(), "checkpoint lands at {}", path.display());
         let state = read("unit/weird:slot", |_| {}).expect("round trip");
@@ -322,9 +369,9 @@ mod tests {
 
     #[test]
     fn slots_list_valid_checkpoints_sorted_numerically() {
-        write("act1", "1", &Checkpoint::default(), |_| {});
-        write("act2", "2", &Checkpoint::default(), |_| {});
-        write("act10", "10", &Checkpoint::default(), |_| {});
+        write("act1", "1", &Checkpoint::default(), |_| {}, None);
+        write("act2", "2", &Checkpoint::default(), |_| {}, None);
+        write("act10", "10", &Checkpoint::default(), |_| {}, None);
         fs::create_dir_all("saves").expect("saves dir");
         fs::write("saves/bad.json", "{ not json").expect("write junk");
         fs::write("saves/note.txt", "not a save").expect("write note");
@@ -345,5 +392,83 @@ mod tests {
             cleanup(slot);
         }
         let _ = fs::remove_file("saves/note.txt");
+    }
+
+    #[test]
+    fn write_stamps_the_save_with_the_current_time() {
+        write("start", "unit-stamp", &Checkpoint::default(), |_| {}, None);
+        let text = fs::read_to_string("saves/unit-stamp.json").expect("save exists");
+        let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
+        let stamp = parsed
+            .get("saved_at")
+            .and_then(Value::as_u64)
+            .expect("saved_at stamp");
+        // Somewhere between 2024-01-01 and 2100-01-01: a real clock reading.
+        assert!(stamp > 1_704_067_200, "stamp looks unset: {stamp}");
+        assert!(stamp < 4_102_444_800, "stamp is far future: {stamp}");
+        cleanup("unit-stamp");
+    }
+
+    #[test]
+    fn write_stores_the_thumbnail_beside_the_slot() {
+        let pixels = vec![7u8; 16];
+        write(
+            "start",
+            "unit-thumb",
+            &Checkpoint::default(),
+            |_| {},
+            Some(pixels.clone()),
+        );
+        let bytes = fs::read("saves/unit-thumb.png").expect("thumbnail exists");
+        assert_eq!(bytes, pixels);
+        cleanup("unit-thumb");
+    }
+
+    #[test]
+    fn write_without_a_thumbnail_leaves_no_picture() {
+        write(
+            "start",
+            "unit-nothumb",
+            &Checkpoint::default(),
+            |_| {},
+            None,
+        );
+        assert!(!Path::new("saves/unit-nothumb.png").exists());
+        cleanup("unit-nothumb");
+    }
+
+    #[test]
+    fn slots_report_the_stamp_and_thumbnail() {
+        write(
+            "act1",
+            "unit-meta",
+            &Checkpoint::default(),
+            |_| {},
+            Some(vec![7u8; 16]),
+        );
+        let meta = slots()
+            .into_iter()
+            .find(|meta| meta.slot == "unit-meta")
+            .expect("slot listed");
+        assert!(meta.saved_at.is_some(), "stamp missing");
+        assert_eq!(meta.thumbnail.as_deref(), Some("saves/unit-meta.png"));
+        cleanup("unit-meta");
+    }
+
+    #[test]
+    fn legacy_saves_list_without_stamp_or_thumbnail() {
+        fs::create_dir_all("saves").expect("saves dir");
+        fs::write(
+            "saves/unit-legacy-list.json",
+            r#"{"label": "mid", "variables": {}}"#,
+        )
+        .expect("write legacy save");
+        let meta = slots()
+            .into_iter()
+            .find(|meta| meta.slot == "unit-legacy-list")
+            .expect("legacy save listed");
+        assert_eq!(meta.saved_at, None);
+        assert_eq!(meta.thumbnail, None);
+        cleanup("unit-legacy-list");
     }
 }

@@ -410,9 +410,14 @@ label start:
 ```
 
 Checkpoints live in `saves/<slot>.json` under the game directory; slot names are mapped to
-safe filenames. A missing or corrupt slot warns on stderr and lets the story continue — loading
-never crashes a playthrough. Saves written before display state existed still load: their
-checkpoints restore an empty picture, and the next `scene` / `show` / `music` statement repaints.
+safe filenames. Each checkpoint records a `saved_at` timestamp (Unix seconds, UTC) alongside the
+variables and the display state. The GPU backend additionally captures the frame at save time and
+stores it as a PNG thumbnail in `saves/<slot>.png`. A missing or corrupt slot warns on stderr and
+lets the story continue — loading never crashes a playthrough.
+
+Older saves still load: checkpoints written before display state existed restore an empty picture
+(the next `scene` / `show` / `music` statement repaints), and checkpoints written before
+timestamps and thumbnails existed simply carry neither.
 
 To build a load menu of your own, `has_save("slot")` returns `true` when a usable checkpoint
 exists in the slot:

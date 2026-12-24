@@ -296,6 +296,13 @@ impl<R: Renderer> Game<R> {
         self.renderer.take_load_request()
     }
 
+    /// Grabs the current frame as PNG bytes (the save thumbnail); renderers
+    /// without a window report none.
+    #[must_use]
+    pub fn screenshot(&self) -> Option<Vec<u8>> {
+        self.renderer.screenshot()
+    }
+
     async fn commit_scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         self.scene = Some((image.to_string(), variant.map(str::to_string)));
         if let Some(path) = self.resolve_image(image, variant) {
@@ -430,6 +437,7 @@ mod tests {
         picks: std::collections::VecDeque<usize>,
         save_requests: std::collections::VecDeque<String>,
         load_requests: std::collections::VecDeque<String>,
+        screenshot: Option<Vec<u8>>,
     }
 
     impl Renderer for Recorder {
@@ -552,6 +560,9 @@ mod tests {
         fn take_load_request(&mut self) -> Option<String> {
             self.load_requests.pop_front()
         }
+        fn screenshot(&self) -> Option<Vec<u8>> {
+            self.screenshot.clone()
+        }
     }
 
     fn record(picks: &[usize]) -> (Game<Recorder>, Rc<RefCell<Vec<Event>>>) {
@@ -561,6 +572,7 @@ mod tests {
             picks: picks.to_vec().into(),
             save_requests: std::collections::VecDeque::new(),
             load_requests: std::collections::VecDeque::new(),
+            screenshot: None,
         };
         (Game::with_renderer(recorder), events)
     }
@@ -1025,11 +1037,13 @@ mod tests {
             picks: std::collections::VecDeque::new(),
             save_requests: vec!["1".to_string()].into(),
             load_requests: vec!["2".to_string()].into(),
+            screenshot: Some(vec![1, 2, 3]),
         });
         assert_eq!(game.take_save_request(), Some("1".to_string()));
         assert_eq!(game.take_save_request(), None);
         assert_eq!(game.take_load_request(), Some("2".to_string()));
         assert_eq!(game.take_load_request(), None);
+        assert_eq!(game.screenshot(), Some(vec![1, 2, 3]));
     }
 
     #[test]
@@ -1037,6 +1051,7 @@ mod tests {
         let mut game = Game::new();
         assert_eq!(game.take_save_request(), None);
         assert_eq!(game.take_load_request(), None);
+        assert_eq!(game.screenshot(), None);
     }
 
     #[test]

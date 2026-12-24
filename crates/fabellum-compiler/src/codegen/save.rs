@@ -20,7 +20,7 @@ pub(super) fn generate_save(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) 
         rust_string(ctx.label),
         rust_string(slot)
     );
-    emit_capture(out, pad, ctx, &header, ");");
+    emit_capture(out, pad, ctx, &header, ", game.screenshot());");
 }
 
 /// Emits the checkpoint read for `load "slot"`: restore the variables and the
@@ -54,7 +54,7 @@ pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
         "{inner}fabellum_runtime::save::write({}, &slot, &game.snapshot(), ",
         rust_string(ctx.label)
     );
-    emit_capture(out, &inner, ctx, &header, ");");
+    emit_capture(out, &inner, ctx, &header, ", game.screenshot());");
     line(out, &format!("{pad}}}"));
     line(
         out,
@@ -74,7 +74,8 @@ pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
 
 /// Emits `header` plus the capture closure (`|vars| { inserts }`, or
 /// `|_vars| {}` when the program has no variables) and `tail`, which closes
-/// the call: `);` for a statement, `) {` for an `if let` header.
+/// the call: `, game.screenshot());` for a statement, `) {` for an `if let`
+/// header.
 fn emit_capture(out: &mut String, pad: &str, ctx: &Ctx, header: &str, tail: &str) {
     if ctx.vars.is_empty() {
         line(out, &format!("{header}|_vars| {{}}{tail}"));

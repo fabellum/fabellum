@@ -34,10 +34,16 @@
 //! a scripted click-through of the save/load overlay (main screen, save
 //! screen, load screen, closed) and then request that slot, so the story
 //! jumps to the checkpoint the slot holds.
+//!
+//! Setting `FBL_SMOKE_SAVE` to a slot name makes the first dialogue wait
+//! request that slot instead: the generated overlay check writes the
+//! checkpoint — with its timestamp and screenshot thumbnail — so tests can
+//! assert a real save lands on disk.
 
 mod assets;
 mod audio;
 mod backdrop;
+mod capture;
 mod font;
 mod gpu;
 mod layout;

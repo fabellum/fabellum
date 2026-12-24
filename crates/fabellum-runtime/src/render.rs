@@ -114,6 +114,12 @@ pub trait Renderer {
     fn take_load_request(&mut self) -> Option<String> {
         None
     }
+    /// Grabs the current frame as PNG bytes for a save thumbnail; renderers
+    /// without a window report none (default).
+    #[must_use]
+    fn screenshot(&self) -> Option<Vec<u8>> {
+        None
+    }
     /// Starts looping background music at `track`; renderers without audio
     /// ignore it (default no-op).
     fn play_music(&mut self, _track: &str) -> impl Future<Output = ()> {

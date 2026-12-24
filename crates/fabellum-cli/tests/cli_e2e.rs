@@ -1029,6 +1029,49 @@ fn the_save_overlay_loads_a_slot_and_warns_when_missing() {
 }
 
 #[test]
+fn a_smoke_save_writes_the_slot_and_its_thumbnail() {
+    skip_without_display!();
+    // Fixed directory for the incremental macroquad build; stale saves from
+    // earlier runs are removed so the assertions see only this run's output.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-savesmoke");
+    std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    \
+         let trust = 0\n    \
+         narrator \"One.\"\n    \
+         return\n",
+    )
+    .expect("write story");
+    for stale in ["1.json", "1.png"] {
+        let _ = std::fs::remove_file(dir.join("demo/saves").join(stale));
+    }
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    // `FBL_SMOKE_SAVE` requests slot 1 on the first wait: the generated
+    // overlay check must write the checkpoint, its timestamp, and the
+    // thumbnail of the saved frame.
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_SAVE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(played.contains("fabellum: saved 1"), "{played}");
+    let json = std::fs::read_to_string(dir.join("demo/saves/1.json")).expect("read save");
+    assert!(json.contains("\"saved_at\""), "{json}");
+    let png = std::fs::read(dir.join("demo/saves/1.png")).expect("read thumbnail");
+    assert!(
+        png.starts_with(&[0x89, b'P', b'N', b'G']),
+        "the thumbnail is not a PNG: {png:?}"
+    );
+}
+
+#[test]
 fn achievements_persist_across_runs() {
     let scratch = Scratch::new("achievements");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

@@ -329,7 +329,7 @@ struct Story {}
 async fn start<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
     game.narrator("Hi.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {}, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
@@ -391,7 +391,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     game.scene("room").at("dusk").with("fade").play().await;
     game.narrator("Wake up.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {}, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
@@ -403,7 +403,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     game.show("mei", Some("neutral"), None).await;
     game.say("mei", "Hello.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {}, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
@@ -419,7 +419,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     }
     game.narrator("We talked.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {}, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
@@ -433,7 +433,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
 async fn greet<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
     game.say("mei", "Hi there.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("greet", &slot, &game.snapshot(), |_vars| {});
+        fabellum_runtime::save::write("greet", &slot, &game.snapshot(), |_vars| {}, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
@@ -448,7 +448,7 @@ async fn greet<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
 async fn end<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
     game.narrator("The end.").await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("end", &slot, &game.snapshot(), |_vars| {});
+        fabellum_runtime::save::write("end", &slot, &game.snapshot(), |_vars| {}, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
@@ -549,13 +549,33 @@ fn main() {
         let source = generate_source("label start:\n    save \"auto\"\n    load \"auto\"\n");
         assert!(
             source.contains(
-                "fabellum_runtime::save::write(\"start\", \"auto\", &game.snapshot(), |_vars| {});"
+                "fabellum_runtime::save::write(\"start\", \"auto\", &game.snapshot(), |_vars| {}, game.screenshot());"
             ),
             "{source}"
         );
         assert!(
             source.contains("fabellum_runtime::save::read(\"auto\", |_vars| {}) {"),
             "{source}"
+        );
+    }
+
+    #[test]
+    fn save_emission_passes_the_screenshot() {
+        let source = generate_source("label start:\n    let trust = 0\n    save \"s1\"\n");
+        assert!(
+            source.contains(
+                "    fabellum_runtime::save::write(\"start\", \"s1\", &game.snapshot(), |vars| {\n        \
+                 vars.insert(\"trust\".into(), story.trust.into());\n    }, game.screenshot());"
+            ),
+            "{source}"
+        );
+        let overlay = generate_source("label start:\n    narrator \"Hi.\"\n");
+        assert!(
+            overlay.contains(
+                "fabellum_runtime::save::write(\"start\", &slot, &game.snapshot(), |_vars| {}, \
+                 game.screenshot());"
+            ),
+            "{overlay}"
         );
     }
 
@@ -578,7 +598,7 @@ fn main() {
         assert!(
             source.contains(
                 "    if let Some(slot) = game.take_save_request() {\n        \
-                 fabellum_runtime::save::write(\"start\", &slot, &game.snapshot(), |_vars| {});\n    }"
+                 fabellum_runtime::save::write(\"start\", &slot, &game.snapshot(), |_vars| {}, game.screenshot());\n    }"
             ),
             "{source}"
         );
@@ -620,7 +640,7 @@ fn main() {
         assert!(
             source.contains(
                 "        fabellum_runtime::save::write(\"start\", &slot, &game.snapshot(), |vars| {\n            \
-                 vars.insert(\"trust\".into(), story.trust.into());\n        });"
+                 vars.insert(\"trust\".into(), story.trust.into());\n        }, game.screenshot());"
             ),
             "{source}"
         );
@@ -646,7 +666,7 @@ fn main() {
         assert!(
             source.contains(
                 ".await;\n    if let Some(slot) = game.take_save_request() {\n        \
-                 fabellum_runtime::save::write(\"start\", &slot, &game.snapshot(), |_vars| {});\n    }\n    \
+                 fabellum_runtime::save::write(\"start\", &slot, &game.snapshot(), |_vars| {}, game.screenshot());\n    }\n    \
                  if let Some(slot) = game.take_load_request() {\n        \
                  if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {\n            \
                  game.restore(state.checkpoint).await;\n            game.jump(&state.label);\n            return;\n        }\n    }\n    match fbl_choice {"
@@ -772,7 +792,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
         fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
             vars.insert("trust".into(), story.trust.into());
             vars.insert("title".into(), story.title.into());
-        });
+        }, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |vars| {
@@ -897,7 +917,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     if let Some(slot) = game.take_save_request() {
         fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
             vars.insert("trust".into(), story.trust.into());
-        });
+        }, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |vars| {
@@ -968,7 +988,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
         if let Some(slot) = game.take_save_request() {
             fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
                 vars.insert("trust".into(), story.trust.into());
-            });
+            }, game.screenshot());
         }
         if let Some(slot) = game.take_load_request() {
             if let Some(state) = fabellum_runtime::save::read(&slot, |vars| {
@@ -986,7 +1006,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
         if let Some(slot) = game.take_save_request() {
             fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
                 vars.insert("trust".into(), story.trust.into());
-            });
+            }, game.screenshot());
         }
         if let Some(slot) = game.take_load_request() {
             if let Some(state) = fabellum_runtime::save::read(&slot, |vars| {
@@ -1058,7 +1078,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
         if let Some(slot) = game.take_save_request() {
             fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
                 vars.insert("trust".into(), story.trust.into());
-            });
+            }, game.screenshot());
         }
         if let Some(slot) = game.take_load_request() {
             if let Some(state) = fabellum_runtime::save::read(&slot, |vars| {
@@ -1077,7 +1097,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     if let Some(slot) = game.take_save_request() {
         fabellum_runtime::save::write("start", &slot, &game.snapshot(), |vars| {
             vars.insert("trust".into(), story.trust.into());
-        });
+        }, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |vars| {
@@ -1144,7 +1164,7 @@ struct Story {}
 async fn start<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
     let fbl_choice = game.menu(&["Open the door.", "Walk away."]).await;
     if let Some(slot) = game.take_save_request() {
-        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
+        fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {}, game.screenshot());
     }
     if let Some(slot) = game.take_load_request() {
         if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {
@@ -1161,7 +1181,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
         _ => {
             game.narrator("You leave.").await;
             if let Some(slot) = game.take_save_request() {
-                fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {});
+                fabellum_runtime::save::write("start", &slot, &game.snapshot(), |_vars| {}, game.screenshot());
             }
             if let Some(slot) = game.take_load_request() {
                 if let Some(state) = fabellum_runtime::save::read(&slot, |_vars| {}) {

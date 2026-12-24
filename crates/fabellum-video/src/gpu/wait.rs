@@ -37,10 +37,16 @@ impl Gpu {
     /// Esc opens the save/load overlay. In smoke mode (`FBL_SMOKE_LOAD=<slot>`),
     /// the first wait draws a scripted click-through of every overlay screen,
     /// then requests the load, so the story jumps to the slot's checkpoint.
+    /// `FBL_SMOKE_SAVE=<slot>` requests a save of that slot instead, so the
+    /// generated overlay check writes the checkpoint and its thumbnail.
     pub(super) async fn wait_advance(&mut self) {
         if let Some(slot) = self.smoke_load.take() {
             self.smoke_overlay_cycle().await;
             self.load_request = Some(slot);
+            return;
+        }
+        if let Some(slot) = self.smoke_save.take() {
+            self.save_request = Some(slot);
             return;
         }
         loop {

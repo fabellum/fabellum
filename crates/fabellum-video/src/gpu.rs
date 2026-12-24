@@ -49,6 +49,7 @@ pub struct Gpu {
     save_request: Option<String>,
     load_request: Option<String>,
     smoke_load: Option<String>,
+    smoke_save: Option<String>,
     transition: Option<TransitionState>,
     frames: u64,
     autoclose: bool,
@@ -82,6 +83,9 @@ impl Gpu {
             save_request: None,
             load_request: None,
             smoke_load: std::env::var("FBL_SMOKE_LOAD")
+                .ok()
+                .filter(|slot| !slot.is_empty()),
+            smoke_save: std::env::var("FBL_SMOKE_SAVE")
                 .ok()
                 .filter(|slot| !slot.is_empty()),
             transition: None,
@@ -294,6 +298,15 @@ impl Renderer for Gpu {
 
     fn take_load_request(&mut self) -> Option<String> {
         self.load_request.take()
+    }
+
+    fn screenshot(&self) -> Option<Vec<u8>> {
+        let image = macroquad::texture::get_screen_data();
+        crate::capture::encode_png(
+            &image.bytes,
+            u32::from(image.width),
+            u32::from(image.height),
+        )
     }
 }
 

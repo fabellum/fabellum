@@ -383,6 +383,7 @@ dependencies = [
  "fabellum-runtime",
  "fontdue",
  "macroquad",
+ "png 0.18.1",
 ]
 
 [[package]]

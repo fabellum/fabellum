@@ -218,6 +218,8 @@ mod tests {
         SlotMeta {
             slot: slot.to_string(),
             label: label.to_string(),
+            saved_at: None,
+            thumbnail: None,
         }
     }
 
