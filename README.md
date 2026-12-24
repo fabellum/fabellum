@@ -27,7 +27,7 @@ runtime, no "please download 200 MB before you can play". The game is a binary t
 
 ```bash
 # From a checkout of this repository:
-cargo install --path engine/crates/fabellum-cli
+cargo install --path crates/fabellum-cli
 fabellum new hello
 fabellum run hello             # transpile, compile, and play
 ```
@@ -75,6 +75,28 @@ achievements — is a library call away.
 
 We're not trying to be a general-purpose engine. Fabellum does one thing — visual novels
 and narrative games — and does it fast.
+
+## Development
+
+The engine is developed test-first. Every commit passes the same three checks
+the CI pipeline runs:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets
+cargo test --workspace
+```
+
+To run them automatically before every commit, install the pre-commit hook
+once per checkout:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Note: the windowed graphics e2e tests need a display server. On headless
+machines (like CI runners) they skip themselves; everything else runs
+everywhere.
 
 ## Licensing
 

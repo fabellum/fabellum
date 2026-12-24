@@ -48,6 +48,27 @@ fn stdout_text(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+/// Windowed games need a display server. Headless CI (Linux without X11 or
+/// Wayland) skips the graphics-launch tests instead of failing at window
+/// creation; the rest of the suite — compiler, runtime, terminal playback —
+/// still runs everywhere.
+fn graphics_can_launch() -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
+}
+
+/// Guard for every test that launches a windowed game binary.
+macro_rules! skip_without_display {
+    () => {
+        if !graphics_can_launch() {
+            eprintln!("skipping: headless environment, no display for windowed games");
+            return;
+        }
+    };
+}
+
 /// Writes a solid-color RGB PNG; e2e fixtures need real image files to prove
 /// the game loads actual art instead of placeholders.
 fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) {
@@ -531,6 +552,7 @@ fn a_story_with_styles_runs_in_the_terminal() {
 
 #[test]
 fn a_story_with_styles_builds_in_graphics_mode() {
+    skip_without_display!();
     // Fixed directory on purpose: the macroquad build cache under .fabellum
     // survives across test runs so later runs stay incremental.
     let dir = std::env::temp_dir().join("fbl-e2e-graphics-style");
@@ -642,6 +664,7 @@ fn version_and_help_succeed() {
 
 #[test]
 fn graphics_build_produces_a_playable_game() {
+    skip_without_display!();
     // Fixed directory on purpose: no pid suffix and no cleanup, so the
     // macroquad build cache under .fabellum survives across test runs and
     // later runs stay incremental.
@@ -665,6 +688,7 @@ fn graphics_build_produces_a_playable_game() {
 
 #[test]
 fn a_graphics_game_loads_real_assets() {
+    skip_without_display!();
     // Fixed directory on purpose: the macroquad build cache under .fabellum
     // survives across test runs so later runs stay incremental.
     let dir = std::env::temp_dir().join("fbl-e2e-graphics-assets");
@@ -699,6 +723,7 @@ fn a_graphics_game_loads_real_assets() {
 
 #[test]
 fn a_graphics_game_preloads_assets_in_the_background() {
+    skip_without_display!();
     // Fixed directory on purpose: the macroquad build cache under .fabellum
     // survives across test runs so later runs stay incremental.
     let dir = std::env::temp_dir().join("fbl-e2e-graphics-preload");
@@ -749,6 +774,7 @@ fn a_graphics_game_preloads_assets_in_the_background() {
 
 #[test]
 fn a_graphics_game_loads_real_audio() {
+    skip_without_display!();
     // Fixed directory on purpose: the macroquad build cache under .fabellum
     // survives across test runs so later runs stay incremental.
     let dir = std::env::temp_dir().join("fbl-e2e-graphics-audio");
@@ -783,6 +809,7 @@ fn a_graphics_game_loads_real_audio() {
 
 #[test]
 fn a_graphics_game_plays_transitions() {
+    skip_without_display!();
     // Fixed directory on purpose: the macroquad build cache under .fabellum
     // survives across test runs so later runs stay incremental.
     let dir = std::env::temp_dir().join("fbl-e2e-graphics-transitions");
@@ -827,6 +854,7 @@ fn a_graphics_game_plays_transitions() {
 
 #[test]
 fn run_plays_a_graphics_game_from_its_own_directory() {
+    skip_without_display!();
     // `fabellum run` must start the game inside the game directory so the
     // `assets/` convention resolves; smoke mode announces every loaded asset.
     let dir = std::env::temp_dir().join("fbl-e2e-graphics-run");
@@ -858,6 +886,7 @@ fn run_plays_a_graphics_game_from_its_own_directory() {
 
 #[test]
 fn a_graphics_game_loads_defined_images() {
+    skip_without_display!();
     // Fixed directory on purpose: the macroquad build cache under .fabellum
     // survives across test runs so later runs stay incremental.
     let dir = std::env::temp_dir().join("fbl-e2e-graphics-defined");
@@ -897,6 +926,7 @@ fn a_graphics_game_loads_defined_images() {
 
 #[test]
 fn a_graphics_game_applies_transforms() {
+    skip_without_display!();
     // Fixed directory on purpose: the macroquad build cache under .fabellum
     // survives across test runs so later runs stay incremental.
     let dir = std::env::temp_dir().join("fbl-e2e-graphics-transforms");
@@ -936,6 +966,7 @@ fn a_graphics_game_applies_transforms() {
 
 #[test]
 fn the_save_overlay_loads_a_slot_and_warns_when_missing() {
+    skip_without_display!();
     // Fixed directory on purpose: the macroquad build cache under .fabellum
     // survives across test runs so later runs stay incremental. One build,
     // two runs: the slot present, then removed.

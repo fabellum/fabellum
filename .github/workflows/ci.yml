@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+name: CI
+
+on: [push, pull_request]
+
+env:
+  CARGO_TERM_COLOR: always
+
+# One run per branch/PR ref; pushing again cancels the outdated run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: fmt, lint, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Lint
+        # No -D warnings: the forbid lints live in Cargo.toml [lints], and
+        # multiple_crate_versions is a deliberate warn (latest-versions policy
+        # tolerates dep-graph duplicates such as png 0.17 via `image`).
+        run: cargo clippy --workspace --all-targets
+      - name: Test
+        # Windowed graphics e2e tests skip themselves when no display server
+        # is available (see graphics_can_launch in crates/fabellum-cli/tests).
+        run: cargo test --workspace
