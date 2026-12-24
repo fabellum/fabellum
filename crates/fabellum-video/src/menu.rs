@@ -6,9 +6,19 @@
 /// Vertical space each menu row occupies.
 pub(crate) const ROW_HEIGHT: f32 = 60.0;
 
-/// Top y of the menu block: centered, slightly above the middle.
-pub(crate) fn top_of(screen_height: f32) -> f32 {
-    screen_height / 2.0 - 60.0
+/// Top y of a `count`-row block: centered vertically, clamped to the screen
+/// top so oversized lists stay clickable.
+pub(crate) fn band_top(screen_height: f32, count: usize) -> f32 {
+    let centered = screen_height / 2.0 - block_height(count) / 2.0;
+    if centered < 0.0 { 0.0 } else { centered }
+}
+
+fn block_height(count: usize) -> f32 {
+    let mut height = 0.0;
+    for _ in 0..count {
+        height += ROW_HEIGHT;
+    }
+    height
 }
 
 /// Baseline that centers the font's ascent/descent ink band inside a
@@ -17,12 +27,12 @@ pub(crate) fn baseline_in_row(row_top: f32, row_height: f32, ascent: f32, descen
     row_top + row_height / 2.0 + (ascent - descent) / 2.0
 }
 
-/// Row under `y` within a `count`-row menu, or `None` when the click misses.
+/// Row under `y` within a centered `count`-row block, or `None` on a miss.
 ///
 /// Walks down row by row in `f32` space: std has no float→integer
 /// conversion, and subtracting a whole row at a time avoids one anyway.
-pub(crate) fn row_at(y: f32, screen_height: f32, count: usize) -> Option<usize> {
-    let mut rest = y - top_of(screen_height);
+pub(crate) fn row_index_at(y: f32, screen_height: f32, count: usize) -> Option<usize> {
+    let mut rest = y - band_top(screen_height, count);
     if rest < 0.0 || count == 0 {
         return None;
     }
@@ -36,23 +46,39 @@ pub(crate) fn row_at(y: f32, screen_height: f32, count: usize) -> Option<usize> 
 
 #[cfg(test)]
 mod tests {
-    use super::{ROW_HEIGHT, row_at};
+    use super::{ROW_HEIGHT, band_top, row_index_at};
 
-    const SCREEN_H: f32 = 600.0; // rows start at y = 240
+    const SCREEN_H: f32 = 600.0;
+
+    #[test]
+    fn the_band_centers_any_row_count() {
+        // Two rows (the old menu shape) start at 240; three at 210; one at 270.
+        assert_eq!(band_top(SCREEN_H, 2), 240.0);
+        assert_eq!(band_top(SCREEN_H, 3), 210.0);
+        assert_eq!(band_top(SCREEN_H, 1), 270.0);
+        assert_eq!(band_top(SCREEN_H, 0), 300.0);
+    }
+
+    #[test]
+    fn an_oversized_band_clamps_to_the_top() {
+        // Twelve rows would start at -60; clamping keeps them on screen.
+        assert_eq!(band_top(SCREEN_H, 12), 0.0);
+    }
 
     #[test]
     fn clicks_map_to_rows() {
-        assert_eq!(row_at(240.0, SCREEN_H, 3), Some(0));
-        assert_eq!(row_at(299.0, SCREEN_H, 3), Some(0));
-        assert_eq!(row_at(300.0, SCREEN_H, 3), Some(1));
-        assert_eq!(row_at(419.0, SCREEN_H, 3), Some(2));
+        // Three rows start at 210: row 0 spans 210..270, and so on.
+        assert_eq!(row_index_at(210.0, SCREEN_H, 3), Some(0));
+        assert_eq!(row_index_at(269.0, SCREEN_H, 3), Some(0));
+        assert_eq!(row_index_at(270.0, SCREEN_H, 3), Some(1));
+        assert_eq!(row_index_at(389.0, SCREEN_H, 3), Some(2));
     }
 
     #[test]
     fn clicks_above_beside_or_past_the_menu_miss() {
-        assert_eq!(row_at(100.0, SCREEN_H, 3), None);
-        assert_eq!(row_at(420.0, SCREEN_H, 3), None);
-        assert_eq!(row_at(300.0, SCREEN_H, 0), None);
+        assert_eq!(row_index_at(100.0, SCREEN_H, 3), None);
+        assert_eq!(row_index_at(390.0, SCREEN_H, 3), None);
+        assert_eq!(row_index_at(300.0, SCREEN_H, 0), None);
     }
 
     #[test]

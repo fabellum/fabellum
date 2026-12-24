@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Frame waits for the GPU backend: advancing dialogue, picking menu rows,
+//! and driving the save/load overlay, including the scripted smoke cycle.
+
+use macroquad::input::{
+    KeyCode, MouseButton, is_key_pressed, is_mouse_button_pressed, mouse_position,
+};
+use macroquad::window::{next_frame, screen_height};
+
+use crate::menu::row_index_at;
+use crate::overlay::{Action, Input, Nav, Overlay};
+
+use super::Gpu;
+
+/// Longest a smoke-mode wait draws before the run gives up with exit code 1.
+const SMOKE_FRAME_CAP: u64 = 600;
+
+/// Frames each scripted smoke phase draws.
+const SMOKE_PHASE_FRAMES: u64 = 10;
+
+const NUMBER_CODES: [KeyCode; 9] = [
+    KeyCode::Key1,
+    KeyCode::Key2,
+    KeyCode::Key3,
+    KeyCode::Key4,
+    KeyCode::Key5,
+    KeyCode::Key6,
+    KeyCode::Key7,
+    KeyCode::Key8,
+    KeyCode::Key9,
+];
+
+impl Gpu {
+    /// Renders frames until the player clicks, presses Space, or Enter;
+    /// Esc opens the save/load overlay. In smoke mode (`FBL_SMOKE_LOAD=<slot>`),
+    /// the first wait draws a scripted click-through of every overlay screen,
+    /// then requests the load, so the story jumps to the slot's checkpoint.
+    pub(super) async fn wait_advance(&mut self) {
+        if let Some(slot) = self.smoke_load.take() {
+            self.smoke_overlay_cycle().await;
+            self.load_request = Some(slot);
+            return;
+        }
+        loop {
+            self.draw();
+            next_frame().await;
+            self.frames += 1;
+            if self.autoclose {
+                if self.frames.is_multiple_of(20) {
+                    self.frames = 0;
+                    return;
+                }
+                if self.frames > SMOKE_FRAME_CAP {
+                    std::process::exit(1);
+                }
+                continue;
+            }
+            if self.overlay.is_some() {
+                if self.step_overlay() {
+                    self.frames = 0;
+                    return;
+                }
+                continue;
+            }
+            if is_key_pressed(KeyCode::Escape) {
+                self.overlay = Some(Overlay::new(&fabellum_runtime::save::slots()));
+                continue;
+            }
+            if is_mouse_button_pressed(MouseButton::Left)
+                || is_key_pressed(KeyCode::Space)
+                || is_key_pressed(KeyCode::Enter)
+            {
+                self.frames = 0;
+                return;
+            }
+        }
+    }
+
+    /// Renders the menu until the player picks a row (smoke mode: option 0).
+    /// Esc opens the save/load overlay; a load ends the wait with option 0,
+    /// because the generated overlay check jumps before the branch runs.
+    pub(super) async fn wait_choice(&mut self) -> usize {
+        loop {
+            let (_, mouse_y) = mouse_position();
+            self.hover = row_index_at(mouse_y, screen_height(), self.menu.len());
+            self.draw();
+            next_frame().await;
+            self.frames += 1;
+            if self.autoclose {
+                if self.frames.is_multiple_of(30) {
+                    self.frames = 0;
+                    return 0;
+                }
+                if self.frames > SMOKE_FRAME_CAP {
+                    std::process::exit(1);
+                }
+                continue;
+            }
+            if self.overlay.is_some() {
+                if self.step_overlay() {
+                    self.frames = 0;
+                    return 0;
+                }
+                continue;
+            }
+            if is_key_pressed(KeyCode::Escape) {
+                self.overlay = Some(Overlay::new(&fabellum_runtime::save::slots()));
+                continue;
+            }
+            if is_mouse_button_pressed(MouseButton::Left)
+                && let Some(picked) = self.hover
+            {
+                self.frames = 0;
+                return picked;
+            }
+            for (index, code) in NUMBER_CODES.iter().enumerate() {
+                if is_key_pressed(*code) && index < self.menu.len() {
+                    self.frames = 0;
+                    return index;
+                }
+            }
+        }
+    }
+
+    /// Renders `frames` frames.
+    pub(super) async fn pump(&mut self, frames: u64) {
+        for _ in 0..frames {
+            self.draw();
+            next_frame().await;
+        }
+        self.frames = 0;
+    }
+
+    /// Drives a scripted click-through of every overlay screen so smoke runs
+    /// exercise the overlay drawing without real input: Main, Save, Load, then
+    /// closed.
+    async fn smoke_overlay_cycle(&mut self) {
+        self.overlay = Some(Overlay::new(&fabellum_runtime::save::slots()));
+        self.smoke_phase().await;
+        self.smoke_click(0);
+        self.smoke_phase().await;
+        self.smoke_esc();
+        self.smoke_phase().await;
+        self.smoke_click(1);
+        self.smoke_phase().await;
+        self.smoke_esc();
+        self.smoke_phase().await;
+        self.smoke_esc();
+    }
+
+    /// Renders the open overlay for `SMOKE_PHASE_FRAMES` frames.
+    async fn smoke_phase(&mut self) {
+        for _ in 0..SMOKE_PHASE_FRAMES {
+            self.draw();
+            next_frame().await;
+        }
+        self.frames = 0;
+    }
+
+    /// Applies a click on row `index` of the open overlay.
+    fn smoke_click(&mut self, index: usize) {
+        let action = match self.overlay.as_mut() {
+            Some(overlay) => overlay.click_row(index),
+            None => return,
+        };
+        self.apply_overlay_action(action);
+    }
+
+    /// Applies an Esc press to the open overlay.
+    fn smoke_esc(&mut self) {
+        let action = match self.overlay.as_mut() {
+            Some(overlay) => overlay.step(&Input {
+                esc: true,
+                ..Input::default()
+            }),
+            None => return,
+        };
+        self.apply_overlay_action(action);
+    }
+
+    /// Feeds one frame of player input to the open overlay; returns `true`
+    /// when the wait must end (a load was requested).
+    fn step_overlay(&mut self) -> bool {
+        let (_, mouse_y) = mouse_position();
+        let nav = if is_key_pressed(KeyCode::Up) {
+            Nav::Up
+        } else if is_key_pressed(KeyCode::Down) {
+            Nav::Down
+        } else if is_key_pressed(KeyCode::Enter) {
+            Nav::Enter
+        } else {
+            Nav::None
+        };
+        let input = Input {
+            mouse_y,
+            screen_h: screen_height(),
+            esc: is_key_pressed(KeyCode::Escape),
+            click: is_mouse_button_pressed(MouseButton::Left),
+            nav,
+        };
+        let action = match self.overlay.as_mut() {
+            Some(overlay) => overlay.step(&input),
+            None => return false,
+        };
+        self.apply_overlay_action(action)
+    }
+
+    /// Applies one overlay action; returns `true` when the wait must end
+    /// (a load was requested).
+    fn apply_overlay_action(&mut self, action: Action) -> bool {
+        match action {
+            Action::None => false,
+            Action::Close => {
+                self.overlay = None;
+                false
+            }
+            Action::Save(slot) => {
+                self.overlay = None;
+                self.save_request = Some(slot);
+                false
+            }
+            Action::Load(slot) => {
+                self.overlay = None;
+                self.load_request = Some(slot);
+                true
+            }
+        }
+    }
+}

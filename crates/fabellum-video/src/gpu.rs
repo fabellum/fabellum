@@ -8,35 +8,20 @@ use fabellum_runtime::render::{Renderer, Style, Transform};
 use macroquad::audio::play_sound_once;
 use macroquad::color::Color;
 use macroquad::color::colors::BLACK;
-use macroquad::input::{
-    KeyCode, MouseButton, is_key_pressed, is_mouse_button_pressed, mouse_position,
-};
 use macroquad::text::{Font, load_ttf_font_from_bytes};
 use macroquad::texture::Texture2D;
-use macroquad::window::{next_frame, screen_height};
 
 use crate::assets::{TextureBook, character_candidates, scene_candidates};
 use crate::audio::{MusicChannel, SoundBook};
 use crate::backdrop::scene_color;
 use crate::font::FONT_BYTES;
-use crate::menu::row_at;
+use crate::overlay::Overlay;
 use crate::transition::{Transition, TransitionState, play_transition, resolve_transition};
 
 mod draw;
+mod wait;
 
 const TRANSITION_FRAMES: f32 = 30.0;
-const SMOKE_FRAME_CAP: u64 = 600;
-const NUMBER_CODES: [KeyCode; 9] = [
-    KeyCode::Key1,
-    KeyCode::Key2,
-    KeyCode::Key3,
-    KeyCode::Key4,
-    KeyCode::Key5,
-    KeyCode::Key6,
-    KeyCode::Key7,
-    KeyCode::Key8,
-    KeyCode::Key9,
-];
 
 /// A character currently on stage: real sprite art when `assets/characters/`
 /// has it, a placeholder rectangle otherwise.
@@ -59,6 +44,10 @@ pub struct Gpu {
     sprites: Vec<Sprite>,
     menu: Vec<String>,
     hover: Option<usize>,
+    overlay: Option<Overlay>,
+    save_request: Option<String>,
+    load_request: Option<String>,
+    smoke_load: Option<String>,
     transition: Option<TransitionState>,
     frames: u64,
     autoclose: bool,
@@ -88,80 +77,18 @@ impl Gpu {
             sprites: Vec::new(),
             menu: Vec::new(),
             hover: None,
+            overlay: None,
+            save_request: None,
+            load_request: None,
+            smoke_load: std::env::var("FBL_SMOKE_LOAD")
+                .ok()
+                .filter(|slot| !slot.is_empty()),
             transition: None,
             frames: 0,
             autoclose,
             style: Style::default(),
             font: load_ttf_font_from_bytes(FONT_BYTES).expect("the bundled font loads"),
         }
-    }
-
-    /// Renders frames until the player clicks, presses Space, or Enter.
-    async fn wait_advance(&mut self) {
-        loop {
-            self.draw();
-            next_frame().await;
-            self.frames += 1;
-            if self.autoclose {
-                if self.frames.is_multiple_of(20) {
-                    self.frames = 0;
-                    return;
-                }
-                if self.frames > SMOKE_FRAME_CAP {
-                    std::process::exit(1);
-                }
-                continue;
-            }
-            if is_mouse_button_pressed(MouseButton::Left)
-                || is_key_pressed(KeyCode::Space)
-                || is_key_pressed(KeyCode::Enter)
-            {
-                self.frames = 0;
-                return;
-            }
-        }
-    }
-
-    /// Renders the menu until the player picks a row (smoke mode: option 0).
-    async fn wait_choice(&mut self) -> usize {
-        loop {
-            let (_, mouse_y) = mouse_position();
-            self.hover = row_at(mouse_y, screen_height(), self.menu.len());
-            self.draw();
-            next_frame().await;
-            self.frames += 1;
-            if self.autoclose {
-                if self.frames.is_multiple_of(30) {
-                    self.frames = 0;
-                    return 0;
-                }
-                if self.frames > SMOKE_FRAME_CAP {
-                    std::process::exit(1);
-                }
-                continue;
-            }
-            if is_mouse_button_pressed(MouseButton::Left)
-                && let Some(picked) = self.hover
-            {
-                self.frames = 0;
-                return picked;
-            }
-            for (index, code) in NUMBER_CODES.iter().enumerate() {
-                if is_key_pressed(*code) && index < self.menu.len() {
-                    self.frames = 0;
-                    return index;
-                }
-            }
-        }
-    }
-
-    /// Renders `frames` frames.
-    async fn pump(&mut self, frames: u64) {
-        for _ in 0..frames {
-            self.draw();
-            next_frame().await;
-        }
-        self.frames = 0;
     }
 
     /// Makes the first loadable of `paths` the backdrop, falling back to
@@ -320,6 +247,14 @@ impl Renderer for Gpu {
 
     async fn set_style(&mut self, style: &Style) {
         self.style.clone_from(style);
+    }
+
+    fn take_save_request(&mut self) -> Option<String> {
+        self.save_request.take()
+    }
+
+    fn take_load_request(&mut self) -> Option<String> {
+        self.load_request.take()
     }
 }
 

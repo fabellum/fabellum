@@ -8,6 +8,7 @@ use std::str::FromStr;
 
 use macroquad::color::Color;
 use macroquad::color::colors::{WHITE, YELLOW};
+use macroquad::input::mouse_position;
 use macroquad::math::vec2;
 use macroquad::shapes::draw_rectangle;
 use macroquad::text::{TextParams, draw_text_ex};
@@ -20,7 +21,7 @@ use crate::layout::{
     LINE_HEIGHT, SPRITE_SLOT, TEXTBOX_HEIGHT, first_line_baseline, placement, speaker_baseline,
     textbox_top,
 };
-use crate::menu::{ROW_HEIGHT, baseline_in_row, top_of};
+use crate::menu::{ROW_HEIGHT, band_top, baseline_in_row, row_index_at};
 use crate::textbox::wrap_text;
 
 use super::Gpu;
@@ -69,6 +70,7 @@ impl Gpu {
         self.draw_sprites();
         self.draw_menu();
         self.draw_textbox();
+        self.draw_overlay();
     }
 
     pub(super) fn draw_sprites(&self) {
@@ -112,7 +114,7 @@ impl Gpu {
         // centering each prompt's ink band in its hit-test row so the hover
         // highlight matches what the player sees.
         let (ascent, descent) = metrics(MENU_TEXT_SIZE);
-        let mut row_top = top_of(screen_height());
+        let mut row_top = band_top(screen_height(), self.menu.len());
         for (index, prompt) in self.menu.iter().enumerate() {
             let color = if self.hover == Some(index) {
                 YELLOW
@@ -172,6 +174,30 @@ impl Gpu {
         for line in &lines {
             self.draw_line(line, 40.0, base, text_size, tint);
             base += line_height;
+        }
+    }
+
+    /// Draws the save/load overlay: a dim sheet over the whole screen with
+    /// the current screen's rows, the hovered row and the keyboard selection
+    /// lit in yellow.
+    pub(super) fn draw_overlay(&self) {
+        let Some(overlay) = &self.overlay else {
+            return;
+        };
+        let height = screen_height();
+        let shade = Color::new(0.0, 0.0, 0.0, 0.6);
+        draw_rectangle(0.0, 0.0, screen_width(), height, shade);
+        let rows = overlay.rows();
+        let (_, mouse_y) = mouse_position();
+        let hovered = row_index_at(mouse_y, height, rows.len());
+        let (ascent, descent) = metrics(MENU_TEXT_SIZE);
+        let mut row_top = band_top(height, rows.len());
+        for (index, row) in rows.iter().enumerate() {
+            let lit = hovered == Some(index) || overlay.selected() == index;
+            let color = if lit { YELLOW } else { WHITE };
+            let baseline = baseline_in_row(row_top, ROW_HEIGHT, ascent, descent);
+            self.draw_line(&row.text, 40.0, baseline, MENU_TEXT_SIZE, color);
+            row_top += ROW_HEIGHT;
         }
     }
 }

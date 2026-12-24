@@ -29,6 +29,11 @@
 //! assert real art was picked up. Scene transitions are announced too
 //! (`fabellum: transition <name>`), and unknown transition names warn and
 //! fall back to an instant switch.
+//!
+//! Setting `FBL_SMOKE_LOAD` to a slot name makes the first dialogue wait draw
+//! a scripted click-through of the save/load overlay (main screen, save
+//! screen, load screen, closed) and then request that slot, so the story
+//! jumps to the checkpoint the slot holds.
 
 mod assets;
 mod audio;
@@ -37,6 +42,7 @@ mod font;
 mod gpu;
 mod layout;
 mod menu;
+mod overlay;
 mod textbox;
 mod transition;
 
