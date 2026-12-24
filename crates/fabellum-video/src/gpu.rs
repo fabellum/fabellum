@@ -194,13 +194,33 @@ impl Gpu {
         transform: Option<&Transform>,
     ) {
         let texture = self.textures.load(paths).await;
-        self.sprites.push(Sprite {
-            name: character.to_string(),
-            expression: expression.map(str::to_string),
-            transform: transform.cloned(),
-            texture,
-        });
+        upsert_sprite(
+            &mut self.sprites,
+            Sprite {
+                name: character.to_string(),
+                expression: expression.map(str::to_string),
+                transform: transform.cloned(),
+                texture,
+            },
+        );
         self.pump(8).await;
+    }
+}
+
+/// Adds `sprite` to the stage, replacing any sprite of the same character in
+/// place: showing a character twice updates them instead of stacking a second
+/// copy, the way Ren'Py keeps one sprite per character name.
+fn upsert_sprite(sprites: &mut Vec<Sprite>, sprite: Sprite) {
+    match sprites
+        .iter_mut()
+        .find(|existing| existing.name == sprite.name)
+    {
+        Some(existing) => {
+            existing.expression = sprite.expression;
+            existing.transform = sprite.transform;
+            existing.texture = sprite.texture;
+        }
+        None => sprites.push(sprite),
     }
 }
 
@@ -300,5 +320,53 @@ impl Renderer for Gpu {
 
     async fn set_style(&mut self, style: &Style) {
         self.style.clone_from(style);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Sprite, upsert_sprite};
+    use fabellum_runtime::render::Transform;
+
+    fn sprite(name: &str, expression: Option<&str>, zoom: Option<f32>) -> Sprite {
+        Sprite {
+            name: name.to_string(),
+            expression: expression.map(str::to_string),
+            transform: zoom.map(|zoom| Transform {
+                zoom: Some(zoom),
+                ..Transform::default()
+            }),
+            texture: None,
+        }
+    }
+
+    #[test]
+    fn showing_the_same_character_replaces_the_previous_sprite() {
+        let mut sprites = Vec::new();
+        upsert_sprite(&mut sprites, sprite("mei", Some("neutral"), None));
+        upsert_sprite(&mut sprites, sprite("mei", Some("happy"), None));
+        assert_eq!(sprites.len(), 1);
+        assert_eq!(sprites[0].expression.as_deref(), Some("happy"));
+    }
+
+    #[test]
+    fn showing_a_different_character_keeps_both_sprites() {
+        let mut sprites = Vec::new();
+        upsert_sprite(&mut sprites, sprite("mei", None, None));
+        upsert_sprite(&mut sprites, sprite("ken", None, None));
+        assert_eq!(sprites.len(), 2);
+    }
+
+    #[test]
+    fn replacing_a_sprite_updates_its_transform_in_place() {
+        let mut sprites = Vec::new();
+        upsert_sprite(&mut sprites, sprite("mei", None, Some(1.0)));
+        upsert_sprite(&mut sprites, sprite("mei", None, Some(0.5)));
+        assert_eq!(sprites.len(), 1);
+        let zoom = sprites[0]
+            .transform
+            .as_ref()
+            .and_then(|transform| transform.zoom);
+        assert_eq!(zoom, Some(0.5));
     }
 }
