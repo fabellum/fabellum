@@ -433,8 +433,10 @@ label load_menu:
                 jump load_menu
 ```
 
-Saves are per-project. The GPU backend ships a save/load overlay (Esc): fixed slots 1–10 plus
-any existing slots, each row showing the slot name and the label it resumes at.
+Saves are per-project. The GPU backend ships a save/load overlay (Esc): the main screen lists
+Save, Load, and Resume; the Save and Load screens are grids of cells — fixed slots 1–10 plus any
+existing slot — each showing the slot's thumbnail screenshot, its name, and its `saved_at` date.
+Arrow keys and the mouse both move the selection; Enter or a click activates the cell.
 
 ### 4.13 `while`
 

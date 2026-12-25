@@ -53,6 +53,7 @@ impl Gpu {
             self.draw();
             next_frame().await;
             self.textures.poll_pending();
+            self.preload_overlay_thumbnails();
             self.frames += 1;
             if self.autoclose {
                 if self.frames.is_multiple_of(20) {
@@ -95,6 +96,7 @@ impl Gpu {
             self.draw();
             next_frame().await;
             self.textures.poll_pending();
+            self.preload_overlay_thumbnails();
             self.frames += 1;
             if self.autoclose {
                 if self.frames.is_multiple_of(30) {
@@ -164,6 +166,7 @@ impl Gpu {
         for _ in 0..SMOKE_PHASE_FRAMES {
             self.draw();
             next_frame().await;
+            self.textures.poll_pending();
         }
         self.frames = 0;
     }
@@ -187,6 +190,19 @@ impl Gpu {
             None => return,
         };
         self.apply_overlay_action(action);
+    }
+
+    /// Starts background loads for every open-overlay thumbnail so grid cells
+    /// show their art as soon as it finishes loading.
+    fn preload_overlay_thumbnails(&mut self) {
+        let Some(overlay) = &self.overlay else {
+            return;
+        };
+        for row in overlay.rows() {
+            if let Some(path) = &row.thumbnail {
+                self.textures.preload(std::slice::from_ref(path));
+            }
+        }
     }
 
     /// Feeds one frame of player input to the open overlay; returns `true`

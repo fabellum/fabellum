@@ -137,6 +137,13 @@ impl TextureBook {
         }
     }
 
+    /// The cached texture for `path`, once its background load finished;
+    /// `None` while it is still loading or the file is missing.
+    #[must_use]
+    pub(crate) fn cached(&self, path: &str) -> Option<Texture2D> {
+        self.book.get(path).cloned()
+    }
+
     /// Loads the first candidate that exists and caches it. Returns `None`
     /// when every candidate is missing, warning about each one on stderr.
     pub(crate) async fn load(&mut self, candidates: &[String]) -> Option<Texture2D> {
