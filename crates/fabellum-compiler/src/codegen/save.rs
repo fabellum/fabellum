@@ -43,7 +43,8 @@ pub(super) fn generate_load(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) 
 
 /// Emits the overlay guard that follows every input statement: a pending save
 /// writes the checkpoint here, a pending load restores the variables and the
-/// display state, then jumps to the saved label.
+/// display state, then jumps to the saved label, and a pending rollback
+/// rewinds the story to an earlier utterance (spec §4.15).
 pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
     let inner = format!("{pad}    ");
     line(
@@ -69,6 +70,26 @@ pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
     line(out, &format!("{inner}    game.jump(&state.label);"));
     line(out, &format!("{inner}    return;"));
     line(out, &format!("{inner}}}"));
+    line(out, &format!("{pad}}}"));
+    emit_rollback_check(out, pad, ctx);
+}
+
+/// Emits the rollback guard: a pending rewind resets the story variables (the
+/// generated `fbl_reset_story` runs them back to their top-level values),
+/// truncates the journal, and replays the story silently up to the target
+/// utterance.
+fn emit_rollback_check(out: &mut String, pad: &str, ctx: &Ctx) {
+    let inner = format!("{pad}    ");
+    line(
+        out,
+        &format!("{pad}if let Some(target) = game.take_rollback_request() {{"),
+    );
+    if !ctx.vars.is_empty() {
+        line(out, &format!("{inner}fbl_reset_story(story);"));
+    }
+    line(out, &format!("{inner}game.rollback_to(target);"));
+    line(out, &format!("{inner}game.begin(\"start\");"));
+    line(out, &format!("{inner}return;"));
     line(out, &format!("{pad}}}"));
 }
 

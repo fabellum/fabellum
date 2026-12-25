@@ -13,6 +13,7 @@
 pub mod achievements;
 pub mod exec;
 pub mod game;
+pub mod journal;
 pub mod render;
 pub mod save;
 

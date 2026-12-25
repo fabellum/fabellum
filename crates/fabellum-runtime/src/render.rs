@@ -120,6 +120,13 @@ pub trait Renderer {
     fn take_load_request(&mut self) -> Option<String> {
         None
     }
+    /// Takes the overlay's pending rollback request (the journal index to
+    /// rewind to), clearing it; renderers without an overlay report none
+    /// (default).
+    #[must_use]
+    fn take_rollback_request(&mut self) -> Option<usize> {
+        None
+    }
     /// Grabs the current frame as PNG bytes for a save thumbnail; renderers
     /// without a window report none (default).
     #[must_use]

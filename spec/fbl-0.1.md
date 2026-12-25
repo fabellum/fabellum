@@ -485,6 +485,26 @@ unchanged. Speaker names are not translated in v0.1. `language` may appear anywh
 label body and may be repeated to switch languages mid-story; `table` blocks, like `image` and
 `transform` definitions, are only valid at the top level.
 
+### 4.15 Rollback
+
+**Rollback** rewinds the story to any utterance the player has already seen: variables, display
+state, and text all return to that point, and the story continues from there. In the GPU backend
+the Esc overlay gains a Rollback entry listing the story's utterances; picking one rewinds to it.
+The terminal backend has no overlay and no rollback.
+
+The engine compiles stories to native code, so there is no instruction pointer to rewind. Instead
+the runtime keeps a **journal**: every input statement the player saw — narration, character lines,
+pauses, and menus — is recorded in order. Rolling back to an utterance truncates the journal at
+that entry and replays the story silently from the start: story variables are reset to their
+top-level values, and every statement up to the target re-runs with its renderer calls suppressed.
+At the target the display is re-synced — the scene and sprites come back as they were — and play
+resumes live.
+
+A `menu` the replay passes through answers itself with the choice the player made the first time,
+so the replay lands exactly on the target; the target menu asks again, and the new choice replaces
+the old one in the journal. Persistent state survives rollback: achievements already unlocked stay
+unlocked. Music is not rolled back in v0.1 — the soundtrack keeps playing across a rewind.
+
 ## 5. Expressions
 
 v0.1 expressions support:
