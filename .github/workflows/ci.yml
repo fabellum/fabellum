@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    name: fmt, lint, test
+  format:
+    name: Format
     runs-on: ubuntu-latest
     steps:
       # v7 (>= v6.0.3) is required: this repo uses the SHA-256 object format,
@@ -25,18 +25,54 @@ jobs:
       # workspace, and the server rejects the mismatched client
       # (actions/checkout#1843).
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Format
+      - name: cargo fmt
         run: cargo fmt --all -- --check
-      - name: Lint
+
+  lint:
+    name: Lint
+    needs: format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-lint-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-lint-
+      # ubuntu-latest ships Rust and rustfmt via rustup, but not clippy.
+      - name: Install clippy
+        run: rustup component add clippy
+      - name: cargo clippy
         # No -D warnings: the forbid lints live in Cargo.toml [lints], and
         # multiple_crate_versions is a deliberate warn (latest-versions policy
         # tolerates dep-graph duplicates such as png 0.17 via `image`).
         run: cargo clippy --workspace --all-targets
-      - name: Test
+
+  test:
+    name: Test
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-test-
+      # macroquad's audio backend (quad-alsa-sys) links against ALSA, which
+      # is not preinstalled on ubuntu-latest; tests need it to link the
+      # binaries, the lint job does not.
+      - name: Install ALSA headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev
+      - name: cargo test
         # Windowed graphics e2e tests skip themselves when no display server
         # is available (see graphics_can_launch in crates/fabellum-cli/tests).
         run: cargo test --workspace
