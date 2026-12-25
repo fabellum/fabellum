@@ -68,18 +68,19 @@ pub(crate) struct Overlay {
     screen: Screen,
     slots: Vec<SlotMeta>,
     rows: Vec<Row>,
-    selected: usize,
+    selected: Option<usize>,
 }
 
 impl Overlay {
-    /// Opens on the main screen with the game's existing slots.
+    /// Opens on the main screen with the game's existing slots. Nothing is
+    /// selected until the player presses an arrow key or hovers a row.
     #[must_use]
     pub(crate) fn new(slots: &[SlotMeta]) -> Self {
         Self {
             screen: Screen::Main,
             slots: slots.to_vec(),
             rows: main_rows(),
-            selected: 0,
+            selected: None,
         }
     }
 
@@ -89,9 +90,9 @@ impl Overlay {
         &self.rows
     }
 
-    /// Index of the keyboard-selected row.
+    /// Index of the keyboard-selected row, if any.
     #[must_use]
-    pub(crate) fn selected(&self) -> usize {
+    pub(crate) fn selected(&self) -> Option<usize> {
         self.selected
     }
 
@@ -102,10 +103,22 @@ impl Overlay {
         }
         let count = self.rows.len();
         match input.nav {
-            Nav::Up => self.selected = (self.selected + count - 1) % count,
-            Nav::Down => self.selected = (self.selected + 1) % count,
+            Nav::Up => {
+                let previous = self
+                    .selected
+                    .map_or(count - 1, |index| (index + count - 1) % count);
+                self.selected = Some(previous);
+            }
+            Nav::Down => {
+                let next = self.selected.map_or(0, |index| (index + 1) % count);
+                self.selected = Some(next);
+            }
             Nav::None => {}
-            Nav::Enter => return self.activate(self.selected),
+            Nav::Enter => {
+                let hovered = row_index_at(input.mouse_y, input.screen_h, count);
+                let index = self.selected.or(hovered);
+                return index.map_or(Action::None, |index| self.activate(index));
+            }
         }
         if input.click {
             let index = row_index_at(input.mouse_y, input.screen_h, count);
@@ -125,7 +138,7 @@ impl Overlay {
             Screen::Save | Screen::Load => {
                 self.screen = Screen::Main;
                 self.rows = main_rows();
-                self.selected = 0;
+                self.selected = None;
                 Action::None
             }
         }
@@ -155,7 +168,7 @@ impl Overlay {
             }
             _ => return Action::Close,
         }
-        self.selected = 0;
+        self.selected = None;
         Action::None
     }
 }
@@ -299,6 +312,7 @@ mod tests {
         let action = overlay.step(&esc());
         assert_eq!(action, Action::None);
         assert_eq!(texts(overlay.rows()), ["Save", "Load", "Resume"]);
+        assert_eq!(overlay.selected(), None);
     }
 
     #[test]
@@ -330,9 +344,15 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_selected_when_the_overlay_opens() {
+        let overlay = Overlay::new(&[]);
+        assert_eq!(overlay.selected(), None);
+    }
+
+    #[test]
     fn arrows_move_the_selection_and_enter_activates() {
         let mut overlay = Overlay::new(&[]);
-        assert_eq!(overlay.selected(), 0);
+        assert_eq!(overlay.selected(), None);
         overlay.step(&Input {
             nav: Nav::Down,
             ..input(0.0)
@@ -341,10 +361,25 @@ mod tests {
             nav: Nav::Down,
             ..input(0.0)
         });
-        assert_eq!(overlay.selected(), 2);
+        assert_eq!(overlay.selected(), Some(1));
+        // Row 1 is "Load": Enter opens the load screen, whose only row with
+        // no saves is the placeholder; the selection resets on the new screen.
         let action = overlay.step(&Input {
             nav: Nav::Enter,
             ..input(0.0)
+        });
+        assert_eq!(action, Action::None);
+        assert_eq!(texts(overlay.rows()), ["No saves yet"]);
+        assert_eq!(overlay.selected(), None);
+    }
+
+    #[test]
+    fn enter_activates_the_hovered_row_when_nothing_is_selected() {
+        let mut overlay = Overlay::new(&[]);
+        // Row 2 ("Resume") spans y = 330..390 with rows centered in 600px.
+        let action = overlay.step(&Input {
+            nav: Nav::Enter,
+            ..input(350.0)
         });
         assert_eq!(action, Action::Close);
     }
@@ -356,7 +391,12 @@ mod tests {
             nav: Nav::Up,
             ..input(0.0)
         });
-        assert_eq!(overlay.selected(), 2);
+        assert_eq!(overlay.selected(), Some(2));
+        overlay.step(&Input {
+            nav: Nav::Up,
+            ..input(0.0)
+        });
+        assert_eq!(overlay.selected(), Some(1));
     }
 
     #[test]

@@ -195,7 +195,7 @@ impl Gpu {
         let (ascent, descent) = metrics(MENU_TEXT_SIZE);
         let mut row_top = band_top(height, rows.len());
         for (index, row) in rows.iter().enumerate() {
-            let lit = hovered == Some(index) || overlay.selected() == index;
+            let lit = hovered == Some(index) || overlay.selected() == Some(index);
             let color = if lit { YELLOW } else { WHITE };
             let baseline = baseline_in_row(row_top, ROW_HEIGHT, ascent, descent);
             self.draw_line(&row.text, 40.0, baseline, MENU_TEXT_SIZE, color);
