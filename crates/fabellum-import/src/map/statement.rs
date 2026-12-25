@@ -269,9 +269,22 @@ impl Mapper {
             self.error(line, &format!("unsupported statement `{}`", line.text));
             return;
         };
-        let character = line.text.split_whitespace().next().unwrap_or("");
-        let between = &line.text[character.len()..start];
-        let extras: Vec<&str> = between.split_whitespace().collect();
+        // The speaker and any attributes are everything before the string.
+        // Slicing the prefix at the string's start (rather than at the first
+        // token's length) keeps multi-line continuations such as
+        // `yes_action=ShowMenu('save')` — whose first token runs past the
+        // opening quote — from panicking on an inverted byte range.
+        let before = &line.text[..start];
+        let mut words = before.split_whitespace();
+        let Some(character) = words.next() else {
+            self.error(line, &format!("unsupported statement `{}`", line.text));
+            return;
+        };
+        if !character.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            self.warn(line, "line skipped; not a dialogue speaker");
+            return;
+        }
+        let extras: Vec<&str> = words.collect();
         let tail = line.text[end..].trim();
         if let Some(expr) = extras.first() {
             if extras.len() > 1 || !tail.is_empty() {

@@ -103,8 +103,17 @@ impl Mapper {
             "define" | "default" => self.default_define(line, keyword, tail),
             "image" => self.image(line, tail),
             "transform" => self.transform(line, tail),
-            "style" | "screen" | "python" | "init" => {
+            "style" | "screen" | "python" | "init" | "translate" => {
                 self.skip_config(line, keyword, tail);
+            }
+            "for" | "try" | "except" | "finally" => {
+                self.skip_python(line, keyword);
+            }
+            "window" => {
+                self.warn(
+                    line,
+                    "`window` skipped; window control is not in Fabellum Script",
+                );
             }
             "label" => self.label(line, tail),
             "scene" => self.scene(line, tail),
@@ -139,6 +148,9 @@ impl Mapper {
             }
             "screen" => "`screen` skipped; presentation is not in Fabellum Script yet".into(),
             "python" => "`python` skipped; arbitrary code is not in Fabellum Script".into(),
+            "translate" => {
+                "`translate` block skipped; translations are not in Fabellum Script yet".into()
+            }
             _ => {
                 let sub = tail
                     .split_whitespace()
@@ -160,6 +172,20 @@ impl Mapper {
                     .split_whitespace()
                     .next()
                     .is_none_or(|sub| sub != "python");
+        }
+    }
+
+    /// Python control flow that Fabellum cannot express (`for`, `try`, …).
+    /// The header is skipped with a warning; if it opens a block (ends with
+    /// `:`) the whole indented body is skipped too.
+    fn skip_python(&mut self, line: &Line, keyword: &str) {
+        self.warn(
+            line,
+            &format!("`{keyword}` skipped; Python control flow is not in Fabellum Script"),
+        );
+        if line.text.ends_with(':') {
+            self.skip_from = Some(line.indent);
+            self.skip_init = false;
         }
     }
 

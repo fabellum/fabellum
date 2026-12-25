@@ -241,6 +241,33 @@ label start:
     }
 
     #[test]
+    fn translate_blocks_are_skipped_with_warnings() {
+        let source = "\
+label start:
+    mei \"Hello.\"
+translate english strings:
+    old \"Hello.\"
+    new \"Privet.\"
+translate english start:
+    mei \"Privet.\"
+";
+        let result = imported(source);
+        // Both translation blocks degrade to nothing; the original label
+        // still maps.
+        assert_eq!(result.script, "label start:\n    mei \"Hello.\"\n");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .filter(|w| w.message.contains("translate"))
+                .count()
+                >= 2,
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
     fn transform_blocks_are_mapped_and_hoisted() {
         let result = imported(
             "label start:\n    show mei happy at center\n\
@@ -456,10 +483,50 @@ label start:
 
     #[test]
     fn unknown_statements_are_errors_with_line_numbers() {
-        let errors = import("label start:\n    window hide\n").expect_err("fails");
+        let errors = import("label start:\n    whee\n").expect_err("fails");
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].line, 2);
-        assert!(errors[0].message.contains("window"), "{}", errors[0]);
+        assert!(errors[0].message.contains("whee"), "{}", errors[0]);
+    }
+
+    #[test]
+    fn window_statements_are_skipped_with_warnings() {
+        let result = imported("label start:\n    window hide\n    mei \"Hi.\"\n");
+        assert_eq!(result.script, "label start:\n    mei \"Hi.\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("window")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn keyword_argument_continuations_do_not_panic() {
+        // A continuation of a multi-line `call screen ...` starts with a
+        // keyword argument whose first token runs past the opening quote.
+        // The speaker/attribute split must not slice by token length.
+        let result = imported("label start:\n    yes_action=ShowMenu('save')\n");
+        assert_eq!(result.script, "label start:\n");
+        assert!(!result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn python_control_flow_blocks_are_skipped() {
+        let source = "\
+label start:
+    for song in songs:
+        play music song
+    mei \"After the loop.\"
+";
+        let result = imported(source);
+        // The `for` header and its whole body degrade; the dialogue after it
+        // still maps.
+        assert_eq!(result.script, "label start:\n    mei \"After the loop.\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("for")),
+            "{:?}",
+            result.warnings
+        );
     }
 
     #[test]
