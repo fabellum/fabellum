@@ -4,12 +4,13 @@
 //! The save/load overlay: a pure state machine over screens and rows.
 //!
 //! The overlay has three screens — Main (Save / Load / Resume), Save (slot
-//! list), Load (existing slots) — and turns player input into [`Action`]s
+//! grid), Load (existing slots grid) — and turns player input into [`Action`]s
 //! the GPU backend applies. Keeping the machine pure lets the whole flow be
 //! tested without a graphics context.
 
 use fabellum_runtime::save::SlotMeta;
 
+use crate::grid::{Grid, format_saved_at};
 use crate::menu::row_index_at;
 
 /// Which screen the overlay shows.
@@ -23,11 +24,15 @@ pub(crate) enum Screen {
     Load,
 }
 
-/// One clickable row; navigation rows carry no `slot`.
+/// One clickable row or grid cell; navigation rows carry no `slot`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
     pub(crate) text: String,
     pub(crate) slot: Option<String>,
+    /// Formatted save date, for grid cells of existing slots.
+    pub(crate) subtitle: Option<String>,
+    /// Thumbnail image path, for grid cells of existing slots.
+    pub(crate) thumbnail: Option<String>,
 }
 
 /// What player input produced.
@@ -50,13 +55,17 @@ pub(crate) enum Nav {
     None,
     Up,
     Down,
+    Left,
+    Right,
     Enter,
 }
 
 /// One frame's worth of player input for [`Overlay::step`].
 #[derive(Default)]
 pub(crate) struct Input {
+    pub(crate) mouse_x: f32,
     pub(crate) mouse_y: f32,
+    pub(crate) screen_w: f32,
     pub(crate) screen_h: f32,
     pub(crate) esc: bool,
     pub(crate) click: bool,
@@ -96,12 +105,26 @@ impl Overlay {
         self.selected
     }
 
+    /// Which screen is showing; the GPU backend picks list vs grid layout.
+    #[must_use]
+    pub(crate) fn screen(&self) -> Screen {
+        self.screen
+    }
+
     /// Advances the machine with one frame of player input.
     pub(crate) fn step(&mut self, input: &Input) -> Action {
         if input.esc {
             return self.escape();
         }
         let count = self.rows.len();
+        match self.screen {
+            Screen::Main => self.step_list(input, count),
+            Screen::Save | Screen::Load => self.step_grid(input, count),
+        }
+    }
+
+    /// Main screen: a vertical list of fixed rows.
+    fn step_list(&mut self, input: &Input, count: usize) -> Action {
         match input.nav {
             Nav::Up => {
                 let previous = self
@@ -113,15 +136,57 @@ impl Overlay {
                 let next = self.selected.map_or(0, |index| (index + 1) % count);
                 self.selected = Some(next);
             }
-            Nav::None => {}
             Nav::Enter => {
                 let hovered = row_index_at(input.mouse_y, input.screen_h, count);
                 let index = self.selected.or(hovered);
                 return index.map_or(Action::None, |index| self.activate(index));
             }
+            Nav::None | Nav::Left | Nav::Right => {}
         }
         if input.click {
             let index = row_index_at(input.mouse_y, input.screen_h, count);
+            return index.map_or(Action::None, |index| self.activate(index));
+        }
+        Action::None
+    }
+
+    /// Save / Load screens: a grid of cells. Up/Down step by a column,
+    /// Left/Right by one cell; selection wraps in reading order.
+    fn step_grid(&mut self, input: &Input, count: usize) -> Action {
+        let grid = Grid::new(count, input.screen_w, input.screen_h);
+        let column_step = grid.cols().min(count);
+        match input.nav {
+            Nav::Up => {
+                let previous = self
+                    .selected
+                    .map_or(count - 1, |index| (index + count - column_step) % count);
+                self.selected = Some(previous);
+            }
+            Nav::Down => {
+                let next = self
+                    .selected
+                    .map_or(0, |index| (index + column_step) % count);
+                self.selected = Some(next);
+            }
+            Nav::Left => {
+                let previous = self
+                    .selected
+                    .map_or(count - 1, |index| (index + count - 1) % count);
+                self.selected = Some(previous);
+            }
+            Nav::Right => {
+                let next = self.selected.map_or(0, |index| (index + 1) % count);
+                self.selected = Some(next);
+            }
+            Nav::Enter => {
+                let hovered = grid.index_at(input.mouse_x, input.mouse_y);
+                let index = self.selected.or(hovered);
+                return index.map_or(Action::None, |index| self.activate(index));
+            }
+            Nav::None => {}
+        }
+        if input.click {
+            let index = grid.index_at(input.mouse_x, input.mouse_y);
             return index.map_or(Action::None, |index| self.activate(index));
         }
         Action::None
@@ -179,16 +244,25 @@ fn main_rows() -> Vec<Row> {
         .map(|text| Row {
             text: (*text).to_string(),
             slot: None,
+            subtitle: None,
+            thumbnail: None,
         })
         .collect()
 }
 
-/// Fixed slots 1–10, plus any existing slot not among them.
+/// Fixed slots 1–10 (with date and thumbnail when they exist), plus any
+/// existing slot not among them.
 fn save_rows(slots: &[SlotMeta]) -> Vec<Row> {
     let mut rows: Vec<Row> = (1..=10)
-        .map(|number| Row {
-            text: number.to_string(),
-            slot: Some(number.to_string()),
+        .map(|number| {
+            let slot = number.to_string();
+            let found = slots.iter().find(|meta| meta.slot == slot);
+            Row {
+                text: slot.clone(),
+                slot: Some(slot),
+                subtitle: found.and_then(|meta| meta.saved_at).map(format_saved_at),
+                thumbnail: found.and_then(|meta| meta.thumbnail.clone()),
+            }
         })
         .collect();
     for meta in slots {
@@ -199,6 +273,8 @@ fn save_rows(slots: &[SlotMeta]) -> Vec<Row> {
             rows.push(Row {
                 text: meta.slot.clone(),
                 slot: Some(meta.slot.clone()),
+                subtitle: meta.saved_at.map(format_saved_at),
+                thumbnail: meta.thumbnail.clone(),
             });
         }
     }
@@ -211,6 +287,8 @@ fn load_rows(slots: &[SlotMeta]) -> Vec<Row> {
         return vec![Row {
             text: "No saves yet".to_string(),
             slot: None,
+            subtitle: None,
+            thumbnail: None,
         }];
     }
     slots
@@ -218,6 +296,8 @@ fn load_rows(slots: &[SlotMeta]) -> Vec<Row> {
         .map(|meta| Row {
             text: meta.slot.clone(),
             slot: Some(meta.slot.clone()),
+            subtitle: meta.saved_at.map(format_saved_at),
+            thumbnail: meta.thumbnail.clone(),
         })
         .collect()
 }
@@ -236,11 +316,12 @@ mod tests {
         }
     }
 
-    // Rows center in 600px: three rows start at y = 210, each 60px tall.
+    // List rows center in 600px: three rows start at y = 210, each 60px tall.
     fn input(mouse_y: f32) -> Input {
         Input {
             mouse_y,
             screen_h: 600.0,
+            screen_w: 960.0,
             ..Input::default()
         }
     }
@@ -248,6 +329,21 @@ mod tests {
     fn click(y: f32) -> Input {
         Input {
             click: true,
+            ..input(y)
+        }
+    }
+
+    fn click_xy(x: f32, y: f32) -> Input {
+        Input {
+            click: true,
+            mouse_x: x,
+            ..input(y)
+        }
+    }
+
+    fn input_xy(x: f32, y: f32) -> Input {
+        Input {
+            mouse_x: x,
             ..input(y)
         }
     }
@@ -282,11 +378,12 @@ mod tests {
     }
 
     #[test]
-    fn clicking_a_save_row_saves_to_its_slot() {
+    fn clicking_a_save_cell_saves_to_its_slot() {
         let mut overlay = Overlay::new(&[]);
         overlay.step(&click(220.0));
-        // The save screen lists ten rows: the band fills the screen from y=0.
-        let action = overlay.step(&click(30.0));
+        // The save screen is a grid: ten cells, four columns, block centered
+        // at left = 56, top = 89; cell 0 spans (56, 89)–(256, 219).
+        let action = overlay.step(&click_xy(156.0, 154.0));
         assert_eq!(action, Action::Save("1".to_string()));
     }
 
@@ -327,8 +424,8 @@ mod tests {
         let mut overlay = Overlay::new(&slots);
         overlay.step(&click(280.0));
         assert_eq!(texts(overlay.rows()), ["1", "2"]);
-        // Two rows center at y = 240, so row 0 spans 240..300.
-        let action = overlay.step(&click(250.0));
+        // Two cells center as one row: block 416px wide at left = 272, top = 235.
+        let action = overlay.step(&click_xy(372.0, 300.0));
         assert_eq!(action, Action::Load("1".to_string()));
     }
 
@@ -339,8 +436,9 @@ mod tests {
         assert_eq!(overlay.rows().len(), 1);
         assert_eq!(overlay.rows()[0].text, "No saves yet");
         assert!(overlay.rows()[0].slot.is_none());
-        // The single placeholder row centers at 270..330; clicking it is inert.
-        assert_eq!(overlay.step(&click(280.0)), Action::None);
+        // The single placeholder cell centers at (380, 235)–(580, 365);
+        // clicking it is inert.
+        assert_eq!(overlay.step(&click_xy(480.0, 300.0)), Action::None);
     }
 
     #[test]
@@ -405,5 +503,102 @@ mod tests {
         assert_eq!(overlay.step(&click(100.0)), Action::None);
         assert_eq!(overlay.step(&click(500.0)), Action::None);
         assert_eq!(texts(overlay.rows()), ["Save", "Load", "Resume"]);
+    }
+
+    #[test]
+    fn grid_arrows_move_by_column_and_wrap() {
+        let mut overlay = Overlay::new(&[]);
+        overlay.step(&click(220.0));
+        let down = Input {
+            nav: Nav::Down,
+            ..input(0.0)
+        };
+        overlay.step(&down);
+        assert_eq!(overlay.selected(), Some(0));
+        overlay.step(&down);
+        assert_eq!(overlay.selected(), Some(4));
+        overlay.step(&down);
+        assert_eq!(overlay.selected(), Some(8));
+        overlay.step(&down);
+        assert_eq!(overlay.selected(), Some(2));
+        let right = Input {
+            nav: Nav::Right,
+            ..input(0.0)
+        };
+        overlay.step(&right);
+        assert_eq!(overlay.selected(), Some(3));
+        let left = Input {
+            nav: Nav::Left,
+            ..input(0.0)
+        };
+        overlay.step(&left);
+        assert_eq!(overlay.selected(), Some(2));
+        let up = Input {
+            nav: Nav::Up,
+            ..input(0.0)
+        };
+        overlay.step(&up);
+        assert_eq!(overlay.selected(), Some(8));
+    }
+
+    #[test]
+    fn grid_enter_activates_the_selected_cell() {
+        let mut overlay = Overlay::new(&[]);
+        overlay.step(&click(220.0));
+        overlay.step(&Input {
+            nav: Nav::Down,
+            ..input(0.0)
+        });
+        let action = overlay.step(&Input {
+            nav: Nav::Enter,
+            ..input(0.0)
+        });
+        assert_eq!(action, Action::Save("1".to_string()));
+    }
+
+    #[test]
+    fn grid_hover_with_enter_activates_the_cell() {
+        let mut overlay = Overlay::new(&[]);
+        overlay.step(&click(220.0));
+        // Cell 5 (row 1, column 1) centers at (372, 300).
+        let action = overlay.step(&Input {
+            nav: Nav::Enter,
+            ..input_xy(372.0, 300.0)
+        });
+        assert_eq!(action, Action::Save("6".to_string()));
+    }
+
+    #[test]
+    fn grid_clicks_on_gaps_and_edges_do_nothing() {
+        let mut overlay = Overlay::new(&[]);
+        overlay.step(&click(220.0));
+        assert_eq!(overlay.step(&click_xy(260.0, 154.0)), Action::None);
+        assert_eq!(overlay.step(&click_xy(10.0, 10.0)), Action::None);
+    }
+
+    #[test]
+    fn save_cells_carry_dates_and_thumbnails_for_existing_slots() {
+        let mut existing = meta("3", "start");
+        existing.saved_at = Some(1_767_225_600);
+        existing.thumbnail = Some("saves/3.png".to_string());
+        let mut overlay = Overlay::new(&[existing]);
+        overlay.step(&click(220.0));
+        let rows = overlay.rows();
+        assert_eq!(rows[2].subtitle.as_deref(), Some("2026-01-01 00:00"));
+        assert_eq!(rows[2].thumbnail.as_deref(), Some("saves/3.png"));
+        assert_eq!(rows[0].subtitle, None);
+        assert_eq!(rows[0].thumbnail, None);
+    }
+
+    #[test]
+    fn load_cells_carry_dates_and_thumbnails() {
+        let mut existing = meta("1", "start");
+        existing.saved_at = Some(1_767_292_860);
+        existing.thumbnail = Some("saves/1.png".to_string());
+        let mut overlay = Overlay::new(&[existing]);
+        overlay.step(&click(280.0));
+        let rows = overlay.rows();
+        assert_eq!(rows[0].subtitle.as_deref(), Some("2026-01-01 18:41"));
+        assert_eq!(rows[0].thumbnail.as_deref(), Some("saves/1.png"));
     }
 }

@@ -46,6 +46,7 @@ mod backdrop;
 mod capture;
 mod font;
 mod gpu;
+mod grid;
 mod layout;
 mod menu;
 mod overlay;

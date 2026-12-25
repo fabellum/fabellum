@@ -7,7 +7,7 @@
 use macroquad::input::{
     KeyCode, MouseButton, is_key_pressed, is_mouse_button_pressed, mouse_position,
 };
-use macroquad::window::{next_frame, screen_height};
+use macroquad::window::{next_frame, screen_height, screen_width};
 
 use crate::menu::row_index_at;
 use crate::overlay::{Action, Input, Nav, Overlay};
@@ -192,18 +192,24 @@ impl Gpu {
     /// Feeds one frame of player input to the open overlay; returns `true`
     /// when the wait must end (a load was requested).
     fn step_overlay(&mut self) -> bool {
-        let (_, mouse_y) = mouse_position();
+        let (mouse_x, mouse_y) = mouse_position();
         let nav = if is_key_pressed(KeyCode::Up) {
             Nav::Up
         } else if is_key_pressed(KeyCode::Down) {
             Nav::Down
+        } else if is_key_pressed(KeyCode::Left) {
+            Nav::Left
+        } else if is_key_pressed(KeyCode::Right) {
+            Nav::Right
         } else if is_key_pressed(KeyCode::Enter) {
             Nav::Enter
         } else {
             Nav::None
         };
         let input = Input {
+            mouse_x,
             mouse_y,
+            screen_w: screen_width(),
             screen_h: screen_height(),
             esc: is_key_pressed(KeyCode::Escape),
             click: is_mouse_button_pressed(MouseButton::Left),
