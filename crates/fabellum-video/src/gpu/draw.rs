@@ -215,8 +215,9 @@ impl Gpu {
     }
 
     /// Draws the save/load overlay: a dim sheet over the whole screen with
-    /// the current screen's rows — a list on Main, a grid of cells on Save
-    /// and Load — the hovered item and the keyboard selection lit in yellow.
+    /// the current screen's rows — a list on Main and Rollback, a grid of
+    /// cells on Save and Load — the hovered item and the keyboard selection
+    /// lit in yellow.
     pub(super) fn draw_overlay(&self) {
         let Some(overlay) = &self.overlay else {
             return;
@@ -225,12 +226,12 @@ impl Gpu {
         let shade = Color::new(0.0, 0.0, 0.0, 0.6);
         draw_rectangle(0.0, 0.0, screen_width(), height, shade);
         match overlay.screen() {
-            Screen::Main => self.draw_overlay_list(overlay),
+            Screen::Main | Screen::Rollback => self.draw_overlay_list(overlay),
             Screen::Save | Screen::Load => self.draw_overlay_grid(overlay),
         }
     }
 
-    /// Main screen: a vertical list of fixed rows.
+    /// Main and Rollback screens: a vertical list of rows.
     fn draw_overlay_list(&self, overlay: &Overlay) {
         let rows = overlay.rows();
         let height = screen_height();

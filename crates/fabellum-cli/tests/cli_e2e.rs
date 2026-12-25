@@ -1089,6 +1089,55 @@ fn a_smoke_save_writes_the_slot_and_its_thumbnail() {
 }
 
 #[test]
+fn a_smoke_rollback_rewinds_the_story() {
+    skip_without_display!();
+    // Fixed directory for the incremental macroquad build. The story exercises
+    // every journal entry kind — narrator, say, pause, menu — plus a variable,
+    // so the rewind chain (fbl_reset_story, journal truncation, silent replay)
+    // compiles over realistic game code.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-rollback");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    \
+         let trust = 0\n    \
+         narrator \"One.\"\n    \
+         mei \"Two.\"\n    \
+         pause\n    \
+         menu:\n        \
+         \"Go.\":\n            \
+         narrator \"Three.\"\n        \
+         \"Stay.\":\n            \
+         narrator \"Four.\"\n    \
+         trust += 1\n    \
+         narrator \"Five.\"\n    \
+         return\n",
+    )
+    .expect("write story");
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    // `FBL_SMOKE_ROLLBACK=0` drives the overlay on the first wait: open it,
+    // click through to the Rollback screen, pick entry 0. The generated overlay
+    // check must then reset variables, truncate the journal, and silently replay
+    // up to the first utterance; the story then finishes live. Replay is
+    // deterministic, so the rewind's observable trace is the diagnostic line
+    // `rollback_to` prints — the overlay's row list and keyboard navigation are
+    // covered by fabellum-video unit tests, journal and replay mechanics by
+    // fabellum-runtime unit tests.
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_ROLLBACK", "0")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(played.contains("fabellum: rolled back to 0"), "{played}");
+}
+
+#[test]
 fn achievements_persist_across_runs() {
     let scratch = Scratch::new("achievements");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

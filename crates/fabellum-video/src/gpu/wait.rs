@@ -40,6 +40,8 @@ impl Gpu {
     /// then requests the load, so the story jumps to the slot's checkpoint.
     /// `FBL_SMOKE_SAVE=<slot>` requests a save of that slot instead, so the
     /// generated overlay check writes the checkpoint and its thumbnail.
+    /// `FBL_SMOKE_ROLLBACK=<entry>` rewinds to that journal entry, so the
+    /// generated overlay check resets the story and replays to the entry.
     pub(super) async fn wait_advance(&mut self) {
         if self.smoke_takeover().await {
             return;
@@ -58,8 +60,8 @@ impl Gpu {
         self.wait_frames(Some(seconds)).await;
     }
 
-    /// The scripted smoke takeover (`FBL_SMOKE_LOAD`/`FBL_SMOKE_SAVE`);
-    /// returns `true` when the wait ended through it.
+    /// The scripted smoke takeover (`FBL_SMOKE_LOAD`, `FBL_SMOKE_SAVE`, or
+    /// `FBL_SMOKE_ROLLBACK`); returns `true` when the wait ended through it.
     async fn smoke_takeover(&mut self) -> bool {
         if let Some(slot) = self.smoke_load.take() {
             self.smoke_overlay_cycle().await;
@@ -68,6 +70,10 @@ impl Gpu {
         }
         if let Some(slot) = self.smoke_save.take() {
             self.save_request = Some(slot);
+            return true;
+        }
+        if let Some(target) = self.smoke_rollback.take() {
+            self.smoke_rollback_cycle(target).await;
             return true;
         }
         false
@@ -101,7 +107,10 @@ impl Gpu {
                 continue;
             }
             if is_key_pressed(KeyCode::Escape) {
-                self.overlay = Some(Overlay::new(&fabellum_runtime::save::slots()));
+                self.overlay = Some(Overlay::new(
+                    &fabellum_runtime::save::slots(),
+                    &self.journal,
+                ));
                 continue;
             }
             if is_mouse_button_pressed(MouseButton::Left)
@@ -121,8 +130,9 @@ impl Gpu {
     }
 
     /// Renders the menu until the player picks a row (smoke mode: option 0).
-    /// Esc opens the save/load overlay; a load ends the wait with option 0,
-    /// because the generated overlay check jumps before the branch runs.
+    /// Esc opens the save/load overlay; a load or rollback ends the wait with
+    /// option 0, because the generated overlay check jumps before the branch
+    /// runs.
     pub(super) async fn wait_choice(&mut self) -> usize {
         loop {
             let (_, mouse_y) = mouse_position();
@@ -150,7 +160,10 @@ impl Gpu {
                 continue;
             }
             if is_key_pressed(KeyCode::Escape) {
-                self.overlay = Some(Overlay::new(&fabellum_runtime::save::slots()));
+                self.overlay = Some(Overlay::new(
+                    &fabellum_runtime::save::slots(),
+                    &self.journal,
+                ));
                 continue;
             }
             if is_mouse_button_pressed(MouseButton::Left)
@@ -179,10 +192,13 @@ impl Gpu {
     }
 
     /// Drives a scripted click-through of every overlay screen so smoke runs
-    /// exercise the overlay drawing without real input: Main, Save, Load, then
-    /// closed.
+    /// exercise the overlay drawing without real input: Main, Save, Load,
+    /// Rollback, then closed.
     async fn smoke_overlay_cycle(&mut self) {
-        self.overlay = Some(Overlay::new(&fabellum_runtime::save::slots()));
+        self.overlay = Some(Overlay::new(
+            &fabellum_runtime::save::slots(),
+            &self.journal,
+        ));
         self.smoke_phase().await;
         self.smoke_click(0);
         self.smoke_phase().await;
@@ -192,7 +208,34 @@ impl Gpu {
         self.smoke_phase().await;
         self.smoke_esc();
         self.smoke_phase().await;
+        self.smoke_click(2);
+        self.smoke_phase().await;
         self.smoke_esc();
+        self.smoke_phase().await;
+        self.smoke_esc();
+    }
+
+    /// Drives a scripted rollback: open the overlay, click through to the
+    /// Rollback screen, then pick the row carrying journal entry `target`.
+    async fn smoke_rollback_cycle(&mut self, target: usize) {
+        self.overlay = Some(Overlay::new(
+            &fabellum_runtime::save::slots(),
+            &self.journal,
+        ));
+        self.smoke_phase().await;
+        self.smoke_click(2);
+        self.smoke_phase().await;
+        let index = self.overlay.as_ref().and_then(|overlay| {
+            overlay
+                .rows()
+                .iter()
+                .position(|row| row.entry == Some(target))
+        });
+        let Some(index) = index else {
+            eprintln!("fabellum: smoke rollback: journal has no entry {target}");
+            std::process::exit(1);
+        };
+        self.smoke_click(index);
     }
 
     /// Renders the open overlay for `SMOKE_PHASE_FRAMES` frames.
@@ -273,7 +316,7 @@ impl Gpu {
     }
 
     /// Applies one overlay action; returns `true` when the wait must end
-    /// (a load was requested).
+    /// (a load or a rollback was requested).
     fn apply_overlay_action(&mut self, action: Action) -> bool {
         match action {
             Action::None => false,
@@ -289,6 +332,11 @@ impl Gpu {
             Action::Load(slot) => {
                 self.overlay = None;
                 self.load_request = Some(slot);
+                true
+            }
+            Action::Rollback(index) => {
+                self.overlay = None;
+                self.rollback_request = Some(index);
                 true
             }
         }

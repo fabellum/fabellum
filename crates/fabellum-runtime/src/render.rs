@@ -3,6 +3,7 @@
 
 //! Rendering seam: how story text reaches the player.
 
+use crate::journal::JournalEntry;
 use std::future::Future;
 
 /// A reusable sprite placement defined by `transform NAME:` (spec §4.3b).
@@ -127,6 +128,10 @@ pub trait Renderer {
     fn take_rollback_request(&mut self) -> Option<usize> {
         None
     }
+    /// Mirrors the rollback journal to the renderer so its overlay can list
+    /// utterances (spec §4.15); renderers without an overlay ignore it
+    /// (default no-op).
+    fn sync_journal(&mut self, _entries: &[JournalEntry]) {}
     /// Grabs the current frame as PNG bytes for a save thumbnail; renderers
     /// without a window report none (default).
     #[must_use]

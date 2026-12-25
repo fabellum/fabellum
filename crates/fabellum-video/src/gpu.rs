@@ -4,6 +4,7 @@
 //! The GPU backend: draws scenes, sprite placeholders, dialogue, and menus
 //! through macroquad, driving the story frame by frame.
 
+use fabellum_runtime::journal::JournalEntry;
 use fabellum_runtime::render::{Renderer, Style, Transform};
 use macroquad::audio::play_sound_once;
 use macroquad::color::Color;
@@ -48,8 +49,11 @@ pub struct Gpu {
     overlay: Option<Overlay>,
     save_request: Option<String>,
     load_request: Option<String>,
+    rollback_request: Option<usize>,
+    journal: Vec<JournalEntry>,
     smoke_load: Option<String>,
     smoke_save: Option<String>,
+    smoke_rollback: Option<usize>,
     transition: Option<TransitionState>,
     frames: u64,
     autoclose: bool,
@@ -82,12 +86,17 @@ impl Gpu {
             overlay: None,
             save_request: None,
             load_request: None,
+            rollback_request: None,
+            journal: Vec::new(),
             smoke_load: std::env::var("FBL_SMOKE_LOAD")
                 .ok()
                 .filter(|slot| !slot.is_empty()),
             smoke_save: std::env::var("FBL_SMOKE_SAVE")
                 .ok()
                 .filter(|slot| !slot.is_empty()),
+            smoke_rollback: std::env::var("FBL_SMOKE_ROLLBACK")
+                .ok()
+                .and_then(|value| value.parse().ok()),
             transition: None,
             frames: 0,
             autoclose,
@@ -305,6 +314,15 @@ impl Renderer for Gpu {
 
     fn take_load_request(&mut self) -> Option<String> {
         self.load_request.take()
+    }
+
+    fn take_rollback_request(&mut self) -> Option<usize> {
+        self.rollback_request.take()
+    }
+
+    fn sync_journal(&mut self, entries: &[JournalEntry]) {
+        self.journal.clear();
+        self.journal.extend_from_slice(entries);
     }
 
     fn screenshot(&self) -> Option<Vec<u8>> {

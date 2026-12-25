@@ -199,6 +199,7 @@ impl<R: Renderer> Game<R> {
         let refs: Vec<&str> = translated.iter().map(String::as_str).collect();
         let chosen = self.renderer.choose(&refs).await;
         self.journal.set_last_choice(chosen);
+        self.renderer.sync_journal(self.journal.entries());
         chosen
     }
 
@@ -349,11 +350,13 @@ impl<R: Renderer> Game<R> {
     /// everything from `target` on, and the next replay pass re-executes the
     /// story silently until `target` renders again. Story variables are the
     /// caller's responsibility — generated code resets them before calling
-    /// this.
+    /// this. The rewind prints a diagnostic line, like saves and loads do.
     pub fn rollback_to(&mut self, target: usize) {
         self.journal.truncate_to(target);
         self.journal.start_replay(target);
         self.pre_rollback_sprites = self.sprites.clone();
+        self.renderer.sync_journal(self.journal.entries());
+        eprintln!("fabellum: rolled back to {target}");
     }
 
     /// Takes the renderer's pending save request (the slot its overlay asked
@@ -423,14 +426,15 @@ impl<R: Renderer> Game<R> {
     /// renders now: a rewind replay suppresses everything before the target
     /// and re-syncs the display at the target itself (spec §4.15).
     async fn announce(&mut self, entry: JournalEntry) -> bool {
-        match self.journal.begin(entry) {
-            Utterance::Suppressed => false,
-            Utterance::Resumed => {
-                self.sync_display().await;
-                true
-            }
-            Utterance::Live => true,
+        let utterance = self.journal.begin(entry);
+        if utterance == Utterance::Suppressed {
+            return false;
         }
+        if utterance == Utterance::Resumed {
+            self.sync_display().await;
+        }
+        self.renderer.sync_journal(self.journal.entries());
+        true
     }
 
     /// Rebuilds the picture at the rewind target once replay gets there:
@@ -560,6 +564,7 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         events: Rc<RefCell<Vec<Event>>>,
+        journal: Rc<RefCell<Vec<JournalEntry>>>,
         picks: std::collections::VecDeque<usize>,
         save_requests: std::collections::VecDeque<String>,
         load_requests: std::collections::VecDeque<String>,
@@ -690,6 +695,9 @@ mod tests {
         fn take_rollback_request(&mut self) -> Option<usize> {
             self.rollback_requests.pop_front()
         }
+        fn sync_journal(&mut self, entries: &[JournalEntry]) {
+            *self.journal.borrow_mut() = entries.to_vec();
+        }
         fn screenshot(&self) -> Option<Vec<u8>> {
             self.screenshot.clone()
         }
@@ -699,6 +707,7 @@ mod tests {
         let events = Rc::new(RefCell::new(Vec::new()));
         let recorder = Recorder {
             events: Rc::clone(&events),
+            journal: Rc::new(RefCell::new(Vec::new())),
             picks: picks.to_vec().into(),
             save_requests: std::collections::VecDeque::new(),
             load_requests: std::collections::VecDeque::new(),
@@ -706,6 +715,22 @@ mod tests {
             screenshot: None,
         };
         (Game::with_renderer(recorder), events)
+    }
+
+    /// Like [`record`], but hands back the renderer's journal mirror: the
+    /// seam the rollback overlay lists utterances through (spec §4.15).
+    fn record_journal(picks: &[usize]) -> (Game<Recorder>, Rc<RefCell<Vec<JournalEntry>>>) {
+        let journal = Rc::new(RefCell::new(Vec::new()));
+        let recorder = Recorder {
+            events: Rc::new(RefCell::new(Vec::new())),
+            journal: Rc::clone(&journal),
+            picks: picks.to_vec().into(),
+            save_requests: std::collections::VecDeque::new(),
+            load_requests: std::collections::VecDeque::new(),
+            rollback_requests: std::collections::VecDeque::new(),
+            screenshot: None,
+        };
+        (Game::with_renderer(recorder), journal)
     }
 
     #[test]
@@ -1174,6 +1199,7 @@ mod tests {
     fn save_and_load_requests_delegate_to_the_renderer() {
         let mut game = Game::with_renderer(Recorder {
             events: Rc::new(RefCell::new(Vec::new())),
+            journal: Rc::new(RefCell::new(Vec::new())),
             picks: std::collections::VecDeque::new(),
             save_requests: vec!["1".to_string()].into(),
             load_requests: vec!["2".to_string()].into(),
@@ -1234,6 +1260,7 @@ mod tests {
     fn rollback_requests_delegate_to_the_renderer() {
         let mut game = Game::with_renderer(Recorder {
             events: Rc::new(RefCell::new(Vec::new())),
+            journal: Rc::new(RefCell::new(Vec::new())),
             picks: std::collections::VecDeque::new(),
             save_requests: std::collections::VecDeque::new(),
             load_requests: std::collections::VecDeque::new(),
@@ -1358,5 +1385,39 @@ mod tests {
                 Event::Narrate("Two.".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn the_journal_mirrors_to_the_renderer() {
+        let (mut game, mirror) = record_journal(&[]);
+        block_on(game.narrator("One."));
+        assert_eq!(*mirror.borrow(), vec![JournalEntry::narrator("One.")]);
+        block_on(game.say("mei", "Two."));
+        assert_eq!(
+            *mirror.borrow(),
+            vec![
+                JournalEntry::narrator("One."),
+                JournalEntry::say("mei", "Two."),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rollback_truncates_the_renderer_mirror() {
+        let (mut game, mirror) = record_journal(&[]);
+        block_on(game.narrator("One."));
+        block_on(game.say("mei", "Two."));
+        game.rollback_to(1);
+        assert_eq!(*mirror.borrow(), vec![JournalEntry::narrator("One.")]);
+    }
+
+    #[test]
+    fn a_menu_records_its_choice_in_the_renderer_mirror() {
+        let (mut game, mirror) = record_journal(&[1]);
+        let picked = block_on(game.menu(&["Go.", "Stay."]));
+        assert_eq!(picked, 1);
+        let entries = mirror.borrow();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].choice, Some(1));
     }
 }

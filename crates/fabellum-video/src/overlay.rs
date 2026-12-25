@@ -3,11 +3,12 @@
 
 //! The save/load overlay: a pure state machine over screens and rows.
 //!
-//! The overlay has three screens — Main (Save / Load / Resume), Save (slot
-//! grid), Load (existing slots grid) — and turns player input into [`Action`]s
-//! the GPU backend applies. Keeping the machine pure lets the whole flow be
-//! tested without a graphics context.
+//! The overlay has four screens — Main (Save / Load / Rollback / Resume),
+//! Save (slot grid), Load (existing slots grid), Rollback (journal list) —
+//! and turns player input into [`Action`]s the GPU backend applies. Keeping
+//! the machine pure lets the whole flow be tested without a graphics context.
 
+use fabellum_runtime::journal::{JournalEntry, JournalKind};
 use fabellum_runtime::save::SlotMeta;
 
 use crate::grid::{Grid, format_saved_at};
@@ -16,19 +17,24 @@ use crate::menu::row_index_at;
 /// Which screen the overlay shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Screen {
-    /// Save / Load / Resume.
+    /// Save / Load / Rollback / Resume.
     Main,
     /// Fixed slots 1–10 plus any existing slot beyond them.
     Save,
     /// Existing slots only.
     Load,
+    /// Journal entries to rewind to (spec §4.15).
+    Rollback,
 }
 
-/// One clickable row or grid cell; navigation rows carry no `slot`.
+/// One clickable row or grid cell; navigation rows carry no `slot` or
+/// `entry`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
     pub(crate) text: String,
     pub(crate) slot: Option<String>,
+    /// Journal index this row rewinds to, for rollback rows.
+    pub(crate) entry: Option<usize>,
     /// Formatted save date, for grid cells of existing slots.
     pub(crate) subtitle: Option<String>,
     /// Thumbnail image path, for grid cells of existing slots.
@@ -46,6 +52,8 @@ pub(crate) enum Action {
     Save(String),
     /// Load `slot`; the story jumps to its checkpoint.
     Load(String),
+    /// Rewind to journal entry `index`; the story replays from the start.
+    Rollback(usize),
 }
 
 /// Keyboard navigation for one frame; at most one key fires per frame.
@@ -76,18 +84,21 @@ pub(crate) struct Input {
 pub(crate) struct Overlay {
     screen: Screen,
     slots: Vec<SlotMeta>,
+    entries: Vec<JournalEntry>,
     rows: Vec<Row>,
     selected: Option<usize>,
 }
 
 impl Overlay {
-    /// Opens on the main screen with the game's existing slots. Nothing is
-    /// selected until the player presses an arrow key or hovers a row.
+    /// Opens on the main screen with the game's existing slots and the
+    /// rollback journal it may rewind through. Nothing is selected until
+    /// the player presses an arrow key or hovers a row.
     #[must_use]
-    pub(crate) fn new(slots: &[SlotMeta]) -> Self {
+    pub(crate) fn new(slots: &[SlotMeta], entries: &[JournalEntry]) -> Self {
         Self {
             screen: Screen::Main,
             slots: slots.to_vec(),
+            entries: entries.to_vec(),
             rows: main_rows(),
             selected: None,
         }
@@ -118,7 +129,7 @@ impl Overlay {
         }
         let count = self.rows.len();
         match self.screen {
-            Screen::Main => self.step_list(input, count),
+            Screen::Main | Screen::Rollback => self.step_list(input, count),
             Screen::Save | Screen::Load => self.step_grid(input, count),
         }
     }
@@ -200,7 +211,7 @@ impl Overlay {
     fn escape(&mut self) -> Action {
         match self.screen {
             Screen::Main => Action::Close,
-            Screen::Save | Screen::Load => {
+            Screen::Save | Screen::Load | Screen::Rollback => {
                 self.screen = Screen::Main;
                 self.rows = main_rows();
                 self.selected = None;
@@ -217,10 +228,12 @@ impl Overlay {
             Screen::Main => self.open_subscreen(index),
             Screen::Save => row.slot.clone().map_or(Action::None, Action::Save),
             Screen::Load => row.slot.clone().map_or(Action::None, Action::Load),
+            Screen::Rollback => row.entry.map_or(Action::None, Action::Rollback),
         }
     }
 
-    /// Main-screen rows are fixed: 0 saves, 1 loads, anything else resumes.
+    /// Main-screen rows are fixed: 0 saves, 1 loads, 2 rolls back, anything
+    /// else resumes.
     fn open_subscreen(&mut self, index: usize) -> Action {
         match index {
             0 => {
@@ -231,6 +244,10 @@ impl Overlay {
                 self.screen = Screen::Load;
                 self.rows = load_rows(&self.slots);
             }
+            2 => {
+                self.screen = Screen::Rollback;
+                self.rows = rollback_rows(&self.entries);
+            }
             _ => return Action::Close,
         }
         self.selected = None;
@@ -239,11 +256,12 @@ impl Overlay {
 }
 
 fn main_rows() -> Vec<Row> {
-    ["Save", "Load", "Resume"]
+    ["Save", "Load", "Rollback", "Resume"]
         .iter()
         .map(|text| Row {
             text: (*text).to_string(),
             slot: None,
+            entry: None,
             subtitle: None,
             thumbnail: None,
         })
@@ -260,6 +278,7 @@ fn save_rows(slots: &[SlotMeta]) -> Vec<Row> {
             Row {
                 text: slot.clone(),
                 slot: Some(slot),
+                entry: None,
                 subtitle: found.and_then(|meta| meta.saved_at).map(format_saved_at),
                 thumbnail: found.and_then(|meta| meta.thumbnail.clone()),
             }
@@ -273,6 +292,7 @@ fn save_rows(slots: &[SlotMeta]) -> Vec<Row> {
             rows.push(Row {
                 text: meta.slot.clone(),
                 slot: Some(meta.slot.clone()),
+                entry: None,
                 subtitle: meta.saved_at.map(format_saved_at),
                 thumbnail: meta.thumbnail.clone(),
             });
@@ -287,6 +307,7 @@ fn load_rows(slots: &[SlotMeta]) -> Vec<Row> {
         return vec![Row {
             text: "No saves yet".to_string(),
             slot: None,
+            entry: None,
             subtitle: None,
             thumbnail: None,
         }];
@@ -296,15 +317,56 @@ fn load_rows(slots: &[SlotMeta]) -> Vec<Row> {
         .map(|meta| Row {
             text: meta.slot.clone(),
             slot: Some(meta.slot.clone()),
+            entry: None,
             subtitle: meta.saved_at.map(format_saved_at),
             thumbnail: meta.thumbnail.clone(),
         })
         .collect()
 }
 
+/// One row per journal entry, oldest first; a single inert placeholder
+/// when the journal is empty.
+fn rollback_rows(entries: &[JournalEntry]) -> Vec<Row> {
+    if entries.is_empty() {
+        return vec![Row {
+            text: "Nothing to roll back to".to_string(),
+            slot: None,
+            entry: None,
+            subtitle: None,
+            thumbnail: None,
+        }];
+    }
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| Row {
+            text: utterance_text(entry),
+            slot: None,
+            entry: Some(index),
+            subtitle: None,
+            thumbnail: None,
+        })
+        .collect()
+}
+
+/// One journal entry as an overlay row label, matching the terminal
+/// renderer's line format.
+fn utterance_text(entry: &JournalEntry) -> String {
+    match entry.kind {
+        JournalKind::Narrator | JournalKind::Menu => entry.text.clone(),
+        JournalKind::Say => format!(
+            "{}: {}",
+            entry.speaker.as_deref().unwrap_or_default(),
+            entry.text
+        ),
+        JournalKind::Pause => "Pause".to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Action, Input, Nav, Overlay};
+    use super::{Action, Input, Nav, Overlay, Screen};
+    use fabellum_runtime::journal::JournalEntry;
     use fabellum_runtime::save::SlotMeta;
 
     fn meta(slot: &str, label: &str) -> SlotMeta {
@@ -360,15 +422,23 @@ mod tests {
     }
 
     #[test]
-    fn the_main_screen_offers_save_load_and_resume() {
-        let overlay = Overlay::new(&[]);
-        assert_eq!(texts(overlay.rows()), ["Save", "Load", "Resume"]);
-        assert!(overlay.rows().iter().all(|row| row.slot.is_none()));
+    fn the_main_screen_offers_save_load_rollback_and_resume() {
+        let overlay = Overlay::new(&[], &[]);
+        assert_eq!(
+            texts(overlay.rows()),
+            ["Save", "Load", "Rollback", "Resume"]
+        );
+        assert!(
+            overlay
+                .rows()
+                .iter()
+                .all(|row| row.slot.is_none() && row.entry.is_none())
+        );
     }
 
     #[test]
     fn clicking_save_opens_the_save_screen() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         let action = overlay.step(&click(220.0));
         assert_eq!(action, Action::None);
         assert_eq!(
@@ -379,7 +449,7 @@ mod tests {
 
     #[test]
     fn clicking_a_save_cell_saves_to_its_slot() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         overlay.step(&click(220.0));
         // The save screen is a grid: ten cells, four columns, block centered
         // at left = 56, top = 89; cell 0 spans (56, 89)–(256, 219).
@@ -394,7 +464,7 @@ mod tests {
             meta("auto", "start"),
             meta("11", "start"),
         ];
-        let mut overlay = Overlay::new(&slots);
+        let mut overlay = Overlay::new(&slots, &[]);
         overlay.step(&click(220.0));
         let shown = texts(overlay.rows());
         assert_eq!(shown.len(), 12);
@@ -404,24 +474,27 @@ mod tests {
 
     #[test]
     fn esc_returns_from_the_save_screen_to_main() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         overlay.step(&click(220.0));
         let action = overlay.step(&esc());
         assert_eq!(action, Action::None);
-        assert_eq!(texts(overlay.rows()), ["Save", "Load", "Resume"]);
+        assert_eq!(
+            texts(overlay.rows()),
+            ["Save", "Load", "Rollback", "Resume"]
+        );
         assert_eq!(overlay.selected(), None);
     }
 
     #[test]
     fn esc_on_the_main_screen_closes_the_overlay() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         assert_eq!(overlay.step(&esc()), Action::Close);
     }
 
     #[test]
     fn the_load_screen_lists_existing_slots() {
         let slots = vec![meta("1", "start"), meta("2", "two")];
-        let mut overlay = Overlay::new(&slots);
+        let mut overlay = Overlay::new(&slots, &[]);
         overlay.step(&click(280.0));
         assert_eq!(texts(overlay.rows()), ["1", "2"]);
         // Two cells center as one row: block 416px wide at left = 272, top = 235.
@@ -431,7 +504,7 @@ mod tests {
 
     #[test]
     fn an_empty_load_screen_offers_a_placeholder_row() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         overlay.step(&click(280.0));
         assert_eq!(overlay.rows().len(), 1);
         assert_eq!(overlay.rows()[0].text, "No saves yet");
@@ -443,13 +516,13 @@ mod tests {
 
     #[test]
     fn nothing_is_selected_when_the_overlay_opens() {
-        let overlay = Overlay::new(&[]);
+        let overlay = Overlay::new(&[], &[]);
         assert_eq!(overlay.selected(), None);
     }
 
     #[test]
     fn arrows_move_the_selection_and_enter_activates() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         assert_eq!(overlay.selected(), None);
         overlay.step(&Input {
             nav: Nav::Down,
@@ -473,41 +546,44 @@ mod tests {
 
     #[test]
     fn enter_activates_the_hovered_row_when_nothing_is_selected() {
-        let mut overlay = Overlay::new(&[]);
-        // Row 2 ("Resume") spans y = 330..390 with rows centered in 600px.
+        let mut overlay = Overlay::new(&[], &[]);
+        // Row 3 ("Resume") spans y = 360..420 with rows centered in 600px.
         let action = overlay.step(&Input {
             nav: Nav::Enter,
-            ..input(350.0)
+            ..input(400.0)
         });
         assert_eq!(action, Action::Close);
     }
 
     #[test]
     fn up_wraps_the_selection_to_the_last_row() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
+        overlay.step(&Input {
+            nav: Nav::Up,
+            ..input(0.0)
+        });
+        assert_eq!(overlay.selected(), Some(3));
         overlay.step(&Input {
             nav: Nav::Up,
             ..input(0.0)
         });
         assert_eq!(overlay.selected(), Some(2));
-        overlay.step(&Input {
-            nav: Nav::Up,
-            ..input(0.0)
-        });
-        assert_eq!(overlay.selected(), Some(1));
     }
 
     #[test]
     fn clicks_outside_the_band_do_nothing() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         assert_eq!(overlay.step(&click(100.0)), Action::None);
         assert_eq!(overlay.step(&click(500.0)), Action::None);
-        assert_eq!(texts(overlay.rows()), ["Save", "Load", "Resume"]);
+        assert_eq!(
+            texts(overlay.rows()),
+            ["Save", "Load", "Rollback", "Resume"]
+        );
     }
 
     #[test]
     fn grid_arrows_move_by_column_and_wrap() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         overlay.step(&click(220.0));
         let down = Input {
             nav: Nav::Down,
@@ -543,7 +619,7 @@ mod tests {
 
     #[test]
     fn grid_enter_activates_the_selected_cell() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         overlay.step(&click(220.0));
         overlay.step(&Input {
             nav: Nav::Down,
@@ -558,7 +634,7 @@ mod tests {
 
     #[test]
     fn grid_hover_with_enter_activates_the_cell() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         overlay.step(&click(220.0));
         // Cell 5 (row 1, column 1) centers at (372, 300).
         let action = overlay.step(&Input {
@@ -570,7 +646,7 @@ mod tests {
 
     #[test]
     fn grid_clicks_on_gaps_and_edges_do_nothing() {
-        let mut overlay = Overlay::new(&[]);
+        let mut overlay = Overlay::new(&[], &[]);
         overlay.step(&click(220.0));
         assert_eq!(overlay.step(&click_xy(260.0, 154.0)), Action::None);
         assert_eq!(overlay.step(&click_xy(10.0, 10.0)), Action::None);
@@ -581,7 +657,7 @@ mod tests {
         let mut existing = meta("3", "start");
         existing.saved_at = Some(1_767_225_600);
         existing.thumbnail = Some("saves/3.png".to_string());
-        let mut overlay = Overlay::new(&[existing]);
+        let mut overlay = Overlay::new(&[existing], &[]);
         overlay.step(&click(220.0));
         let rows = overlay.rows();
         assert_eq!(rows[2].subtitle.as_deref(), Some("2026-01-01 00:00"));
@@ -595,10 +671,109 @@ mod tests {
         let mut existing = meta("1", "start");
         existing.saved_at = Some(1_767_292_860);
         existing.thumbnail = Some("saves/1.png".to_string());
-        let mut overlay = Overlay::new(&[existing]);
+        let mut overlay = Overlay::new(&[existing], &[]);
         overlay.step(&click(280.0));
         let rows = overlay.rows();
         assert_eq!(rows[0].subtitle.as_deref(), Some("2026-01-01 18:41"));
         assert_eq!(rows[0].thumbnail.as_deref(), Some("saves/1.png"));
+    }
+
+    #[test]
+    fn the_rollback_screen_lists_journal_entries() {
+        let mut overlay = Overlay::new(
+            &[],
+            &[
+                JournalEntry::narrator("Once upon a time."),
+                JournalEntry::say("mei", "Hello."),
+            ],
+        );
+        // Row 2 of the main screen ("Rollback") spans y = 300..360.
+        let action = overlay.step(&click(320.0));
+        assert_eq!(action, Action::None);
+        assert_eq!(overlay.screen(), Screen::Rollback);
+        assert_eq!(texts(overlay.rows()), ["Once upon a time.", "mei: Hello."]);
+    }
+
+    #[test]
+    fn clicking_a_rollback_row_rewinds_to_that_entry() {
+        let mut overlay = Overlay::new(
+            &[],
+            &[
+                JournalEntry::narrator("One."),
+                JournalEntry::pause(),
+                JournalEntry::say("mei", "Two."),
+            ],
+        );
+        overlay.step(&click(320.0));
+        // Three rows center in 600px: the band starts at y = 210, so y = 280
+        // hits row 1, the pause.
+        assert_eq!(overlay.step(&click(280.0)), Action::Rollback(1));
+    }
+
+    #[test]
+    fn esc_from_the_rollback_screen_returns_to_main() {
+        let mut overlay = Overlay::new(&[], &[JournalEntry::narrator("One.")]);
+        overlay.step(&click(320.0));
+        let action = overlay.step(&esc());
+        assert_eq!(action, Action::None);
+        assert_eq!(overlay.screen(), Screen::Main);
+        assert_eq!(
+            texts(overlay.rows()),
+            ["Save", "Load", "Rollback", "Resume"]
+        );
+        assert_eq!(overlay.selected(), None);
+    }
+
+    #[test]
+    fn an_empty_rollback_screen_offers_a_placeholder_row() {
+        let mut overlay = Overlay::new(&[], &[]);
+        overlay.step(&click(320.0));
+        assert_eq!(overlay.rows().len(), 1);
+        assert_eq!(overlay.rows()[0].text, "Nothing to roll back to");
+        assert!(overlay.rows()[0].entry.is_none());
+        // The single placeholder row centers at y = 270..330; clicking it is
+        // inert.
+        assert_eq!(overlay.step(&click(300.0)), Action::None);
+    }
+
+    #[test]
+    fn keyboard_navigation_reaches_every_rollback_row() {
+        let entries: Vec<JournalEntry> = (0..15)
+            .map(|index| JournalEntry::narrator(&format!("Line {index}.")))
+            .collect();
+        let mut overlay = Overlay::new(&[], &entries);
+        overlay.step(&click(320.0));
+        // No cap: every journal entry gets a row, and a band taller than the
+        // screen starts at the top.
+        assert_eq!(overlay.rows().len(), 15);
+        // The first Down selects row 0, so reaching row 14 takes 15 presses.
+        for _ in 0..15 {
+            overlay.step(&Input {
+                nav: Nav::Down,
+                ..input(0.0)
+            });
+        }
+        assert_eq!(overlay.selected(), Some(14));
+        let action = overlay.step(&Input {
+            nav: Nav::Enter,
+            ..input(0.0)
+        });
+        assert_eq!(action, Action::Rollback(14));
+    }
+
+    #[test]
+    fn rollback_rows_carry_their_journal_index() {
+        let mut overlay = Overlay::new(
+            &[],
+            &[
+                JournalEntry::narrator("One."),
+                JournalEntry::menu("Go. / Stay."),
+            ],
+        );
+        overlay.step(&click(320.0));
+        let rows = overlay.rows();
+        assert_eq!(rows[0].entry, Some(0));
+        assert_eq!(rows[1].entry, Some(1));
+        assert_eq!(rows[1].text, "Go. / Stay.");
     }
 }
