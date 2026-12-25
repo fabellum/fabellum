@@ -134,6 +134,9 @@ label wrap_up:
 label good_end:
     scene rooftop at dawn with fade
     $ unlock("cg_rooftop")
+    # The rooftop lingers: the timed pause ends on its own after 2.5 seconds,
+    # or earlier when the player clicks (spec §4.4b).
+    pause 2.5
     narrator "You walk home as the sun rises."
     narrator "THE END — a good night's work."
     jump fin
@@ -141,6 +144,7 @@ label good_end:
 label bad_end:
     scene rooftop at dawn with dissolve
     $ unlock("cg_rooftop")
+    pause 2.5
     narrator "You walk home under a rain that never quite stopped."
     narrator "THE END — trust is fragile."
     jump fin

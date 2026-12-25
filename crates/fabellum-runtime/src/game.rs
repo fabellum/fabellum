@@ -97,6 +97,12 @@ impl<R: Renderer> Game<R> {
         self.renderer.pause().await;
     }
 
+    /// Waits up to `seconds` for the player to advance; input ends the wait
+    /// early in renderers that support it (spec §4.4b).
+    pub async fn pause_for(&mut self, seconds: f64) {
+        self.renderer.pause_for(seconds).await;
+    }
+
     /// Registers the image `name` (a `show`/`scene` key such as `eileen happy`
     /// or `street night`) at asset `path`, overriding the conventional lookup.
     /// Registering a name again replaces its path.
@@ -617,6 +623,15 @@ mod tests {
         let (mut game, events) = record(&[]);
         block_on(async {
             game.pause().await;
+        });
+        assert_eq!(*events.borrow(), vec![Event::Pause]);
+    }
+
+    #[test]
+    fn pause_for_reaches_the_renderer() {
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.pause_for(2.5).await;
         });
         assert_eq!(*events.borrow(), vec![Event::Pause]);
     }

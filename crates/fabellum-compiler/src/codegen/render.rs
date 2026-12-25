@@ -3,7 +3,7 @@
 
 //! Emission of renderer-facing commands: scene, character, dialogue, audio.
 
-use super::expr::rust_string;
+use super::expr::{rust_float, rust_string};
 use super::{CodegenError, error, line, style_literal};
 use crate::ast::Statement;
 
@@ -61,8 +61,8 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
                 &format!("{pad}game.narrator({}).await;", rust_string(text)),
             );
         }
-        Statement::Pause => {
-            line(out, &format!("{pad}game.pause().await;"));
+        Statement::Pause { seconds } => {
+            generate_pause(out, *seconds, pad);
         }
         Statement::Say { speaker, text } => {
             line(
@@ -108,6 +108,16 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
         _ => return Err(error("not a render command")),
     }
     Ok(())
+}
+
+/// Emits a pause as `game.pause()` or, with a duration, as `game.pause_for`
+/// with the seconds formatted as a Rust float (spec §4.4b).
+fn generate_pause(out: &mut String, seconds: Option<f64>, pad: &str) {
+    let call = match seconds {
+        Some(seconds) => format!("game.pause_for({}).await;", rust_float(seconds)),
+        None => "game.pause().await;".to_string(),
+    };
+    line(out, &format!("{pad}{call}"));
 }
 
 /// Emits a `preload scene`/`preload character` statement as an awaited

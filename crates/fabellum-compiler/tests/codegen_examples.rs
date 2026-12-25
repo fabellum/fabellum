@@ -53,8 +53,10 @@ fn demo_vn_compiles_through_the_full_pipeline() {
     assert!(rust.contains("game.scene(\"street\").at(\"night\").with(\"fade\").play().await;"));
     assert!(rust.contains("game.preload_scene(\"office\", None).await;"));
     assert!(rust.contains("game.preload_character(\"mei\", Some(\"happy\")).await;"));
-    // The gallery lingers on each unlocked CG with a `pause`.
+    // The gallery lingers on each unlocked CG with a click `pause`, while the
+    // endings breathe with a timed `pause 2.5` (spec §4.4b).
     assert!(rust.contains("game.pause().await;"));
+    assert!(rust.contains("game.pause_for(2.5).await;"));
     assert!(rust.contains("if has_save(\"auto\") {"));
     assert!(rust.contains("game.restore(state.checkpoint).await;"));
     assert!(rust.contains("save::write(\"wrap_up\", \"auto\", &game.snapshot(), "));

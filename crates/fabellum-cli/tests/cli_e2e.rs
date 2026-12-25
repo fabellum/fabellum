@@ -227,6 +227,23 @@ fn a_story_with_loops_runs_in_the_terminal() {
 }
 
 #[test]
+fn a_timed_pause_advances_without_input() {
+    let scratch = Scratch::new("timed-pause");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    pause 0.2\n    narrator \"after the pause\"\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    // A click-wait `pause` would exit at EOF before printing the line; the
+    // timed pause waits out the duration on its own (spec §4.4b).
+    assert!(played.contains("after the pause"), "{played}");
+}
+
+#[test]
 fn image_definitions_override_the_conventional_lookup() {
     let scratch = Scratch::new("image-defs");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

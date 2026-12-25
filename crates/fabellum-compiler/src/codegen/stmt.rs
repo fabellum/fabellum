@@ -75,7 +75,7 @@ fn generate_statement(
         | Statement::Style { .. }
         | Statement::Narrator { .. }
         | Statement::Say { .. }
-        | Statement::Pause
+        | Statement::Pause { .. }
         | Statement::PreloadScene { .. }
         | Statement::PreloadCharacter { .. } => generate_render(out, stmt, &pad, ctx)?,
         Statement::Jump { label } => {
@@ -185,7 +185,7 @@ fn generate_render(
     // be silently dropped.
     if matches!(
         stmt,
-        Statement::Narrator { .. } | Statement::Say { .. } | Statement::Pause
+        Statement::Narrator { .. } | Statement::Say { .. } | Statement::Pause { .. }
     ) {
         save::generate_overlay_check(out, pad, ctx);
     }

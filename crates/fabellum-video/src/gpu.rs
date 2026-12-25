@@ -240,6 +240,13 @@ impl Renderer for Gpu {
         self.wait_advance().await;
     }
 
+    async fn pause_for(&mut self, seconds: f64) {
+        // Ren'Py parity: the pause ends when the duration elapses, but the
+        // player can cut it short with a click, Space, or Enter; Esc still
+        // opens the save/load overlay.
+        self.wait_timed(seconds).await;
+    }
+
     async fn play_music(&mut self, track: &str) {
         self.music.play(&mut self.sounds, track).await;
     }

@@ -154,6 +154,25 @@ label start:
     }
 
     #[test]
+    fn pause_statements_pass_through() {
+        let result = imported("label start:\n    pause\n    pause 2.5\n");
+        assert_eq!(result.script, "label start:\n    pause\n    pause 2.5\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_hard_pause_loses_only_the_hard_modifier() {
+        let result = imported("label start:\n    pause 5.0 hard\n");
+        assert_eq!(result.script, "label start:\n    pause 5.0\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("hard")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
     fn a_while_without_a_condition_is_an_error() {
         let errors = import("label start:\n    while\n").expect_err("fails");
         assert_eq!(errors.len(), 1);

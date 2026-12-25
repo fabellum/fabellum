@@ -248,7 +248,13 @@ pause
 A `pause` is the "look at the picture" beat: in graphics mode the current frame stays on
 screen until the player clicks or presses Space or Enter; in terminal mode it waits for one
 line of input. It changes no state — text, speaker, and sprites are untouched — which makes
-it the building block of CG galleries. A timed pause (`pause 2.5`) is deferred (§9).
+it the building block of CG galleries.
+
+`pause` also takes a duration in seconds: `pause 2.5` waits at most 2.5 seconds, then the
+story continues on its own. In graphics mode the player can still cut the wait short with a
+click, Space, or Enter (Ren'Py parity); Esc keeps opening the save/load overlay. In terminal
+mode the timer is the advance: the pause waits out the duration even without input. A whole
+number is accepted too (`pause 3`).
 
 ### 4.5 `menu`
 
@@ -584,7 +590,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `if cond:`            | `if cond:`                 | identical                               |
 | `while cond:`         | `while cond:`              | identical (§4.13)                       |
 | `break` / `continue`  | `break` / `continue`       | identical                               |
-| `pause`               | `pause`                    | identical; timed `pause 2.5` deferred   |
+| `pause` / `pause 2.5` | `pause` / `pause 2.5`      | identical; `hard` dropped with a warning |
 
 Known gaps (not in v0.1, by design):
 
@@ -603,7 +609,7 @@ is reported as a warning (skipped) or an error (with a line number).
 ## 9. Out of scope for v0.1
 
 Deferred to later versions: animated transform properties (tweens), fully custom windows
-(Ren'Py-style screens), `init` blocks, arbitrary code blocks, timed pauses (`pause 2.5`),
+(Ren'Py-style screens), `init` blocks, arbitrary code blocks,
 and a built-in gallery component
 (scripts assemble galleries from `unlock` / `is_unlocked`, as `examples/demo-vn` does).
 Textbox styling is in v0.1 (§4.3c). The core in §4–§6 is what v0.1 guarantees.

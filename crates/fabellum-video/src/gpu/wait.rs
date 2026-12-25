@@ -7,6 +7,7 @@
 use macroquad::input::{
     KeyCode, MouseButton, is_key_pressed, is_mouse_button_pressed, mouse_position,
 };
+use macroquad::time::get_time;
 use macroquad::window::{next_frame, screen_height, screen_width};
 
 use crate::menu::row_index_at;
@@ -40,15 +41,42 @@ impl Gpu {
     /// `FBL_SMOKE_SAVE=<slot>` requests a save of that slot instead, so the
     /// generated overlay check writes the checkpoint and its thumbnail.
     pub(super) async fn wait_advance(&mut self) {
+        if self.smoke_takeover().await {
+            return;
+        }
+        self.wait_frames(None).await;
+    }
+
+    /// Renders frames until `seconds` elapse or the player clicks, presses
+    /// Space, or Enter — whichever comes first (spec §4.4b); Esc opens the
+    /// save/load overlay. Smoke mode behaves exactly like
+    /// [`Self::wait_advance`]: the scripted takeover ignores real time.
+    pub(super) async fn wait_timed(&mut self, seconds: f64) {
+        if self.smoke_takeover().await {
+            return;
+        }
+        self.wait_frames(Some(seconds)).await;
+    }
+
+    /// The scripted smoke takeover (`FBL_SMOKE_LOAD`/`FBL_SMOKE_SAVE`);
+    /// returns `true` when the wait ended through it.
+    async fn smoke_takeover(&mut self) -> bool {
         if let Some(slot) = self.smoke_load.take() {
             self.smoke_overlay_cycle().await;
             self.load_request = Some(slot);
-            return;
+            return true;
         }
         if let Some(slot) = self.smoke_save.take() {
             self.save_request = Some(slot);
-            return;
+            return true;
         }
+        false
+    }
+
+    /// The shared frame loop: `timed` ends the wait once the duration
+    /// elapses, in addition to input; Esc opens the overlay either way.
+    async fn wait_frames(&mut self, timed: Option<f64>) {
+        let start = get_time();
         loop {
             self.draw();
             next_frame().await;
@@ -79,6 +107,12 @@ impl Gpu {
             if is_mouse_button_pressed(MouseButton::Left)
                 || is_key_pressed(KeyCode::Space)
                 || is_key_pressed(KeyCode::Enter)
+            {
+                self.frames = 0;
+                return;
+            }
+            if let Some(seconds) = timed
+                && get_time() - start >= seconds
             {
                 self.frames = 0;
                 return;

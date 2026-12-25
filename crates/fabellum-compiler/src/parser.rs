@@ -355,8 +355,16 @@ impl Parser<'_> {
 
     fn parse_pause(&mut self) -> Result<Statement, ParseError> {
         self.bump();
+        let seconds = match self.peek() {
+            Some(Token::Float(value)) => Some(*value),
+            Some(Token::Int(value)) => Some(block::int_as_f64(*value)),
+            _ => None,
+        };
+        if seconds.is_some() {
+            self.pos += 1;
+        }
         self.end_statement()?;
-        Ok(Statement::Pause)
+        Ok(Statement::Pause { seconds })
     }
 
     fn parse_break(&mut self) -> Result<Statement, ParseError> {
@@ -481,7 +489,27 @@ mod tests {
             ast("label start:\n    pause"),
             vec![Statement::Label {
                 name: "start".to_owned(),
-                body: vec![Statement::Pause],
+                body: vec![Statement::Pause { seconds: None }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_timed_pause_statement() {
+        // `pause 2.5` waits at most 2.5 seconds before continuing on its own
+        // (spec §4.4b); a whole number is accepted too.
+        assert_eq!(
+            ast("label start:\n    pause 2.5"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Pause { seconds: Some(2.5) }],
+            }]
+        );
+        assert_eq!(
+            ast("label start:\n    pause 3"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Pause { seconds: Some(3.0) }],
             }]
         );
     }

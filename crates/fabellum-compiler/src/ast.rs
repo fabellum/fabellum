@@ -85,8 +85,10 @@ pub enum Statement {
     Call { label: String },
     /// `return`.
     Return,
-    /// `pause` — waits for the player to advance, showing nothing new.
-    Pause,
+    /// `pause [seconds]` — waits for the player to advance, showing nothing
+    /// new. With a duration the wait ends on its own once the time elapses
+    /// (spec §4.4b).
+    Pause { seconds: Option<f64> },
     /// `while condition:` with an indented body; the condition is
     /// re-evaluated before every iteration.
     While {

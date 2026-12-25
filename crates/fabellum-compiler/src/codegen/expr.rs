@@ -152,7 +152,7 @@ pub(super) fn rust_string(text: &str) -> String {
     out
 }
 
-fn rust_float(value: f64) -> String {
+pub(super) fn rust_float(value: f64) -> String {
     let rendered = format!("{value}");
     if rendered.contains('.') || rendered.contains('e') {
         rendered

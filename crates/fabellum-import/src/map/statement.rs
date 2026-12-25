@@ -197,6 +197,36 @@ impl Mapper {
         }
     }
 
+    /// Maps Ren'Py `pause [duration] [hard]` to the Fabellum pause
+    /// (spec §8). `hard` blocks skipping in Ren'Py; Fabellum pauses can
+    /// always be skipped, so the modifier is dropped with a warning.
+    pub(super) fn pause(&mut self, line: &Line, tail: &str) {
+        let mut words = tail.split_whitespace();
+        let Some(word) = words.next() else {
+            self.emit(line, "pause");
+            return;
+        };
+        if word == "hard" {
+            self.warn(line, "`hard` dropped; Fabellum pauses can be skipped");
+            self.emit(line, "pause");
+            return;
+        }
+        let Ok(duration) = word.parse::<f64>() else {
+            self.error(line, &format!("unsupported `pause` detail `{word}`"));
+            return;
+        };
+        if !duration.is_finite() || duration <= 0.0 {
+            self.error(line, "`pause` needs a positive duration");
+            return;
+        }
+        match words.collect::<Vec<_>>().as_slice() {
+            [] => {}
+            ["hard"] => self.warn(line, "`hard` dropped; Fabellum pauses can be skipped"),
+            _ => self.warn(line, "extra `pause` details dropped"),
+        }
+        self.emit(line, &format!("pause {word}"));
+    }
+
     pub(super) fn other(&mut self, line: &Line) {
         if line.text.starts_with('"') || line.text.starts_with('\'') {
             self.string_line(line);

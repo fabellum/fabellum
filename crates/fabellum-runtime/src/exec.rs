@@ -9,15 +9,16 @@ use std::future::Future;
 ///
 /// A current-thread Tokio runtime: story code suspends genuinely — stdin
 /// reads run on tokio's blocking pool while the story task parks, and
-/// spawned tasks run while the story awaits them. Graphics stories run
-/// inside the macroquad event loop instead and never call this.
+/// spawned tasks run while the story awaits them. The time driver is on so
+/// timed pauses can sleep (spec §4.4b). Graphics stories run inside the
+/// macroquad event loop instead and never call this.
 ///
 /// # Panics
 ///
-/// Panics if the runtime fails to build; it does not in practice, as no IO
-/// or time driver is enabled.
+/// Panics if the runtime fails to build; it does not in practice.
 pub fn block_on<F: Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
+        .enable_time()
         .build()
         .expect("the current-thread runtime builds")
         .block_on(future)
@@ -53,5 +54,16 @@ mod tests {
             handle.await.expect("the task finishes") * 2
         });
         assert_eq!(doubled, 42);
+    }
+
+    #[test]
+    fn sleeps_on_the_time_driver() {
+        // A timed pause sleeps on this runtime (spec §4.4b); without the
+        // time driver the sleep panics instead of waiting.
+        let started = std::time::Instant::now();
+        block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        });
+        assert!(started.elapsed() >= std::time::Duration::from_millis(20));
     }
 }

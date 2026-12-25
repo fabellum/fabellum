@@ -61,6 +61,12 @@ pub trait Renderer {
     fn say(&mut self, speaker: &str, text: &str) -> impl Future<Output = ()>;
     /// Waits for the player to advance, showing nothing new (spec §4.4b).
     fn pause(&mut self) -> impl Future<Output = ()>;
+    /// Waits up to `seconds` for the player to advance, showing nothing new
+    /// (spec §4.4b). Renderers that cannot time the wait fall back to the
+    /// click wait; the graphics backend also lets input cut it short.
+    fn pause_for(&mut self, _seconds: f64) -> impl Future<Output = ()> {
+        self.pause()
+    }
     /// Shows a scene with optional variant and transition.
     fn scene(
         &mut self,
@@ -205,6 +211,13 @@ impl Renderer for TerminalRenderer {
         if read_stdin_line().await.is_none() {
             std::process::exit(0);
         }
+    }
+    async fn pause_for(&mut self, seconds: f64) {
+        // The timer is the advance in the terminal: the pause waits out the
+        // duration even without input (spec §4.4b). `from_secs_f64` panics on
+        // negatives, so the duration is clamped to zero.
+        let duration = std::time::Duration::from_secs_f64(seconds.max(0.0));
+        tokio::time::sleep(duration).await;
     }
     async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         let mut line = format!("[scene: {image}");

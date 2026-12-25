@@ -245,7 +245,7 @@ impl Parser<'_> {
 ///
 /// A direct `i64 as f64` cast can lose precision above 2^53, so the decimal
 /// form is parsed instead: it rounds correctly and never fails for `i64`.
-fn int_as_f64(number: i64) -> f64 {
+pub(super) fn int_as_f64(number: i64) -> f64 {
     number.to_string().parse().unwrap_or(f64::MAX)
 }
 
