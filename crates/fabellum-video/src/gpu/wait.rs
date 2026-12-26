@@ -110,6 +110,8 @@ impl Gpu {
                 self.overlay = Some(Overlay::new(
                     &fabellum_runtime::save::slots(),
                     &self.journal,
+                    screen_width(),
+                    screen_height(),
                 ));
                 continue;
             }
@@ -163,6 +165,8 @@ impl Gpu {
                 self.overlay = Some(Overlay::new(
                     &fabellum_runtime::save::slots(),
                     &self.journal,
+                    screen_width(),
+                    screen_height(),
                 ));
                 continue;
             }
@@ -198,6 +202,8 @@ impl Gpu {
         self.overlay = Some(Overlay::new(
             &fabellum_runtime::save::slots(),
             &self.journal,
+            screen_width(),
+            screen_height(),
         ));
         self.smoke_phase().await;
         self.smoke_click(0);
@@ -221,6 +227,8 @@ impl Gpu {
         self.overlay = Some(Overlay::new(
             &fabellum_runtime::save::slots(),
             &self.journal,
+            screen_width(),
+            screen_height(),
         ));
         self.smoke_phase().await;
         self.smoke_click(2);

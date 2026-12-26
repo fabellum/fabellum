@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Row construction for the overlay: which rows each screen shows, how new
+//! save slots are numbered, and how overflowing grids split into pages.
+//!
+//! Save screens show filled slots plus a `+` cell that saves to the first
+//! free number; load screens show only what exists. When a grid overflows
+//! the viewport, pages of at most `page_capacity` cells are built, reserving
+//! two cells for the `Next >` / `< Prev` buttons.
+
+use fabellum_runtime::journal::{JournalEntry, JournalKind};
+use fabellum_runtime::save::SlotMeta;
+
+use crate::grid::format_saved_at;
+
+/// What a row does when activated; grid navigation rows carry no slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowKind {
+    /// A save slot, journal entry, or main-menu row.
+    Item,
+    /// The `+` cell: save to the first free slot number.
+    NewSave,
+    /// `Next >` page button.
+    PageNext,
+    /// `< Prev` page button.
+    PagePrev,
+    /// Inert informational row (empty load, empty rollback).
+    Placeholder,
+}
+
+/// One clickable row or grid cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub(crate) text: String,
+    pub(crate) kind: RowKind,
+    pub(crate) slot: Option<String>,
+    /// Journal index this row rewinds to, for rollback rows.
+    pub(crate) entry: Option<usize>,
+    /// Formatted save date, for grid cells of existing slots.
+    pub(crate) subtitle: Option<String>,
+    /// Thumbnail image path, for grid cells of existing slots.
+    pub(crate) thumbnail: Option<String>,
+}
+
+/// Cells reserved for page navigation on every multi-page grid.
+const NAV_CELLS: usize = 2;
+
+/// Main-screen rows: fixed, always the same four.
+#[must_use]
+pub(crate) fn main_rows() -> Vec<Row> {
+    ["Save", "Load", "Rollback", "Resume"]
+        .iter()
+        .map(|text| Row {
+            text: (*text).to_string(),
+            kind: RowKind::Item,
+            slot: None,
+            entry: None,
+            subtitle: None,
+            thumbnail: None,
+        })
+        .collect()
+}
+
+/// Save screen: the new-slot cell first, then the filled slots in order.
+#[must_use]
+pub(crate) fn save_rows(slots: &[SlotMeta]) -> Vec<Row> {
+    let mut rows = vec![Row {
+        text: "+".to_string(),
+        kind: RowKind::NewSave,
+        slot: None,
+        entry: None,
+        subtitle: None,
+        thumbnail: None,
+    }];
+    rows.extend(slot_rows(slots));
+    rows
+}
+
+/// Load screen: existing slots only; a single inert placeholder when there
+/// are none.
+#[must_use]
+pub(crate) fn load_rows(slots: &[SlotMeta]) -> Vec<Row> {
+    if slots.is_empty() {
+        return vec![placeholder("No saves yet")];
+    }
+    slot_rows(slots)
+}
+
+/// Rollback screen: one row per journal entry, oldest first; a single inert
+/// placeholder when the journal is empty.
+#[must_use]
+pub(crate) fn rollback_rows(entries: &[JournalEntry]) -> Vec<Row> {
+    if entries.is_empty() {
+        return vec![placeholder("Nothing to roll back to")];
+    }
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| Row {
+            text: utterance_text(entry),
+            kind: RowKind::Item,
+            slot: None,
+            entry: Some(index),
+            subtitle: None,
+            thumbnail: None,
+        })
+        .collect()
+}
+
+fn slot_rows(slots: &[SlotMeta]) -> Vec<Row> {
+    slots
+        .iter()
+        .map(|meta| Row {
+            text: meta.slot.clone(),
+            kind: RowKind::Item,
+            slot: Some(meta.slot.clone()),
+            entry: None,
+            subtitle: meta.saved_at.map(format_saved_at),
+            thumbnail: meta.thumbnail.clone(),
+        })
+        .collect()
+}
+
+fn placeholder(text: &str) -> Row {
+    Row {
+        text: (*text).to_string(),
+        kind: RowKind::Placeholder,
+        slot: None,
+        entry: None,
+        subtitle: None,
+        thumbnail: None,
+    }
+}
+
+/// One journal entry as an overlay row label, matching the terminal
+/// renderer's line format.
+fn utterance_text(entry: &JournalEntry) -> String {
+    match entry.kind {
+        JournalKind::Narrator | JournalKind::Menu => entry.text.clone(),
+        JournalKind::Say => format!(
+            "{}: {}",
+            entry.speaker.as_deref().unwrap_or_default(),
+            entry.text
+        ),
+        JournalKind::Pause => "Pause".to_string(),
+    }
+}
+
+/// The first slot number not taken by an existing save; the `+` cell's
+/// target. Non-numeric slots ("auto") never block a number.
+#[must_use]
+pub(crate) fn next_free_slot(slots: &[SlotMeta]) -> String {
+    let mut number = 1u64;
+    loop {
+        let candidate = number.to_string();
+        if !slots.iter().any(|meta| meta.slot == candidate) {
+            return candidate;
+        }
+        number += 1;
+    }
+}
+
+/// Slot cells per page once navigation buttons reserve their cells; never
+/// zero, so tiny viewports still page through one slot at a time.
+#[must_use]
+pub(crate) fn effective_capacity(capacity: usize) -> usize {
+    capacity.saturating_sub(NAV_CELLS).max(1)
+}
+
+/// Number of pages `len` rows need at `capacity` cells per page; always at
+/// least one.
+#[must_use]
+pub(crate) fn page_count(len: usize, capacity: usize) -> usize {
+    if len <= capacity {
+        return 1;
+    }
+    len.div_ceil(effective_capacity(capacity))
+}
+
+/// The rows of one page: its slice of `all`, plus the `Next >` / `< Prev`
+/// buttons when the grid spans multiple pages.
+#[must_use]
+pub(crate) fn page_rows(all: &[Row], page: usize, capacity: usize) -> Vec<Row> {
+    let total = page_count(all.len(), capacity);
+    if total == 1 {
+        return all.to_vec();
+    }
+    let per_page = effective_capacity(capacity);
+    let page = page.min(total - 1);
+    let start = page * per_page;
+    let mut rows: Vec<Row> = all[start..start.saturating_add(per_page).min(all.len())].to_vec();
+    if page > 0 {
+        rows.push(nav_row("< Prev", RowKind::PagePrev));
+    }
+    if page + 1 < total {
+        rows.push(nav_row("Next >", RowKind::PageNext));
+    }
+    rows
+}
+
+fn nav_row(text: &str, kind: RowKind) -> Row {
+    Row {
+        text: (*text).to_string(),
+        kind,
+        slot: None,
+        entry: None,
+        subtitle: None,
+        thumbnail: None,
+    }
+}

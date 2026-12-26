@@ -28,10 +28,7 @@ impl Grid {
     /// centered, margins clamped to zero on tiny viewports.
     #[must_use]
     pub(crate) fn new(count: usize, screen_w: f32, screen_h: f32) -> Self {
-        let mut cols = 1usize;
-        while span(cols + 1, CELL_W, GAP) <= screen_w - 2.0 * MARGIN {
-            cols += 1;
-        }
+        let cols = cols_for(screen_w);
         let mut rows = 0usize;
         let mut covered = 0usize;
         while covered < count {
@@ -121,6 +118,31 @@ impl Grid {
             None
         }
     }
+}
+
+/// Columns that fit a `screen_w` viewport, counting margins; at least one.
+fn cols_for(screen_w: f32) -> usize {
+    let mut cols = 1usize;
+    while span(cols + 1, CELL_W, GAP) <= screen_w - 2.0 * MARGIN {
+        cols += 1;
+    }
+    cols
+}
+
+/// Rows that fit a `screen_h` viewport, counting margins; at least one.
+fn rows_for(screen_h: f32) -> usize {
+    let available = screen_h - 2.0 * MARGIN;
+    let mut rows = 1usize;
+    while span(rows + 1, CELL_H, GAP) <= available {
+        rows += 1;
+    }
+    rows
+}
+
+/// How many cells fit on one page of a `screen_w`×`screen_h` viewport.
+#[must_use]
+pub(crate) fn page_capacity(screen_w: f32, screen_h: f32) -> usize {
+    cols_for(screen_w) * rows_for(screen_h)
 }
 
 /// Total span of `n` cells of `size` with `gap` between them, accumulated by
@@ -223,6 +245,22 @@ mod tests {
         let grid = Grid::new(0, 960.0, 600.0);
         assert_eq!(grid.cell_rect(0), None);
         assert_eq!(grid.index_at(480.0, 300.0), None);
+    }
+
+    #[test]
+    fn page_capacity_counts_width_and_height_fitting_cells() {
+        // 960×600: 4 columns × 3 rows.
+        assert_eq!(page_capacity(960.0, 600.0), 12);
+        // 480×600: 2 columns × 3 rows.
+        assert_eq!(page_capacity(480.0, 600.0), 6);
+        // 960×300: 4 columns, but only one row fits the height.
+        assert_eq!(page_capacity(960.0, 300.0), 4);
+    }
+
+    #[test]
+    fn tiny_viewports_keep_at_least_one_cell() {
+        assert_eq!(page_capacity(100.0, 100.0), 1);
+        assert_eq!(page_capacity(320.0, 480.0), 2);
     }
 
     #[test]

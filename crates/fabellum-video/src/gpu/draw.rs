@@ -43,6 +43,8 @@ const CELL_DATE_SIZE: f32 = 13.0;
 const CELL_FILL: Color = Color::new(0.13, 0.13, 0.13, 1.0);
 /// The date text color inside a save cell.
 const CELL_DATE_TINT: Color = Color::new(0.72, 0.72, 0.72, 1.0);
+/// The `3/7` page counter size below a paginated grid.
+const PAGE_COUNTER_SIZE: f32 = 16.0;
 
 /// macroquad's `TextParams` wants the font size as `u16`, while `style size`
 /// is an `f32` and workspace pedantic forbids `as` casts — so convert through
@@ -264,6 +266,20 @@ impl Gpu {
             draw_rectangle(x, y, w, h, border);
             draw_rectangle(x + 3.0, y + 3.0, w - 6.0, h - 6.0, CELL_FILL);
             self.draw_cell(row, x, y, w, h);
+        }
+        if let Some((page, total)) = overlay.page_info()
+            && let Some(last) = rows.len().checked_sub(1)
+            && let Some((_, y, _, h)) = grid.cell_rect(last)
+        {
+            let counter = format!("{page}/{total}");
+            self.draw_centered(
+                &counter,
+                0.0,
+                screen_width(),
+                y + h + 26.0,
+                PAGE_COUNTER_SIZE,
+                GRAY,
+            );
         }
     }
 
