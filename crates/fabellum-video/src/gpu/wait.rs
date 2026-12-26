@@ -120,6 +120,21 @@ impl Gpu {
                 }
                 continue;
             }
+            // Smoke injection (`FBL_SMOKE_SAVE_AT`): request a save mid-way
+            // through a dialogue wait — the bug-#1 scenario where the player
+            // saves without advancing the story.
+            if self.frames == 1
+                && let Some(slot) = self.smoke_save_at.take()
+            {
+                self.save_request = Some(slot);
+            }
+            // A pending save ends the wait: the generated overlay check
+            // writes the checkpoint as soon as the statement returns, so the
+            // slot exists on disk even if the player quits before advancing.
+            if self.save_request.is_some() {
+                self.frames = 0;
+                return;
+            }
             if self.overlay.is_some() {
                 if self.step_overlay() {
                     self.frames = 0;

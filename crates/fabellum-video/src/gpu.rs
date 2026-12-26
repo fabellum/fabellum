@@ -54,6 +54,7 @@ pub struct Gpu {
     journal: Vec<JournalEntry>,
     smoke_load: Option<String>,
     smoke_save: Option<String>,
+    smoke_save_at: Option<String>,
     smoke_rollback: Option<usize>,
     transition: Option<TransitionState>,
     frames: u64,
@@ -93,6 +94,9 @@ impl Gpu {
                 .ok()
                 .filter(|slot| !slot.is_empty()),
             smoke_save: std::env::var("FBL_SMOKE_SAVE")
+                .ok()
+                .filter(|slot| !slot.is_empty()),
+            smoke_save_at: std::env::var("FBL_SMOKE_SAVE_AT")
                 .ok()
                 .filter(|slot| !slot.is_empty()),
             smoke_rollback: std::env::var("FBL_SMOKE_ROLLBACK")

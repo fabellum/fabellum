@@ -1249,6 +1249,44 @@ fn a_smoke_save_writes_the_slot_and_its_thumbnail() {
 }
 
 #[test]
+fn a_save_requested_mid_dialogue_is_written_without_advancing() {
+    skip_without_display!();
+    // Fixed directory for the incremental macroquad build; stale saves from
+    // earlier runs are removed so the assertions see only this run's output.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-saveduring");
+    std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    \
+         narrator \"One.\"\n    \
+         return\n",
+    )
+    .expect("write story");
+    for stale in ["1.json", "1.png"] {
+        let _ = std::fs::remove_file(dir.join("demo/saves").join(stale));
+    }
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    // `FBL_SMOKE_SAVE_AT` injects a save request into the first dialogue
+    // wait, mid-line: with no further input the wait would otherwise spin
+    // to the smoke frame cap and exit 1. The pending request must end the
+    // wait so the generated overlay check writes the slot on the spot —
+    // the bug-#1 scenario where a save died with the player quitting.
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_SMOKE_SAVE_AT", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(played.contains("fabellum: saved 1"), "{played}");
+    let json = std::fs::read_to_string(dir.join("demo/saves/1.json")).expect("read save");
+    assert!(json.contains("\"label\": \"start\""), "{json}");
+}
+
+#[test]
 fn a_smoke_rollback_rewinds_the_story() {
     skip_without_display!();
     // Fixed directory for the incremental macroquad build. The story exercises
