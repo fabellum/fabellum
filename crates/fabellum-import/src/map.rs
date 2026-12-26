@@ -13,6 +13,7 @@
 mod define;
 mod statement;
 mod transform;
+mod translate;
 
 use std::collections::HashSet;
 
@@ -38,10 +39,13 @@ pub(super) fn map(lines: &[Line]) -> (Vec<String>, Vec<Diagnostic>, Vec<Diagnost
     }
     // A block left open at end of input is closed like any other.
     mapper.close_transform_block();
+    mapper.close_translate_block();
     // Hoisted definitions come first: Fabellum requires them at the top
     // level regardless of where Ren'Py allowed them.
+    let tables = mapper.translate_tables();
     let mut out = mapper.defines;
     out.extend(mapper.transforms);
+    out.extend(tables);
     out.extend(mapper.out);
     (out, mapper.warnings, mapper.errors)
 }
@@ -69,6 +73,11 @@ struct Mapper {
     /// The `transform NAME:` block being collected: header indent, header
     /// line number, name, and the property lines mapped so far.
     transform_block: Option<(usize, usize, String, Vec<String>)>,
+    /// The `translate` block being collected, if any.
+    translate_block: Option<translate::OpenBlock>,
+    /// Mapped translation tables (`"original" = "translation"` pairs per
+    /// language), hoisted to the top like `defines`.
+    tables: Vec<(String, Vec<(String, String)>)>,
 }
 
 impl Mapper {
@@ -98,12 +107,21 @@ impl Mapper {
         }
         self.skip_from = None;
         self.skip_init = false;
+        if self.in_translate_body(line) {
+            self.translate_body(line);
+            return;
+        }
+        if self.translate_block.is_some() {
+            self.close_translate_block();
+        }
         let (keyword, tail) = split_first_word(&line.text);
         match keyword {
             "define" | "default" => self.default_define(line, keyword, tail),
             "image" => self.image(line, tail),
             "transform" => self.transform(line, tail),
-            "style" | "screen" | "python" | "init" | "translate" => {
+            "translate" => self.translate(line, tail),
+            "language" => self.language(line, tail),
+            "style" | "screen" | "python" | "init" => {
                 self.skip_config(line, keyword, tail);
             }
             "for" | "try" | "except" | "finally" => {
@@ -148,9 +166,6 @@ impl Mapper {
             }
             "screen" => "`screen` skipped; presentation is not in Fabellum Script yet".into(),
             "python" => "`python` skipped; arbitrary code is not in Fabellum Script".into(),
-            "translate" => {
-                "`translate` block skipped; translations are not in Fabellum Script yet".into()
-            }
             _ => {
                 let sub = tail
                     .split_whitespace()
@@ -194,8 +209,12 @@ impl Mapper {
     }
 
     fn warn(&mut self, line: &Line, message: &str) {
+        self.warn_at(line.number, message);
+    }
+
+    fn warn_at(&mut self, number: usize, message: &str) {
         self.warnings.push(Diagnostic {
-            line: line.number,
+            line: number,
             message: message.to_string(),
         });
     }

@@ -630,6 +630,8 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `while cond:`         | `while cond:`              | identical (§4.13)                       |
 | `break` / `continue`  | `break` / `continue`       | identical                               |
 | `pause` / `pause 2.5` | `pause` / `pause 2.5`      | identical; `hard` dropped with a warning |
+| `translate <lang> strings:` | `table <lang>:`      | `old`/`new` pairs become table entries; tables hoisted to the top (§4.14) |
+| `language <name>`     | `language "<name>"`        | activates a table; dynamic expressions skipped with a warning (§4.14) |
 
 Known gaps (not in v0.1, by design):
 
@@ -637,6 +639,8 @@ Known gaps (not in v0.1, by design):
   not a Python superset. Complex logic belongs in the engine API or (later) host integration.
 - Ren'Py is **dynamically typed**; `.fbl` is typed (inferred). Importing may require annotations
   or accepting inference.
+- Ren'Py **label-translation blocks** (`translate <lang> <label>:` with statement bodies) are
+  skipped with a warning: a Fabellum `table` needs the original strings, which such a block drops.
 - `init` blocks are not in v0.1. Ren'Py **style classes** (screen-element configuration with
   inheritance) are not mapped either — Fabellum has a positional textbox `style` statement
   instead (§4.3c). `transform` definitions are in v0.1 as static placements (§4.3b);

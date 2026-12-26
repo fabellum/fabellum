@@ -241,27 +241,119 @@ label start:
     }
 
     #[test]
-    fn translate_blocks_are_skipped_with_warnings() {
+    fn translate_string_blocks_map_to_hoisted_tables() {
         let source = "\
 label start:
     mei \"Hello.\"
 translate english strings:
+    # game/script.rpy:3
     old \"Hello.\"
     new \"Privet.\"
-translate english start:
-    mei \"Privet.\"
+    old \"Bye.\"
+    new \"Poka.\"
 ";
         let result = imported(source);
-        // Both translation blocks degrade to nothing; the original label
-        // still maps.
-        assert_eq!(result.script, "label start:\n    mei \"Hello.\"\n");
+        // The `old`/`new` pairs become a `table` block hoisted to the top;
+        // the comment inside the block is ignored.
+        assert_eq!(
+            result.script,
+            "table english:\n    \"Hello.\" = \"Privet.\"\n    \"Bye.\" = \"Poka.\"\n\
+             label start:\n    mei \"Hello.\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn translate_blocks_merge_per_language_keeping_the_last_pair() {
+        let source = "\
+translate english strings:
+    old \"Hi.\"
+    new \"Hello.\"
+label start:
+    narrator \"x\"
+translate russian strings:
+    old \"Hi.\"
+    new \"Привет.\"
+translate english strings:
+    old \"Hi.\"
+    new \"Salut.\"
+    old \"Bye.\"
+    new \"Пока.\"
+";
+        let result = imported(source);
+        // Blocks of the same language merge into one table; a repeated key
+        // keeps the last value at the first position (Fabellum rejects
+        // duplicate keys).
+        assert_eq!(
+            result.script,
+            "table english:\n    \"Hi.\" = \"Salut.\"\n    \"Bye.\" = \"Пока.\"\n\
+             table russian:\n    \"Hi.\" = \"Привет.\"\n\
+             label start:\n    narrator \"x\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn translate_blocks_with_statement_bodies_are_skipped() {
+        let source = "\
+translate english start_1b5d8b8d:
+    \"Hi there.\"
+label start:
+    narrator \"x\"
+";
+        let result = imported(source);
+        // A block whose body is statement lines has no Fabellum equivalent:
+        // the table needs the original strings, which the block drops.
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
         assert!(
             result
                 .warnings
                 .iter()
-                .filter(|w| w.message.contains("translate"))
-                .count()
-                >= 2,
+                .any(|w| w.message.contains("translate")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn translate_python_blocks_are_skipped() {
+        let source = "\
+translate simplified_chinese python:
+    trust = 0
+label start:
+    narrator \"x\"
+";
+        let result = imported(source);
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("translate")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn language_statements_map_to_quoted_names() {
+        let result = imported("label start:\n    language russian\n    narrator \"x\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    language \"russian\"\n    narrator \"x\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_dynamic_language_expression_is_skipped() {
+        let result = imported("label start:\n    language gui.language\n    narrator \"x\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("language")),
             "{:?}",
             result.warnings
         );
