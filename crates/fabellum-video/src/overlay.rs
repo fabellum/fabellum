@@ -119,6 +119,21 @@ impl Overlay {
         }
     }
 
+    /// Opens directly on `screen` instead of the main menu: the `overlay`
+    /// statement uses this to land the player on the load tiles.
+    #[must_use]
+    pub(crate) fn new_on(
+        screen: Screen,
+        slots: &[SlotMeta],
+        entries: &[JournalEntry],
+        screen_w: f32,
+        screen_h: f32,
+    ) -> Self {
+        let mut overlay = Self::new(slots, entries, screen_w, screen_h);
+        overlay.show(screen);
+        overlay
+    }
+
     /// The rows currently shown.
     #[must_use]
     pub(crate) fn rows(&self) -> &[Row] {
@@ -241,12 +256,7 @@ impl Overlay {
         match self.screen {
             Screen::Main => Action::Close,
             Screen::Save | Screen::Load | Screen::Rollback => {
-                self.screen = Screen::Main;
-                self.full = main_rows();
-                self.page = 0;
-                self.capacity = 0;
-                self.rebuild();
-                self.selected = None;
+                self.show(Screen::Main);
                 Action::None
             }
         }
@@ -282,32 +292,43 @@ impl Overlay {
     /// Main-screen rows are fixed: 0 saves, 1 loads, 2 rolls back, anything
     /// else resumes.
     fn open_subscreen(&mut self, index: usize) -> Action {
-        match index {
-            0 => {
-                self.screen = Screen::Save;
+        let screen = match index {
+            0 => Screen::Save,
+            1 => Screen::Load,
+            2 => Screen::Rollback,
+            _ => return Action::Close,
+        };
+        self.show(screen);
+        Action::None
+    }
+
+    /// Switches to `screen`, filling its rows and resetting pagination and
+    /// selection. Rollback opens on the last page: the newest entries are
+    /// the ones a player rewinds to, and they must never sit off-screen.
+    fn show(&mut self, screen: Screen) {
+        self.screen = screen;
+        self.page = 0;
+        match screen {
+            Screen::Main => {
+                self.full = main_rows();
+                self.capacity = 0;
+            }
+            Screen::Save => {
                 self.full = save_rows(&self.slots);
                 self.capacity = page_capacity(self.screen_w, self.screen_h);
-                self.page = 0;
             }
-            1 => {
-                self.screen = Screen::Load;
+            Screen::Load => {
                 self.full = load_rows(&self.slots);
                 self.capacity = page_capacity(self.screen_w, self.screen_h);
-                self.page = 0;
             }
-            2 => {
-                self.screen = Screen::Rollback;
+            Screen::Rollback => {
                 self.full = rollback_rows(&self.entries);
                 self.capacity = list_capacity(self.screen_h);
-                // Open on the last page: the newest entries are the ones a
-                // player rewinds to, and they must never sit off-screen.
                 self.page = page_count(self.full.len(), self.capacity).saturating_sub(1);
             }
-            _ => return Action::Close,
         }
         self.selected = None;
         self.rebuild();
-        Action::None
     }
 
     fn goto_page(&mut self, page: usize) {
@@ -670,6 +691,47 @@ mod tests {
         overlay.step(&click(280.0));
         assert_eq!(texts(overlay.rows()), ["1", "2", "3"]);
         assert_eq!(overlay.page_info(), None);
+    }
+
+    // --- Opening directly on a screen (the `overlay` statement) ---
+
+    #[test]
+    fn new_on_opens_the_load_screen_directly() {
+        let slots = vec![meta("1", "start"), meta("2", "two")];
+        let overlay = Overlay::new_on(Screen::Load, &slots, &[], 960.0, 600.0);
+        assert_eq!(overlay.screen(), Screen::Load);
+        // The load screen shows filled slots only — no "+" cell.
+        assert_eq!(texts(overlay.rows()), ["1", "2"]);
+    }
+
+    #[test]
+    fn clicking_a_tile_on_the_open_load_screen_loads_it() {
+        let slots = vec![meta("1", "start")];
+        let mut overlay = Overlay::new_on(Screen::Load, &slots, &[], 960.0, 600.0);
+        // The single cell centers at (380, 235)–(580, 365).
+        assert_eq!(
+            overlay.step(&click_xy(480.0, 300.0)),
+            Action::Load("1".to_string())
+        );
+    }
+
+    #[test]
+    fn esc_from_the_open_load_screen_returns_to_main() {
+        let slots = vec![meta("1", "start")];
+        let mut overlay = Overlay::new_on(Screen::Load, &slots, &[], 960.0, 600.0);
+        assert_eq!(overlay.step(&esc()), Action::None);
+        assert_eq!(
+            texts(overlay.rows()),
+            ["Save", "Load", "Rollback", "Resume"]
+        );
+        assert_eq!(overlay.screen(), Screen::Main);
+    }
+
+    #[test]
+    fn new_on_opens_the_save_screen_with_its_new_slot_cell() {
+        let overlay = Overlay::new_on(Screen::Save, &[], &[], 960.0, 600.0);
+        assert_eq!(overlay.screen(), Screen::Save);
+        assert_eq!(texts(overlay.rows()), ["+"]);
     }
 
     // --- Grid keyboard navigation ---

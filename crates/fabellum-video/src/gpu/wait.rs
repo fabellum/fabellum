@@ -11,7 +11,7 @@ use macroquad::time::get_time;
 use macroquad::window::{next_frame, screen_height, screen_width};
 
 use crate::menu::row_index_at;
-use crate::overlay::{Action, Input, Nav, Overlay};
+use crate::overlay::{Action, Input, Nav, Overlay, Screen};
 
 use super::Gpu;
 
@@ -65,7 +65,10 @@ impl Gpu {
         if self.smoke_takeover().await {
             return;
         }
-        self.overlay = Some(Overlay::new(
+        // The `overlay` statement is how a story reaches its save files
+        // (Ren'Py's load screen), so open directly on the load tiles.
+        self.overlay = Some(Overlay::new_on(
+            Screen::Load,
             &fabellum_runtime::save::slots(),
             &self.journal,
             screen_width(),
