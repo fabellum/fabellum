@@ -444,6 +444,14 @@ impl<R: Renderer> Game<R> {
         self.renderer.take_rollback_request()
     }
 
+    /// Re-waits at the current story point: the generated overlay check calls
+    /// this right after writing a save, so saving never advances the story —
+    /// the player keeps reading the line they saved on. Renderers without a
+    /// window return immediately.
+    pub async fn rewait(&mut self) {
+        self.renderer.rewait().await;
+    }
+
     /// Grabs the current frame as PNG bytes (the save thumbnail); renderers
     /// without a window report none.
     #[must_use]

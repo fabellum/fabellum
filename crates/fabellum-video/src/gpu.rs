@@ -36,6 +36,18 @@ struct Sprite {
     texture: Option<Texture2D>,
 }
 
+/// How the run was started: a real player at a window, or a scripted
+/// headless pass (`FBL_SMOKE_*` / `FBL_AUTOCLOSE` in the environment).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Session {
+    /// A person is at the window: waits block on input, and a post-save
+    /// re-wait parks on the line the player saved on.
+    Live,
+    /// A script drives the game: waits auto-advance, and a post-save
+    /// re-wait returns at once because there is no player to wait for.
+    Smoke,
+}
+
 /// The [`Renderer`] backend generated graphics games run on.
 pub struct Gpu {
     bg: Color,
@@ -70,7 +82,11 @@ pub struct Gpu {
     smoke_gallery: Option<usize>,
     transition: Option<TransitionState>,
     frames: u64,
+    /// `FBL_AUTOCLOSE` enables smoke mode (waits auto-advance, menus pick
+    /// option 0, long waits exit 1).
     autoclose: bool,
+    /// How the run was started; see [`Session`].
+    session: Session,
     style: Style,
     font: Font,
 }
@@ -86,6 +102,10 @@ impl Gpu {
     #[must_use]
     pub fn new() -> Self {
         let autoclose = std::env::var_os("FBL_AUTOCLOSE").is_some();
+        let smoke = std::env::vars_os().any(|(key, _)| {
+            key == "FBL_AUTOCLOSE" || key.to_string_lossy().starts_with("FBL_SMOKE")
+        });
+        let session = if smoke { Session::Smoke } else { Session::Live };
         Self {
             bg: BLACK,
             scene_texture: None,
@@ -126,6 +146,7 @@ impl Gpu {
             transition: None,
             frames: 0,
             autoclose,
+            session,
             style: Style::default(),
             font: load_ttf_font_from_bytes(FONT_BYTES).expect("the bundled font loads"),
         }
@@ -362,6 +383,16 @@ impl Renderer for Gpu {
 
     fn take_rollback_request(&mut self) -> Option<usize> {
         self.rollback_request.take()
+    }
+
+    async fn rewait(&mut self) {
+        // The overlay check re-waits here after writing a save, so the line
+        // stays on screen instead of advancing. A scripted run has no player
+        // to wait for: the pass continues at once.
+        if self.session == Session::Smoke {
+            return;
+        }
+        self.wait_advance().await;
     }
 
     fn sync_journal(&mut self, entries: &[JournalEntry]) {

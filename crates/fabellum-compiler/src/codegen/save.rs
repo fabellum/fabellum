@@ -47,15 +47,19 @@ pub(super) fn generate_load(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) 
 /// rewinds the story to an earlier utterance (spec §4.15).
 pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
     let inner = format!("{pad}    ");
+    // A loop, not a single take: the re-wait below lets the player open the
+    // overlay and save again, and each request must write its checkpoint at
+    // this same point — never slip into the next statement's guard.
     line(
         out,
-        &format!("{pad}if let Some(slot) = game.take_save_request() {{"),
+        &format!("{pad}while let Some(slot) = game.take_save_request() {{"),
     );
     let header = format!(
         "{inner}fabellum_runtime::save::write({}, &slot, &game.snapshot(), ",
         rust_string(ctx.label)
     );
     emit_capture(out, &inner, ctx, &header, ", game.screenshot());");
+    line(out, &format!("{inner}game.rewait().await;"));
     line(out, &format!("{pad}}}"));
     line(
         out,
