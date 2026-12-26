@@ -31,7 +31,7 @@ impl Game<TerminalRenderer> {
     /// Creates a game that renders to the terminal.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_renderer(TerminalRenderer)
+        Self::with_renderer(TerminalRenderer::default())
     }
 }
 
@@ -118,6 +118,16 @@ impl<R: Renderer> Game<R> {
             return;
         }
         self.renderer.pause_for(seconds).await;
+    }
+
+    /// Opens the save/load overlay and waits until the player is done with
+    /// it (spec §4.12). A rewind replay skips it: the overlay is player UI,
+    /// not story text, so there is nothing to replay.
+    pub async fn overlay(&mut self) {
+        if self.replaying() {
+            return;
+        }
+        self.renderer.overlay().await;
     }
 
     /// Registers the image `name` (a `show`/`scene` key such as `eileen happy`
@@ -543,6 +553,7 @@ mod tests {
         Narrate(String),
         Say(String, String),
         Pause,
+        Overlay,
         Scene {
             image: String,
             variant: Option<String>,
@@ -585,6 +596,9 @@ mod tests {
         }
         async fn pause(&mut self) {
             self.events.borrow_mut().push(Event::Pause);
+        }
+        async fn overlay(&mut self) {
+            self.events.borrow_mut().push(Event::Overlay);
         }
         async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
             self.events.borrow_mut().push(Event::Scene {
@@ -784,6 +798,29 @@ mod tests {
             game.pause_for(2.5).await;
         });
         assert_eq!(*events.borrow(), vec![Event::Pause]);
+    }
+
+    #[test]
+    fn overlay_reaches_the_renderer() {
+        // The `overlay` statement waits on the renderer's save/load overlay
+        // (spec §4.12); the call reaches the renderer like every other wait.
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.overlay().await;
+        });
+        assert_eq!(*events.borrow(), vec![Event::Overlay]);
+    }
+
+    #[test]
+    fn overlay_is_skipped_during_a_rewind_replay() {
+        // The overlay is player UI, not story text: a rewind replay never
+        // re-opens it, so the wait ends without touching the renderer.
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.rollback_to(0);
+            game.overlay().await;
+        });
+        assert_eq!(*events.borrow(), Vec::new());
     }
 
     #[test]

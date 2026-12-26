@@ -151,6 +151,7 @@ impl Parser<'_> {
             Some(Token::Call) => self.parse_call(),
             Some(Token::Return) => self.parse_return(),
             Some(Token::Pause) => self.parse_pause(),
+            Some(Token::Overlay) => self.parse_overlay(),
             Some(Token::While) => self.parse_while(),
             Some(Token::Break) => self.parse_break(),
             Some(Token::Continue) => self.parse_continue(),
@@ -367,6 +368,14 @@ impl Parser<'_> {
         Ok(Statement::Pause { seconds })
     }
 
+    /// Parses the bare `overlay` statement (spec §4.12): it takes no
+    /// arguments, so anything but a statement end is an error.
+    fn parse_overlay(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        self.end_statement()?;
+        Ok(Statement::Overlay)
+    }
+
     fn parse_break(&mut self) -> Result<Statement, ParseError> {
         self.bump();
         self.end_statement()?;
@@ -512,6 +521,24 @@ mod tests {
                 body: vec![Statement::Pause { seconds: Some(3.0) }],
             }]
         );
+    }
+
+    #[test]
+    fn parses_overlay_statement() {
+        // `overlay` opens the save/load overlay and waits until the player
+        // closes it (spec §4.12).
+        assert_eq!(
+            ast("label start:\n    overlay"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Overlay],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_arguments_after_overlay() {
+        assert!(error("label start:\n    overlay load").contains("expected end of statement"));
     }
 
     #[test]

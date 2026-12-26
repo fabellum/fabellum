@@ -18,9 +18,6 @@ use super::Gpu;
 /// Longest a smoke-mode wait draws before the run gives up with exit code 1.
 const SMOKE_FRAME_CAP: u64 = 600;
 
-/// Frames each scripted smoke phase draws.
-const SMOKE_PHASE_FRAMES: u64 = 10;
-
 const NUMBER_CODES: [KeyCode; 9] = [
     KeyCode::Key1,
     KeyCode::Key2,
@@ -60,23 +57,44 @@ impl Gpu {
         self.wait_frames(Some(seconds)).await;
     }
 
-    /// The scripted smoke takeover (`FBL_SMOKE_LOAD`, `FBL_SMOKE_SAVE`, or
-    /// `FBL_SMOKE_ROLLBACK`); returns `true` when the wait ended through it.
-    async fn smoke_takeover(&mut self) -> bool {
-        if let Some(slot) = self.smoke_load.take() {
-            self.smoke_overlay_cycle().await;
-            self.load_request = Some(slot);
-            return true;
+    /// Renders the open overlay until the player closes it or requests a
+    /// load or rollback — the `overlay` statement's wait (spec §4.12). Smoke
+    /// mode behaves like [`Self::wait_advance`]; under `FBL_AUTOCLOSE` the
+    /// overlay closes itself and the wait ends.
+    pub(super) async fn wait_overlay(&mut self) {
+        if self.smoke_takeover().await {
+            return;
         }
-        if let Some(slot) = self.smoke_save.take() {
-            self.save_request = Some(slot);
-            return true;
+        self.overlay = Some(Overlay::new(
+            &fabellum_runtime::save::slots(),
+            &self.journal,
+            screen_width(),
+            screen_height(),
+        ));
+        loop {
+            self.draw();
+            next_frame().await;
+            self.textures.poll_pending();
+            self.preload_overlay_thumbnails();
+            self.frames += 1;
+            if self.autoclose {
+                if self.frames.is_multiple_of(20) {
+                    self.overlay = None;
+                    self.frames = 0;
+                    return;
+                }
+                if self.frames > SMOKE_FRAME_CAP {
+                    std::process::exit(1);
+                }
+                continue;
+            }
+            // Closing or saving ends the wait through `overlay` becoming
+            // `None`; a load or rollback ends it through the step's verdict.
+            if self.step_overlay() || self.overlay.is_none() {
+                self.frames = 0;
+                return;
+            }
         }
-        if let Some(target) = self.smoke_rollback.take() {
-            self.smoke_rollback_cycle(target).await;
-            return true;
-        }
-        false
     }
 
     /// The shared frame loop: `timed` ends the wait once the duration
@@ -201,88 +219,6 @@ impl Gpu {
         self.frames = 0;
     }
 
-    /// Drives a scripted click-through of every overlay screen so smoke runs
-    /// exercise the overlay drawing without real input: Main, Save, Load,
-    /// Rollback, then closed.
-    async fn smoke_overlay_cycle(&mut self) {
-        self.overlay = Some(Overlay::new(
-            &fabellum_runtime::save::slots(),
-            &self.journal,
-            screen_width(),
-            screen_height(),
-        ));
-        self.smoke_phase().await;
-        self.smoke_click(0);
-        self.smoke_phase().await;
-        self.smoke_esc();
-        self.smoke_phase().await;
-        self.smoke_click(1);
-        self.smoke_phase().await;
-        self.smoke_esc();
-        self.smoke_phase().await;
-        self.smoke_click(2);
-        self.smoke_phase().await;
-        self.smoke_esc();
-        self.smoke_phase().await;
-        self.smoke_esc();
-    }
-
-    /// Drives a scripted rollback: open the overlay, click through to the
-    /// Rollback screen, then pick the row carrying journal entry `target`.
-    async fn smoke_rollback_cycle(&mut self, target: usize) {
-        self.overlay = Some(Overlay::new(
-            &fabellum_runtime::save::slots(),
-            &self.journal,
-            screen_width(),
-            screen_height(),
-        ));
-        self.smoke_phase().await;
-        self.smoke_click(2);
-        self.smoke_phase().await;
-        let index = self.overlay.as_ref().and_then(|overlay| {
-            overlay
-                .rows()
-                .iter()
-                .position(|row| row.entry == Some(target))
-        });
-        let Some(index) = index else {
-            eprintln!("fabellum: smoke rollback: journal has no entry {target}");
-            std::process::exit(1);
-        };
-        self.smoke_click(index);
-    }
-
-    /// Renders the open overlay for `SMOKE_PHASE_FRAMES` frames.
-    async fn smoke_phase(&mut self) {
-        for _ in 0..SMOKE_PHASE_FRAMES {
-            self.draw();
-            next_frame().await;
-            self.textures.poll_pending();
-        }
-        self.frames = 0;
-    }
-
-    /// Applies a click on row `index` of the open overlay.
-    fn smoke_click(&mut self, index: usize) {
-        let action = match self.overlay.as_mut() {
-            Some(overlay) => overlay.click_row(index),
-            None => return,
-        };
-        self.apply_overlay_action(action);
-    }
-
-    /// Applies an Esc press to the open overlay.
-    fn smoke_esc(&mut self) {
-        let action = match self.overlay.as_mut() {
-            Some(overlay) => overlay.step(&Input {
-                esc: true,
-                ..Input::default()
-            }),
-            None => return,
-        };
-        self.apply_overlay_action(action);
-    }
-
     /// Starts background loads for every open-overlay thumbnail so grid cells
     /// show their art as soon as it finishes loading.
     fn preload_overlay_thumbnails(&mut self) {
@@ -297,8 +233,8 @@ impl Gpu {
     }
 
     /// Feeds one frame of player input to the open overlay; returns `true`
-    /// when the wait must end (a load was requested).
-    fn step_overlay(&mut self) -> bool {
+    /// when the wait must end (a load or a rollback was requested).
+    pub(super) fn step_overlay(&mut self) -> bool {
         let (mouse_x, mouse_y) = mouse_position();
         let nav = if is_key_pressed(KeyCode::Up) {
             Nav::Up
@@ -331,7 +267,7 @@ impl Gpu {
 
     /// Applies one overlay action; returns `true` when the wait must end
     /// (a load or a rollback was requested).
-    fn apply_overlay_action(&mut self, action: Action) -> bool {
+    pub(super) fn apply_overlay_action(&mut self, action: Action) -> bool {
         match action {
             Action::None => false,
             Action::Close => {

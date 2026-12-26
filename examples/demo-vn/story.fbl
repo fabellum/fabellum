@@ -1,11 +1,11 @@
 # examples/demo-vn/story.fbl — a complete little story for the Fabellum demo.
 #
 # Showcases the full v0.1 feature set: a main menu, a CG gallery backed by
-# unlocks, save/load (an auto-checkpoint plus a slot menu gated on `has_save`;
-# graphics mode also has the Esc overlay), scenes with transitions, character
-# expressions, variables, menus, conditionals, music and sound effects, and
-# two endings. The checkpoint carries the music track, so loading resumes the
-# soundtrack.
+# unlocks, save/load (an auto-checkpoint plus the `overlay` statement, which
+# opens the real save/load overlay in graphics mode and a slot menu in the
+# terminal), scenes with transitions, character expressions, variables, menus,
+# conditionals, music and sound effects, and two endings. The checkpoint
+# carries the music track, so loading resumes the soundtrack.
 #
 # Run it with: fabellum run examples/demo-vn --graphics
 # Terminal mode works too: fabellum run examples/demo-vn
@@ -18,35 +18,9 @@ label start:
         "Gallery":
             jump gallery
         "Load Game":
-            jump load_menu
-
-label load_menu:
-    menu:
-        "Auto":
-            if has_save("auto"):
-                load "auto"
-            else:
-                narrator "The auto slot is empty."
-                jump load_menu
-        "Slot 1":
-            if has_save("1"):
-                load "1"
-            else:
-                narrator "Slot 1 is empty."
-                jump load_menu
-        "Slot 2":
-            if has_save("2"):
-                load "2"
-            else:
-                narrator "Slot 2 is empty."
-                jump load_menu
-        "Slot 3":
-            if has_save("3"):
-                load "3"
-            else:
-                narrator "Slot 3 is empty."
-                jump load_menu
-        "Back":
+            # The overlay opens here: picking a slot loads that checkpoint
+            # and jumps straight to it; backing out returns to the menu.
+            overlay
             jump start
 
 label gallery:

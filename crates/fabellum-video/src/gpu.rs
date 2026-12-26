@@ -21,6 +21,7 @@ use crate::transition::{Transition, TransitionState, play_transition, resolve_tr
 use std::future::Future;
 
 mod draw;
+mod smoke;
 mod wait;
 
 const TRANSITION_FRAMES: f32 = 30.0;
@@ -254,6 +255,12 @@ impl Renderer for Gpu {
         // player can cut it short with a click, Space, or Enter; Esc still
         // opens the save/load overlay.
         self.wait_timed(seconds).await;
+    }
+
+    async fn overlay(&mut self) {
+        // The `overlay` statement (spec §4.12): the save/load overlay opens
+        // on its own and the story waits until the player is done with it.
+        self.wait_overlay().await;
     }
 
     async fn play_music(&mut self, track: &str) {

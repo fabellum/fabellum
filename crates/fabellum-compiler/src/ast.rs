@@ -89,6 +89,9 @@ pub enum Statement {
     /// new. With a duration the wait ends on its own once the time elapses
     /// (spec §4.4b).
     Pause { seconds: Option<f64> },
+    /// `overlay` — opens the save/load overlay and waits until the player
+    /// closes it or requests a load or rollback (spec §4.12).
+    Overlay,
     /// `while condition:` with an indented body; the condition is
     /// re-evaluated before every iteration.
     While {

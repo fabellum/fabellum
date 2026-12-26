@@ -109,6 +109,12 @@ pub trait Renderer {
     fn hide(&mut self, character: &str) -> impl Future<Output = ()>;
     /// Presents the menu and returns the chosen index.
     fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize>;
+    /// Opens the save/load overlay and waits until the player closes it or
+    /// requests a load or rollback (spec §4.12); renderers without an overlay
+    /// complete immediately (default).
+    fn overlay(&mut self) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
     /// Takes the overlay's pending save request (the slot to save to),
     /// clearing it; renderers without an overlay report none (default).
     #[must_use]
@@ -195,7 +201,11 @@ pub trait Renderer {
 /// tokio's blocking pool while the story task parks. Terminal stories run
 /// under [`crate::exec::block_on`].
 #[derive(Default)]
-pub struct TerminalRenderer;
+pub struct TerminalRenderer {
+    /// The slot the text overlay asked to load, waiting for the generated
+    /// overlay check to consume it (spec §4.12).
+    pending_load: Option<String>,
+}
 
 /// Appends ` (expression)` and ` at transform` details to a show line.
 fn show_details(line: &mut String, expression: Option<&str>, transform: Option<&Transform>) {
@@ -281,6 +291,25 @@ impl Renderer for TerminalRenderer {
     }
     async fn choose(&mut self, prompts: &[&str]) -> usize {
         read_choice(prompts).await
+    }
+    /// The terminal overlay is a text slot list: pick a slot to load from,
+    /// or back out without loading (spec §4.12). The picked slot becomes
+    /// the load request the generated overlay check consumes.
+    async fn overlay(&mut self) {
+        let slots = crate::save::slots();
+        let mut prompts: Vec<String> = Vec::with_capacity(slots.len() + 1);
+        prompts.push("Back".to_string());
+        for slot in &slots {
+            prompts.push(format!("Load slot {}", slot.slot));
+        }
+        let refs: Vec<&str> = prompts.iter().map(String::as_str).collect();
+        let picked = read_choice(&refs).await;
+        if picked > 0 {
+            self.pending_load = Some(slots[picked - 1].slot.clone());
+        }
+    }
+    fn take_load_request(&mut self) -> Option<String> {
+        self.pending_load.take()
     }
     async fn play_music(&mut self, track: &str) {
         println!("[music: {track}]");

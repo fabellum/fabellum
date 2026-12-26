@@ -11,22 +11,8 @@ use crate::ast::Statement;
 /// commits through `.play()`, the rest await directly.
 pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<(), CodegenError> {
     match stmt {
-        Statement::Scene { image, at, with } => {
-            let mut call = String::from("game.scene(");
-            call.push_str(&rust_string(image));
-            call.push(')');
-            if let Some(variant) = at {
-                call.push_str(".at(");
-                call.push_str(&rust_string(variant));
-                call.push(')');
-            }
-            if let Some(transition) = with {
-                call.push_str(".with(");
-                call.push_str(&rust_string(transition));
-                call.push(')');
-            }
-            call.push_str(".play().await;");
-            line(out, &format!("{pad}{call}"));
+        Statement::Scene { .. } => {
+            generate_scene(out, stmt, pad);
         }
         Statement::Show {
             character,
@@ -63,6 +49,9 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
         }
         Statement::Pause { seconds } => {
             generate_pause(out, *seconds, pad);
+        }
+        Statement::Overlay => {
+            line(out, &format!("{pad}game.overlay().await;"));
         }
         Statement::Say { speaker, text } => {
             line(
@@ -108,6 +97,29 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
         _ => return Err(error("not a render command")),
     }
     Ok(())
+}
+
+/// Emits a `scene` statement as `game.scene(...)` with the optional variant
+/// and transition, committed through `.play()`.
+fn generate_scene(out: &mut String, stmt: &Statement, pad: &str) {
+    let Statement::Scene { image, at, with } = stmt else {
+        return;
+    };
+    let mut call = String::from("game.scene(");
+    call.push_str(&rust_string(image));
+    call.push(')');
+    if let Some(variant) = at {
+        call.push_str(".at(");
+        call.push_str(&rust_string(variant));
+        call.push(')');
+    }
+    if let Some(transition) = with {
+        call.push_str(".with(");
+        call.push_str(&rust_string(transition));
+        call.push(')');
+    }
+    call.push_str(".play().await;");
+    line(out, &format!("{pad}{call}"));
 }
 
 /// Emits a pause as `game.pause()` or, with a duration, as `game.pause_for`

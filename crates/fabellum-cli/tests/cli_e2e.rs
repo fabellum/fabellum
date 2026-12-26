@@ -316,20 +316,19 @@ fn saves_and_loads_a_checkpoint() {
 }
 
 #[test]
-fn demo_example_showcases_menu_gallery_and_saves() {
-    let scratch = Scratch::new("demo-vn");
+fn the_overlay_statement_lists_slots_and_back_or_load() {
+    let scratch = Scratch::new("overlay");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo-vn/story.fbl");
-    std::fs::copy(&example, scratch.path().join("demo/story.fbl")).expect("copy example story");
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    scene street\n    narrator \"opening\"\n    save \"s1\"\n    overlay\n    narrator \"after the overlay\"\n    jump finish\nlabel finish:\n    narrator \"the end\"\n",
+    )
+    .expect("write story");
     assert!(run(scratch.path(), &["build", "demo"]).status.success());
     let binary = scratch
         .path()
         .join("demo/.fabellum/build/target/debug/demo");
-    // Gallery while everything is locked → back → new game → hand the file
-    // over → good ending → main menu → gallery with the street unlocked (the
-    // empty line advances the `pause` that lets the player look at the CG) →
-    // back → load menu → auto slot → resumes at the checkpoint (picture and
-    // music included) → main menu.
+    // First run: backing out of the overlay resumes the story.
     let mut child = Command::new(&binary)
         .current_dir(scratch.path().join("demo"))
         .stdin(Stdio::piped())
@@ -343,7 +342,79 @@ fn demo_example_showcases_menu_gallery_and_saves() {
             .stdin
             .as_mut()
             .expect("piped stdin")
-            .write_all(b"2\n1\n4\n1\n1\n1\n2\n1\n\n4\n3\n1\n1\n")
+            .write_all(b"1\n")
+            .expect("write choice");
+    }
+    let out = child.wait_with_output().expect("game output");
+    let played = String::from_utf8_lossy(&out.stdout).into_owned();
+    // The overlay offers the real slot list: back out or load one.
+    assert!(played.contains("1. Back"), "{played}");
+    assert!(played.contains("2. Load slot s1"), "{played}");
+    // Backing out resumes the story where the overlay stood.
+    assert!(played.contains("after the overlay"), "{played}");
+    assert!(played.contains("the end"), "{played}");
+    let notes = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(notes.contains("saved s1"), "{notes}");
+    assert!(!notes.contains("loaded s1"), "{notes}");
+    // Second run: picking the slot loads it and jumps back to `start`.
+    let mut child = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"2\n")
+            .expect("write choice");
+    }
+    let out = child.wait_with_output().expect("game output");
+    assert!(out.status.success());
+    let played = String::from_utf8_lossy(&out.stdout).into_owned();
+    // The load jumped back to `start`: its opening ran twice, then the
+    // overlay opens again and the exhausted input ends the run at EOF —
+    // before the story ever reaches the text past the overlay.
+    assert_eq!(played.matches("opening").count(), 2, "{played}");
+    assert!(!played.contains("after the overlay"), "{played}");
+    assert!(!played.contains("the end"), "{played}");
+    let notes = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(notes.contains("loaded s1"), "{notes}");
+}
+
+#[test]
+fn demo_example_showcases_menu_gallery_and_saves() {
+    let scratch = Scratch::new("demo-vn");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo-vn/story.fbl");
+    std::fs::copy(&example, scratch.path().join("demo/story.fbl")).expect("copy example story");
+    assert!(run(scratch.path(), &["build", "demo"]).status.success());
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    // Gallery while everything is locked → back → new game → hand the file
+    // over → good ending → main menu → gallery with the street unlocked (the
+    // empty line advances the `pause` that lets the player look at the CG) →
+    // back → load game through the `overlay` statement → auto slot → resumes
+    // at the checkpoint (picture and music included) → main menu.
+    let mut child = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"2\n1\n4\n1\n1\n1\n2\n1\n\n4\n3\n2\n1\n")
             .expect("write choices");
     }
     let out = child.wait_with_output().expect("game output");
@@ -351,9 +422,9 @@ fn demo_example_showcases_menu_gallery_and_saves() {
     let played = stdout_text(&out);
     assert!(played.contains("1. New Game"), "{played}");
     assert!(played.contains("3. Load Game"), "{played}");
-    // The load menu offers the auto slot and the manual slots.
-    assert!(played.contains("1. Auto"), "{played}");
-    assert!(played.contains("2. Slot 1"), "{played}");
+    // The `overlay` statement offers the real slots: back out or load one.
+    assert!(played.contains("1. Back"), "{played}");
+    assert!(played.contains("2. Load slot auto"), "{played}");
     // First gallery visit: the scene is still locked.
     assert!(
         played.contains("You have not seen this scene yet."),
@@ -1042,6 +1113,58 @@ fn the_save_overlay_loads_a_slot_and_warns_when_missing() {
     assert!(
         !played.contains("click.wav"),
         "the story jumped without a save: {played}"
+    );
+}
+
+#[test]
+fn the_overlay_statement_opens_the_save_overlay() {
+    skip_without_display!();
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-overlay");
+    std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    \
+         overlay\n    \
+         narrator \"Not reached.\"\n\
+         label two:\n    \
+         sound \"assets/audio/click.wav\"\n    \
+         narrator \"Two.\"\n",
+    )
+    .expect("write story");
+    write_wav(&dir.join("demo/assets/audio/click.wav"), 2_205);
+    std::fs::write(
+        dir.join("demo/saves/1.json"),
+        "{\"label\": \"two\", \"variables\": {}}",
+    )
+    .expect("write save slot");
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    // `FBL_SMOKE_LOAD` click-throughs the overlay the `overlay` statement
+    // opened, then requests slot 1: the story must jump to the slot's label.
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_LOAD", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(played.contains("fabellum: loaded 1"), "{played}");
+    // The click.wav sound only exists in label `two`: its marker proves the
+    // overlay's load request jumped to the save's label instead of the story
+    // playing past the overlay at `start`.
+    assert!(
+        played.contains("loaded assets/audio/click.wav"),
+        "the overlay did not hand its load request to the story: {played}"
+    );
+    let narrated = String::from_utf8_lossy(&play.stdout).into_owned();
+    assert!(
+        !narrated.contains("Not reached."),
+        "the story played past the overlay: {narrated}"
     );
 }
 

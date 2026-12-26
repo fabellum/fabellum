@@ -57,7 +57,9 @@ fn demo_vn_compiles_through_the_full_pipeline() {
     // endings breathe with a timed `pause 2.5` (spec §4.4b).
     assert!(rust.contains("game.pause().await;"));
     assert!(rust.contains("game.pause_for(2.5).await;"));
-    assert!(rust.contains("if has_save(\"auto\") {"));
+    // The load menu goes through the `overlay` statement (spec §4.12) instead
+    // of a handcrafted slot list.
+    assert!(rust.contains("game.overlay().await;"));
     assert!(rust.contains("game.restore(state.checkpoint).await;"));
     assert!(rust.contains("save::write(\"wrap_up\", \"auto\", &game.snapshot(), "));
     assert!(rust.contains(

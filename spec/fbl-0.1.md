@@ -440,9 +440,28 @@ label load_menu:
 ```
 
 Saves are per-project. The GPU backend ships a save/load overlay (Esc): the main screen lists
-Save, Load, and Resume; the Save and Load screens are grids of cells — fixed slots 1–10 plus any
-existing slot — each showing the slot's thumbnail screenshot, its name, and its `saved_at` date.
-Arrow keys and the mouse both move the selection; Enter or a click activates the cell.
+Save, Load, Rollback, and Resume. Slot grids are on demand: the Save screen shows only the slots
+the player has filled plus a single new-slot cell (marked "+"), and the Load screen shows the
+existing slots only — no fixed slot count, so the player can make as many saves as they like.
+Each cell shows the slot's thumbnail screenshot, its name, and its `saved_at` date. A screen that
+overflows one page gains `Prev` / `Next` page buttons and a page counter (e.g. `3/7`). Arrow keys
+and the mouse both move the selection; Enter or a click activates the cell.
+
+The bare `overlay` statement opens this overlay mid-story and waits until the player closes it or
+requests a load or rollback — the natural spot for a load menu entry:
+
+```fbl
+label start:
+    menu:
+        "Load Game":
+            overlay
+            jump start
+```
+
+The check the statement compiles to handles the rest: closing the overlay resumes the story here,
+while picking a slot loads it and jumps to its checkpoint, and picking a rollback entry rewinds
+(§4.15). The terminal backend renders the overlay as a text slot list — pick a slot to load from,
+or back out without loading.
 
 ### 4.13 `while`
 
@@ -490,7 +509,7 @@ label body and may be repeated to switch languages mid-story; `table` blocks, li
 **Rollback** rewinds the story to any utterance the player has already seen: variables, display
 state, and text all return to that point, and the story continues from there. In the GPU backend
 the Esc overlay gains a Rollback entry listing the story's utterances; picking one rewinds to it.
-The terminal backend has no overlay and no rollback.
+The terminal backend has no rollback; its overlay (§4.12) is a text list of save slots.
 
 The engine compiles stories to native code, so there is no instruction pointer to rewind. Instead
 the runtime keeps a **journal**: every input statement the player saw — narration, character lines,
