@@ -130,6 +130,13 @@ impl<R: Renderer> Game<R> {
         self.renderer.overlay().await;
     }
 
+    /// Switches between main-menu mode (Esc asks before quitting) and
+    /// in-game mode (Esc opens the overlay). Unlike the overlay wait this
+    /// never suspends, so a rewind replay applies it like any other state.
+    pub fn set_main_menu(&mut self, on: bool) {
+        self.renderer.set_main_menu(on);
+    }
+
     /// Registers the image `name` (a `show`/`scene` key such as `eileen happy`
     /// or `street night`) at asset `path`, overriding the conventional lookup.
     /// Registering a name again replaces its path.

@@ -25,7 +25,9 @@ pub(crate) enum RowKind {
     PageNext,
     /// `< Prev` page button.
     PagePrev,
-    /// Inert informational row (empty load, empty rollback).
+    /// The `Yes` row of the confirm-quit dialog: leaves the game.
+    Quit,
+    /// Inert informational row (empty load, empty rollback, dialog prompt).
     Placeholder,
 }
 
@@ -60,6 +62,17 @@ pub(crate) fn main_rows() -> Vec<Row> {
             thumbnail: None,
         })
         .collect()
+}
+
+/// Confirm-quit dialog rows (main-menu mode): an inert prompt, the `Yes`
+/// row that quits, and the `No` row that closes the dialog.
+#[must_use]
+pub(crate) fn confirm_rows() -> Vec<Row> {
+    vec![
+        placeholder("Quit the game?"),
+        nav_row("Yes", RowKind::Quit),
+        nav_row("No", RowKind::Item),
+    ]
 }
 
 /// Save screen: the new-slot cell first, then the filled slots in order.

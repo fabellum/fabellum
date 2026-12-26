@@ -1287,6 +1287,59 @@ fn a_save_requested_mid_dialogue_is_written_without_advancing() {
 }
 
 #[test]
+fn the_main_menu_statement_routes_esc_to_a_quit_confirmation() {
+    skip_without_display!();
+    // Bug #1B-4 end to end: `main_menu on` switches the renderer to
+    // main-menu mode, where Esc opens a confirm-quit dialog instead of the
+    // in-game overlay. `FBL_SMOKE_QUIT` injects a quit request into the
+    // first wait, but only in main-menu mode — so the hook proves the whole
+    // chain: statement → codegen → renderer flag → wait loop. Without the
+    // wiring the wait would spin to the smoke frame cap and exit 1.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-mainmenu");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    \
+         main_menu on\n    \
+         narrator \"One.\"\n    \
+         return\n",
+    )
+    .expect("write story");
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_SMOKE_QUIT", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    assert!(stderr_text(&play).contains("fabellum: quit"));
+    // Negative phase: without `main_menu on` the hook must stay inert.
+    // `FBL_AUTOCLOSE` lets the story run to its end on its own (a real
+    // wait would block on the player forever), so the run finishes with
+    // exit 0 and no quit line — the hook alone must not quit the game.
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    \
+         narrator \"One.\"\n    \
+         return\n",
+    )
+    .expect("rewrite story");
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_QUIT", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    assert!(!stderr_text(&play).contains("fabellum: quit"));
+}
+
+#[test]
 fn a_smoke_rollback_rewinds_the_story() {
     skip_without_display!();
     // Fixed directory for the incremental macroquad build. The story exercises

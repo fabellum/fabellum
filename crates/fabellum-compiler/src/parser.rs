@@ -152,6 +152,7 @@ impl Parser<'_> {
             Some(Token::Return) => self.parse_return(),
             Some(Token::Pause) => self.parse_pause(),
             Some(Token::Overlay) => self.parse_overlay(),
+            Some(Token::MainMenu) => self.parse_main_menu(),
             Some(Token::While) => self.parse_while(),
             Some(Token::Break) => self.parse_break(),
             Some(Token::Continue) => self.parse_continue(),
@@ -377,6 +378,21 @@ impl Parser<'_> {
         Ok(Statement::Overlay)
     }
 
+    /// Parses `main_menu on` and `main_menu off` — the switch between
+    /// main-menu mode and in-game mode.
+    fn parse_main_menu(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let on = match self.bump() {
+            Some(Token::Ident(word)) if word == "on" => true,
+            Some(Token::Ident(word)) if word == "off" => false,
+            _ => {
+                return Err(Self::error("expected `on` or `off` after `main_menu`"));
+            }
+        };
+        self.end_statement()?;
+        Ok(Statement::MainMenu { on })
+    }
+
     fn parse_break(&mut self) -> Result<Statement, ParseError> {
         self.bump();
         self.end_statement()?;
@@ -546,6 +562,41 @@ mod tests {
     #[test]
     fn rejects_arguments_after_overlay() {
         assert!(error("label start:\n    overlay load").contains("expected end of statement"));
+    }
+
+    #[test]
+    fn parses_main_menu_on_and_off() {
+        // `main_menu on` marks the label as the main menu: Esc asks before
+        // quitting instead of opening the in-game overlay; `main_menu off`
+        // returns to in-game mode.
+        assert_eq!(
+            ast("label start:\n    main_menu on"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::MainMenu { on: true }],
+            }]
+        );
+        assert_eq!(
+            ast("label story:\n    main_menu off"),
+            vec![Statement::Label {
+                name: "story".to_owned(),
+                body: vec![Statement::MainMenu { on: false }],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_bad_main_menu_argument() {
+        for input in [
+            "label start:\n    main_menu maybe",
+            "label start:\n    main_menu",
+            "label start:\n    main_menu 1",
+        ] {
+            assert!(
+                error(input).contains("expected `on` or `off` after `main_menu`"),
+                "{input}"
+            );
+        }
     }
 
     #[test]

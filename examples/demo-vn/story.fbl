@@ -11,6 +11,9 @@
 # Terminal mode works too: fabellum run examples/demo-vn
 
 label start:
+    # Main-menu mode: Esc asks before quitting instead of opening the
+    # in-game save/load overlay (the menu lives here).
+    main_menu on
     scene title
     menu:
         "New Game":
@@ -53,6 +56,8 @@ label gallery_menu:
             jump start
 
 label opening:
+    # The story is running: Esc opens the in-game overlay again.
+    main_menu off
     preload scene office
     preload character mei happy
     scene street at night with fade
@@ -92,6 +97,9 @@ label deflect:
     jump wrap_up
 
 label wrap_up:
+    # Re-asserted because loading the auto checkpoint jumps here directly —
+    # possibly from the main menu's Load Game, where the mode is still `on`.
+    main_menu off
     save "auto"
     show mei neutral
     mei "One more thing. Tomorrow, 9 AM. Don't be late again."

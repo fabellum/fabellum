@@ -80,6 +80,7 @@ impl Gpu {
             self.textures.poll_pending();
             self.preload_overlay_thumbnails();
             self.frames += 1;
+            self.exit_if_quitting();
             if self.autoclose {
                 if self.frames.is_multiple_of(20) {
                     self.overlay = None;
@@ -110,6 +111,7 @@ impl Gpu {
             self.textures.poll_pending();
             self.preload_overlay_thumbnails();
             self.frames += 1;
+            self.exit_if_quitting();
             if self.autoclose {
                 if self.frames.is_multiple_of(20) {
                     self.frames = 0;
@@ -119,6 +121,11 @@ impl Gpu {
                     std::process::exit(1);
                 }
                 continue;
+            }
+            // Smoke injection (`FBL_SMOKE_QUIT`): main-menu mode only — the
+            // hook proves the whole `main_menu on` → renderer → wait chain.
+            if self.frames == 1 && self.main_menu && self.smoke_quit.take().is_some() {
+                self.quit_request = true;
             }
             // Smoke injection (`FBL_SMOKE_SAVE_AT`): request a save mid-way
             // through a dialogue wait — the bug-#1 scenario where the player
@@ -143,12 +150,7 @@ impl Gpu {
                 continue;
             }
             if is_key_pressed(KeyCode::Escape) {
-                self.overlay = Some(Overlay::new(
-                    &fabellum_runtime::save::slots(),
-                    &self.journal,
-                    screen_width(),
-                    screen_height(),
-                ));
+                self.open_esc_overlay();
                 continue;
             }
             if is_mouse_button_pressed(MouseButton::Left)
@@ -186,6 +188,7 @@ impl Gpu {
             self.textures.poll_pending();
             self.preload_overlay_thumbnails();
             self.frames += 1;
+            self.exit_if_quitting();
             if self.autoclose {
                 if self.frames.is_multiple_of(30) {
                     self.frames = 0;
@@ -204,12 +207,7 @@ impl Gpu {
                 continue;
             }
             if is_key_pressed(KeyCode::Escape) {
-                self.overlay = Some(Overlay::new(
-                    &fabellum_runtime::save::slots(),
-                    &self.journal,
-                    screen_width(),
-                    screen_height(),
-                ));
+                self.open_esc_overlay();
                 continue;
             }
             if is_mouse_button_pressed(MouseButton::Left)
@@ -250,6 +248,35 @@ impl Gpu {
         }
     }
 
+    /// Opens what Esc means in the current mode: the confirm-quit dialog in
+    /// main-menu mode (bug #1B-4 — Esc there has no in-game meaning), the
+    /// save/load overlay in game.
+    fn open_esc_overlay(&mut self) {
+        let slots = fabellum_runtime::save::slots();
+        let overlay = if self.main_menu {
+            Overlay::new_on(
+                Screen::ConfirmQuit,
+                &slots,
+                &self.journal,
+                screen_width(),
+                screen_height(),
+            )
+        } else {
+            Overlay::new(&slots, &self.journal, screen_width(), screen_height())
+        };
+        self.overlay = Some(overlay);
+    }
+
+    /// Ends the run once a quit was requested — the confirm-quit dialog's
+    /// Yes row, or `FBL_SMOKE_QUIT` in main-menu mode. Every wait loop calls
+    /// this before processing input.
+    fn exit_if_quitting(&self) {
+        if self.quit_request {
+            eprintln!("fabellum: quit");
+            std::process::exit(0);
+        }
+    }
+
     /// Feeds one frame of player input to the open overlay; returns `true`
     /// when the wait must end (a load or a rollback was requested).
     pub(super) fn step_overlay(&mut self) -> bool {
@@ -277,14 +304,23 @@ impl Gpu {
             nav,
         };
         let action = match self.overlay.as_mut() {
-            Some(overlay) => overlay.step(&input),
+            Some(overlay) => {
+                if self.main_menu && input.esc {
+                    // Main-menu mode: Esc backs straight out of the overlay;
+                    // the in-game Main screen has nothing to offer here.
+                    Action::Close
+                } else {
+                    overlay.step(&input)
+                }
+            }
             None => return false,
         };
         self.apply_overlay_action(action)
     }
 
     /// Applies one overlay action; returns `true` when the wait must end
-    /// (a load or a rollback was requested).
+    /// (a load or a rollback was requested). A quit sets `quit_request` and
+    /// lets the loop's exit check end the run on the next frame.
     pub(super) fn apply_overlay_action(&mut self, action: Action) -> bool {
         match action {
             Action::None => false,
@@ -306,6 +342,11 @@ impl Gpu {
                 self.overlay = None;
                 self.rollback_request = Some(index);
                 true
+            }
+            Action::Quit => {
+                self.overlay = None;
+                self.quit_request = true;
+                false
             }
         }
     }

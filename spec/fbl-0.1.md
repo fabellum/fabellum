@@ -63,7 +63,7 @@ character names, and variable names follow this rule.
 Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `table`,
 `language`, `narrator`, `music`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`,
 `call`, `return`, `pause`, `while`, `break`, `continue`, `pass`, `let`, `with`, `at`, `and`, `or`, `not`,
-`true`, `false`, `null`, `save`, `load`, `preload`.
+`true`, `false`, `null`, `save`, `load`, `preload`, `overlay`, `main_menu`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -482,6 +482,31 @@ The check the statement compiles to handles the rest: closing the overlay resume
 while picking a slot loads it and jumps to its checkpoint, and picking a rollback entry rewinds
 (§4.15). The terminal backend renders the overlay as a text slot list — pick a slot to load from,
 or back out without loading.
+
+### 4.12a `main_menu`
+
+`main_menu on` / `main_menu off` switch the renderer between two modes. In-game mode (the
+default) is what the story runs in: Esc opens the save/load overlay (§4.12). Main-menu mode is
+for menu screens: Esc asks before quitting instead — it opens a small dialog (`Quit the game?`
+with `Yes` / `No`); `Yes` ends the run, `No` or Esc closes the dialog.
+
+```fbl
+label start:
+    main_menu on
+    scene title
+    menu:
+        "New Game":
+            jump opening
+
+label opening:
+    main_menu off
+    scene street at night with fade
+```
+
+The switch is a plain statement: it never suspends the story, so a rollback replay applies it
+like any other state. Loading a checkpoint re-runs its label from the top, so a story that
+starts mid-game should re-assert `main_menu off` in the label it can be loaded into. Renderers
+without an overlay (terminal) ignore the switch.
 
 ### 4.13 `while`
 

@@ -96,6 +96,7 @@ fn generate_statement(
         | Statement::Overlay
         | Statement::PreloadScene { .. }
         | Statement::PreloadCharacter { .. } => generate_render(out, stmt, &pad, ctx)?,
+        Statement::MainMenu { on } => line(out, &format!("{pad}game.set_main_menu({on});")),
         Statement::Jump { label } => generate_jump(out, label, depth, ctx),
         Statement::Call { label } => {
             line(

@@ -51,11 +51,18 @@ pub struct Gpu {
     save_request: Option<String>,
     load_request: Option<String>,
     rollback_request: Option<usize>,
+    /// Main-menu mode (`main_menu on`): Esc asks before quitting instead of
+    /// opening the in-game overlay.
+    main_menu: bool,
+    /// Set by the confirm-quit dialog's Yes row; every wait loop exits the
+    /// run on it.
+    quit_request: bool,
     journal: Vec<JournalEntry>,
     smoke_load: Option<String>,
     smoke_save: Option<String>,
     smoke_save_at: Option<String>,
     smoke_rollback: Option<usize>,
+    smoke_quit: Option<String>,
     transition: Option<TransitionState>,
     frames: u64,
     autoclose: bool,
@@ -89,6 +96,8 @@ impl Gpu {
             save_request: None,
             load_request: None,
             rollback_request: None,
+            main_menu: false,
+            quit_request: false,
             journal: Vec::new(),
             smoke_load: std::env::var("FBL_SMOKE_LOAD")
                 .ok()
@@ -102,6 +111,9 @@ impl Gpu {
             smoke_rollback: std::env::var("FBL_SMOKE_ROLLBACK")
                 .ok()
                 .and_then(|value| value.parse().ok()),
+            smoke_quit: std::env::var("FBL_SMOKE_QUIT")
+                .ok()
+                .filter(|value| !value.is_empty()),
             transition: None,
             frames: 0,
             autoclose,
@@ -265,6 +277,12 @@ impl Renderer for Gpu {
         // The `overlay` statement (spec §4.12): the save/load overlay opens
         // on its own and the story waits until the player is done with it.
         self.wait_overlay().await;
+    }
+
+    fn set_main_menu(&mut self, on: bool) {
+        // `main_menu on/off`: main-menu mode routes Esc to the quit
+        // confirmation instead of the in-game save/load overlay.
+        self.main_menu = on;
     }
 
     async fn play_music(&mut self, track: &str) {

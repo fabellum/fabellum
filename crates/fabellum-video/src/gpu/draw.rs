@@ -233,13 +233,15 @@ impl Gpu {
         let shade = Color::new(0.0, 0.0, 0.0, 0.6);
         draw_rectangle(0.0, 0.0, screen_width(), height, shade);
         match overlay.screen() {
-            Screen::Main | Screen::Rollback => self.draw_overlay_list(overlay),
+            Screen::Main | Screen::Rollback | Screen::ConfirmQuit => {
+                self.draw_overlay_list(overlay);
+            }
             Screen::Save | Screen::Load => self.draw_overlay_grid(overlay),
         }
     }
 
-    /// Main and Rollback screens: a vertical list of rows, with a page
-    /// counter under the band when the list spans several pages.
+    /// Main, Rollback, and `ConfirmQuit` screens: a vertical list of rows,
+    /// with a page counter under the band when the list spans several pages.
     fn draw_overlay_list(&self, overlay: &Overlay) {
         let rows = overlay.rows();
         let height = screen_height();

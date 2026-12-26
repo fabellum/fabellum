@@ -115,6 +115,10 @@ pub trait Renderer {
     fn overlay(&mut self) -> impl Future<Output = ()> {
         std::future::ready(())
     }
+    /// Switches renderer mode: `true` is main-menu mode (Esc asks before
+    /// quitting), `false` is in-game mode (Esc opens the overlay). Renderers
+    /// without an overlay ignore it (default).
+    fn set_main_menu(&mut self, _on: bool) {}
     /// Takes the overlay's pending save request (the slot to save to),
     /// clearing it; renderers without an overlay report none (default).
     #[must_use]

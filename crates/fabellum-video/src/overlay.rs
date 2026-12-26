@@ -3,10 +3,10 @@
 
 //! The save/load overlay: a pure state machine over screens and rows.
 //!
-//! The overlay has four screens — Main (Save / Load / Rollback / Resume),
+//! The overlay has five screens — Main (Save / Load / Rollback / Resume),
 //! Save (filled slots plus a new-slot cell), Load (existing slots only),
-//! Rollback (journal list) — and turns player input into [`Action`]s the
-//! GPU backend applies. Paginated screens — the slot grids and the rollback
+//! Rollback (journal list), `ConfirmQuit` (the main menu's quit dialog) — and
+//! turns player input into [`Action`]s the GPU backend applies. Paginated screens — the slot grids and the rollback
 //! list — overflow into `Next >` / `< Prev` pages with a page counter.
 //! Keeping the machine pure lets the whole flow be tested without a
 //! graphics context.
@@ -19,7 +19,10 @@ use fabellum_runtime::save::SlotMeta;
 use crate::grid::{Grid, page_capacity};
 use crate::menu::{list_capacity, row_index_at};
 use rows::RowKind;
-use rows::{load_rows, main_rows, next_free_slot, page_count, page_rows, rollback_rows, save_rows};
+use rows::{
+    confirm_rows, load_rows, main_rows, next_free_slot, page_count, page_rows, rollback_rows,
+    save_rows,
+};
 
 pub(crate) use rows::Row;
 
@@ -34,6 +37,8 @@ pub(crate) enum Screen {
     Load,
     /// Journal entries to rewind to (spec §4.15); paginated.
     Rollback,
+    /// The main menu's quit dialog: Esc asks before leaving the game.
+    ConfirmQuit,
 }
 
 /// What player input produced.
@@ -49,6 +54,8 @@ pub(crate) enum Action {
     Load(String),
     /// Rewind to journal entry `index`; the story replays from the start.
     Rollback(usize),
+    /// Leave the game; only the confirm-quit dialog produces it.
+    Quit,
 }
 
 /// Keyboard navigation for one frame; at most one key fires per frame.
@@ -173,7 +180,7 @@ impl Overlay {
         }
         let count = self.rows.len();
         match self.screen {
-            Screen::Main | Screen::Rollback => self.step_list(input, count),
+            Screen::Main | Screen::Rollback | Screen::ConfirmQuit => self.step_list(input, count),
             Screen::Save | Screen::Load => self.step_grid(input, count),
         }
     }
@@ -254,7 +261,7 @@ impl Overlay {
 
     fn escape(&mut self) -> Action {
         match self.screen {
-            Screen::Main => Action::Close,
+            Screen::Main | Screen::ConfirmQuit => Action::Close,
             Screen::Save | Screen::Load | Screen::Rollback => {
                 self.show(Screen::Main);
                 Action::None
@@ -280,11 +287,13 @@ impl Overlay {
                 Action::None
             }
             RowKind::NewSave => Action::Save(next_free_slot(&self.slots)),
+            RowKind::Quit => Action::Quit,
             RowKind::Item => match self.screen {
                 Screen::Main => self.open_subscreen(index),
                 Screen::Save => slot.map_or(Action::None, Action::Save),
                 Screen::Load => slot.map_or(Action::None, Action::Load),
                 Screen::Rollback => entry.map_or(Action::None, Action::Rollback),
+                Screen::ConfirmQuit => Action::Close,
             },
         }
     }
@@ -326,6 +335,10 @@ impl Overlay {
                 self.capacity = list_capacity(self.screen_h);
                 self.page = page_count(self.full.len(), self.capacity).saturating_sub(1);
             }
+            Screen::ConfirmQuit => {
+                self.full = confirm_rows();
+                self.capacity = 0;
+            }
         }
         self.selected = None;
         self.rebuild();
@@ -342,7 +355,7 @@ impl Overlay {
             Screen::Save | Screen::Load | Screen::Rollback => {
                 page_rows(&self.full, self.page, self.capacity)
             }
-            Screen::Main => self.full.clone(),
+            Screen::Main | Screen::ConfirmQuit => self.full.clone(),
         };
     }
 }
@@ -732,6 +745,44 @@ mod tests {
         let overlay = Overlay::new_on(Screen::Save, &[], &[], 960.0, 600.0);
         assert_eq!(overlay.screen(), Screen::Save);
         assert_eq!(texts(overlay.rows()), ["+"]);
+    }
+
+    // --- Confirm-quit dialog (main-menu mode) ---
+
+    #[test]
+    fn the_confirm_quit_screen_asks_before_quitting() {
+        let overlay = Overlay::new_on(Screen::ConfirmQuit, &[], &[], 960.0, 600.0);
+        assert_eq!(overlay.screen(), Screen::ConfirmQuit);
+        assert_eq!(texts(overlay.rows()), ["Quit the game?", "Yes", "No"]);
+    }
+
+    #[test]
+    fn clicking_yes_on_the_confirm_quit_screen_quits() {
+        let mut overlay = Overlay::new_on(Screen::ConfirmQuit, &[], &[], 960.0, 600.0);
+        // Three centered rows: prompt 210–270, "Yes" 270–330, "No" 330–390.
+        assert_eq!(overlay.step(&click(300.0)), Action::Quit);
+    }
+
+    #[test]
+    fn clicking_no_or_pressing_esc_closes_the_confirm_quit_screen() {
+        let mut overlay = Overlay::new_on(Screen::ConfirmQuit, &[], &[], 960.0, 600.0);
+        assert_eq!(overlay.step(&click(360.0)), Action::Close);
+        let mut overlay = Overlay::new_on(Screen::ConfirmQuit, &[], &[], 960.0, 600.0);
+        assert_eq!(overlay.step(&esc()), Action::Close);
+    }
+
+    #[test]
+    fn arrows_select_yes_and_enter_quits() {
+        let mut overlay = Overlay::new_on(Screen::ConfirmQuit, &[], &[], 960.0, 600.0);
+        assert_eq!(overlay.step(&nav(Nav::Down)), Action::None);
+        assert_eq!(overlay.step(&nav(Nav::Down)), Action::None);
+        assert_eq!(overlay.step(&nav(Nav::Enter)), Action::Quit);
+    }
+
+    #[test]
+    fn the_confirm_quit_screen_has_no_page_counter() {
+        let overlay = Overlay::new_on(Screen::ConfirmQuit, &[], &[], 960.0, 600.0);
+        assert_eq!(overlay.page_info(), None);
     }
 
     // --- Grid keyboard navigation ---

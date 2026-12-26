@@ -435,6 +435,16 @@ fn main() {
         );
     }
 
+    #[test]
+    fn generates_main_menu_statement() {
+        // `main_menu on/off` flips the renderer between main-menu mode (Esc
+        // asks before quitting) and in-game mode (Esc opens the overlay).
+        let source = generate_source("label start:\n    main_menu on\n");
+        assert!(source.contains("game.set_main_menu(true);"), "{source}");
+        let source = generate_source("label start:\n    main_menu off\n");
+        assert!(source.contains("game.set_main_menu(false);"), "{source}");
+    }
+
     /// Story input for `generates_simple_statements`: one of every statement
     /// kind, spread over three labels.
     const SIMPLE_STORY: &str = r#"label start:

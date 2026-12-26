@@ -99,6 +99,9 @@ pub enum Statement {
     /// `overlay` — opens the save/load overlay and waits until the player
     /// closes it or requests a load or rollback (spec §4.12).
     Overlay,
+    /// `main_menu on` / `main_menu off` — switches between main-menu mode
+    /// (Esc asks before quitting) and in-game mode (Esc opens the overlay).
+    MainMenu { on: bool },
     /// `while condition:` with an indented body; the condition is
     /// re-evaluated before every iteration.
     While {

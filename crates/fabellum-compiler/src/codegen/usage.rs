@@ -37,7 +37,8 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
         | Statement::Language { .. }
         | Statement::Jump { .. }
         | Statement::PreloadScene { .. }
-        | Statement::PreloadCharacter { .. } => Usage {
+        | Statement::PreloadCharacter { .. }
+        | Statement::MainMenu { .. } => Usage {
             game: true,
             story: false,
         },
