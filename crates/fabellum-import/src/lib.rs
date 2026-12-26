@@ -882,4 +882,32 @@ label start:
             result.warnings
         );
     }
+
+    #[test]
+    fn an_image_block_is_skipped_with_a_warning() {
+        let result = imported(
+            "label start:\n    image _finale:\n        \"_finaleimage\"\n        yalign 0.3\n        repeat\n    \"done\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("image")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_multiline_default_expression_is_skipped_with_a_warning() {
+        let result =
+            imported("default scores = {\n    \"a\": (0, 0)\n}\nlabel start:\n    \"done\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("`default`")),
+            "{:?}",
+            result.warnings
+        );
+    }
 }

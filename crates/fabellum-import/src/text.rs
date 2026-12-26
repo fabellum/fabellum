@@ -110,27 +110,30 @@ pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
     Some((name.to_string(), rhs.to_string()))
 }
 
-/// Net parenthesis balance of one line of text: `(` adds one, `)` removes
-/// one. Parens inside string literals and escape sequences are ignored, so
-/// a multi-line `call screen confirm(…)` can be tracked line by line.
-pub(super) fn paren_balance(text: &str) -> i32 {
+/// Net balance of all three delimiter kinds — `()`, `[]`, `{}` — of one line
+/// of text: each open delimiter adds one, each close removes one. Delimiters
+/// inside string literals and escape sequences are ignored, so a multi-line
+/// expression (`= {` … `}`, `confirm(…`) can be tracked line by line. Bytes
+/// are safe to scan directly: quotes and delimiters are ASCII, and multi-byte
+/// UTF-8 sequences never contain ASCII bytes.
+pub(super) fn delim_balance(text: &str) -> i32 {
     let mut balance = 0i32;
-    let mut quote: Option<char> = None;
+    let mut quote: Option<u8> = None;
     let mut escaped = false;
-    for ch in text.chars() {
+    for &byte in text.as_bytes() {
         if let Some(open) = quote {
             if escaped {
                 escaped = false;
-            } else if ch == '\\' {
+            } else if byte == b'\\' {
                 escaped = true;
-            } else if ch == open {
+            } else if byte == open {
                 quote = None;
             }
-        } else if ch == '"' || ch == '\'' {
-            quote = Some(ch);
-        } else if ch == '(' {
+        } else if byte == b'"' || byte == b'\'' {
+            quote = Some(byte);
+        } else if matches!(byte, b'(' | b'[' | b'{') {
             balance += 1;
-        } else if ch == ')' {
+        } else if matches!(byte, b')' | b']' | b'}') {
             balance -= 1;
         }
     }
@@ -188,7 +191,7 @@ fn unwrap_wrapper(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_character_call, is_definition_name, paren_balance, split_image_assign,
+        delim_balance, is_character_call, is_definition_name, split_image_assign,
         strip_translation_wrapper,
     };
 
@@ -277,11 +280,20 @@ mod tests {
     }
 
     #[test]
-    fn paren_balance_ignores_parens_inside_strings() {
-        assert_eq!(paren_balance("confirm("), 1);
-        assert_eq!(paren_balance("a(b)c"), 0);
-        assert_eq!(paren_balance("f(\"(\")"), 0);
-        assert_eq!(paren_balance("f(\"a\\\"b\")"), 0);
-        assert_eq!(paren_balance(")"), -1);
+    fn delim_balance_counts_brackets_braces_and_parens() {
+        assert_eq!(delim_balance("{"), 1);
+        assert_eq!(delim_balance("[1,"), 1);
+        assert_eq!(delim_balance("(a)"), 0);
+        assert_eq!(delim_balance("}"), -1);
+        assert_eq!(delim_balance("[{()}]"), 0);
+    }
+
+    #[test]
+    fn delim_balance_ignores_delims_inside_strings_and_escapes() {
+        assert_eq!(delim_balance("confirm("), 1);
+        assert_eq!(delim_balance("a(b)c"), 0);
+        assert_eq!(delim_balance("f(\"(\")"), 0);
+        assert_eq!(delim_balance("f(\"{\")"), 0);
+        assert_eq!(delim_balance("f(\"a\\\"b\")"), 0);
     }
 }

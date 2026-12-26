@@ -18,7 +18,7 @@ mod translate;
 use std::collections::HashSet;
 
 use super::scan::Line;
-use super::text::{paren_balance, split_first_word};
+use super::text::{delim_balance, split_first_word};
 use crate::Diagnostic;
 
 /// Words that introduce a position or transition, never a sprite expression.
@@ -75,10 +75,11 @@ struct Mapper {
     transform_block: Option<(usize, usize, String, Vec<String>)>,
     /// The `translate` block being collected, if any.
     translate_block: Option<translate::OpenBlock>,
-    /// Running paren balance of an open multi-line `call screen`: while it
-    /// is `Some`, every line is part of the call's arguments and is skipped
-    /// until the balance returns to zero.
-    skip_parens: Option<i32>,
+    /// Running delimiter balance of an open multi-line statement (`call
+    /// screen`, a `$` call, a `default` with a dict/list value): while it is
+    /// `Some`, every line is part of the statement and is skipped until the
+    /// balance returns to zero.
+    skip_delims: Option<i32>,
     /// Mapped translation tables (`"original" = "translation"` pairs per
     /// language), hoisted to the top like `defines`.
     tables: Vec<(String, Vec<(String, String)>)>,
@@ -90,11 +91,11 @@ struct Mapper {
 
 impl Mapper {
     fn line(&mut self, line: &Line) {
-        // A multi-line `call screen` swallows every line until its parens
-        // balance; its argument lines are never mapped.
-        if let Some(balance) = self.skip_parens {
-            let next = balance + paren_balance(&line.text);
-            self.skip_parens = (next > 0).then_some(next);
+        // A multi-line statement swallows every line until its delimiters
+        // balance; its continuation lines are never mapped.
+        if let Some(balance) = self.skip_delims {
+            let next = balance + delim_balance(&line.text);
+            self.skip_delims = (next > 0).then_some(next);
             return;
         }
         // Lines indented deeper than an open `transform` header are its

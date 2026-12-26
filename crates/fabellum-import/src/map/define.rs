@@ -6,7 +6,7 @@
 
 use crate::scan::Line;
 use crate::text::{
-    find_string_span, is_character_call, is_label_name, paren_balance, simple_assign,
+    delim_balance, find_string_span, is_character_call, is_label_name, simple_assign,
     split_image_assign, strip_translation_wrapper,
 };
 
@@ -18,8 +18,19 @@ impl Mapper {
     /// translation wrappers (`_(…)`, `_p(…)`) around the value are dropped
     /// with a warning: Fabellum Script has no translation wrapper. A
     /// `define` of a `Character(...)` is a character definition; character
-    /// names are implicit in Fabellum, so it is skipped with a warning.
+    /// names are implicit in Fabellum, so it is skipped with a warning. A
+    /// value that spans several lines (a dict/list comprehension, …) is
+    /// skipped whole: multi-line expressions are not in Fabellum Script.
     pub(super) fn default_define(&mut self, line: &Line, keyword: &str, tail: &str) {
+        let balance = delim_balance(&line.text);
+        if balance > 0 {
+            self.warn(
+                line,
+                &format!("`{keyword}` skipped; multi-line expressions are not in Fabellum Script"),
+            );
+            self.skip_delims = Some(balance);
+            return;
+        }
         let Some((name, rhs)) = simple_assign(tail) else {
             self.warn(
                 line,
@@ -50,8 +61,22 @@ impl Mapper {
     /// hoisted to the top of the output because Fabellum only allows them at
     /// the top level (spec §4.3a). Only plain string paths map; `im`/
     /// `Composite` values and trailing `at` transforms are skipped with a
-    /// warning.
+    /// warning. A trailing colon opens a block of transform properties, which
+    /// are not in Fabellum Script: the whole block is skipped.
     pub(super) fn image(&mut self, line: &Line, tail: &str) {
+        if tail.trim_end().ends_with(':') {
+            self.warn(
+                line,
+                "`image` block skipped; transform properties are not in Fabellum Script",
+            );
+            // Inside an already-skipped region (`init`, `screen`, …) the
+            // outer header covers the body; replacing it would end the
+            // region early at the block's indentation.
+            if self.skip_from.is_none() {
+                self.skip_from = Some(line.indent);
+            }
+            return;
+        }
         let Some((name, value)) = split_image_assign(tail) else {
             self.warn(line, "`image` skipped; expected `image NAME = \"path\"`");
             return;
@@ -90,16 +115,17 @@ impl Mapper {
 
     /// `$ …` — Ren'Py's inline-expression sugar. A first `$ x = rhs` introduces
     /// the variable (`let x = rhs`); later ones and compound operators are kept
-    /// verbatim so they compile as assignments. A `$` call whose arguments
-    /// span several lines is arbitrary Python: the whole call is skipped.
+    /// verbatim so they compile as assignments. A `$` statement whose
+    /// expression spans several lines is arbitrary Python: the whole statement
+    /// is skipped.
     pub(super) fn dollar(&mut self, line: &Line) {
-        let balance = paren_balance(&line.text);
+        let balance = delim_balance(&line.text);
         if balance > 0 {
             self.warn(
                 line,
-                "`$` call skipped; arbitrary Python calls are not in Fabellum Script",
+                "`$` statement skipped; multi-line expressions are not in Fabellum Script",
             );
-            self.skip_parens = Some(balance);
+            self.skip_delims = Some(balance);
             return;
         }
         let rest = line.text[1..].trim();

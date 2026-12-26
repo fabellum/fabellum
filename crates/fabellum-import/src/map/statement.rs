@@ -6,7 +6,7 @@
 
 use crate::scan::Line;
 use crate::text::{
-    find_string_span, is_definition_name, is_ident_start, is_label_name, paren_balance,
+    delim_balance, find_string_span, is_definition_name, is_ident_start, is_label_name,
     split_first_word,
 };
 
@@ -185,16 +185,16 @@ impl Mapper {
 
     /// `call screen …` — Ren'Py screens are not in Fabellum Script yet, so
     /// the statement is skipped with a warning. When its arguments span
-    /// several lines, the open paren balance is tracked so the whole call is
-    /// skipped, not just its first line.
+    /// several lines, the open delimiter balance is tracked so the whole call
+    /// is skipped, not just its first line.
     pub(super) fn call_screen(&mut self, line: &Line) {
         self.warn(
             line,
             "`call screen` skipped; screens are not in Fabellum Script yet",
         );
-        let balance = paren_balance(&line.text);
+        let balance = delim_balance(&line.text);
         if balance > 0 {
-            self.skip_parens = Some(balance);
+            self.skip_delims = Some(balance);
         }
     }
 
