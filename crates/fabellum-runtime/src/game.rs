@@ -422,6 +422,14 @@ impl<R: Renderer> Game<R> {
         eprintln!("fabellum: rolled back to {target}");
     }
 
+    /// Resets the journal for a load: drops everything the old run recorded
+    /// and starts counting from `base`, so the new run's indices stay aligned
+    /// with the checkpoint's saved base (spec §4.15b).
+    pub fn reset_journal(&mut self, base: usize) {
+        self.journal.reset(base);
+        self.renderer.sync_journal(self.journal.entries());
+    }
+
     /// Takes the renderer's pending save request (the slot its overlay asked
     /// to save to), clearing it; renderers without an overlay report none.
     #[must_use]

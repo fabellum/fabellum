@@ -16,7 +16,7 @@ use super::{line, rust_ident};
 /// backdrop, sprites) rides along so a later load rebuilds the picture.
 pub(super) fn generate_save(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) {
     let header = format!(
-        "{pad}fabellum_runtime::save::write({}, {}, &game.snapshot(), ",
+        "{pad}fabellum_runtime::save::write({}, {}, &game.snapshot(), game.journal().base(), ",
         rust_string(ctx.label),
         rust_string(slot)
     );
@@ -24,8 +24,8 @@ pub(super) fn generate_save(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) 
 }
 
 /// Emits the checkpoint read for `load "slot"`: restore the variables and the
-/// display state, then jump to the saved label and stop this label's
-/// execution.
+/// display state, reset the journal for the new run, then jump to the saved
+/// label and stop this label's execution.
 pub(super) fn generate_load(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) {
     let header = format!(
         "{pad}if let Some(state) = fabellum_runtime::save::read({}, ",
@@ -35,6 +35,10 @@ pub(super) fn generate_load(out: &mut String, pad: &str, ctx: &Ctx, slot: &str) 
     line(
         out,
         &format!("{pad}    game.restore(state.checkpoint).await;"),
+    );
+    line(
+        out,
+        &format!("{pad}    game.reset_journal(state.journal_base);"),
     );
     line(out, &format!("{pad}    game.jump(&state.label);"));
     line(out, &format!("{pad}    return;"));
@@ -55,7 +59,7 @@ pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
         &format!("{pad}while let Some(slot) = game.take_save_request() {{"),
     );
     let header = format!(
-        "{inner}fabellum_runtime::save::write({}, &slot, &game.snapshot(), ",
+        "{inner}fabellum_runtime::save::write({}, &slot, &game.snapshot(), game.journal().base(), ",
         rust_string(ctx.label)
     );
     emit_capture(out, &inner, ctx, &header, ", game.screenshot());");
@@ -70,6 +74,10 @@ pub(super) fn generate_overlay_check(out: &mut String, pad: &str, ctx: &Ctx) {
     line(
         out,
         &format!("{inner}    game.restore(state.checkpoint).await;"),
+    );
+    line(
+        out,
+        &format!("{inner}    game.reset_journal(state.journal_base);"),
     );
     line(out, &format!("{inner}    game.jump(&state.label);"));
     line(out, &format!("{inner}    return;"));

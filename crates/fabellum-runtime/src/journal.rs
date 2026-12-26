@@ -92,11 +92,17 @@ pub enum Utterance {
 /// Index `k` is the k-th input statement from the story start; replay counts
 /// from 0, so indices stay aligned across `load` statements (given unchanged
 /// save files). The journal is never cleared otherwise.
+///
+/// A load that jumps elsewhere resets the history from its checkpoint
+/// ([`Journal::reset`]): the new run's index 0 is its own first utterance, so
+/// indices stay aligned across loads. The journal is never cleared otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Journal {
     entries: Vec<JournalEntry>,
     replay: Option<usize>,
     replay_count: usize,
+    /// Entry count when the current run began; checkpoints store it.
+    base: usize,
 }
 
 impl Journal {
@@ -128,6 +134,13 @@ impl Journal {
     #[must_use]
     pub fn is_replaying(&self) -> bool {
         self.replay.is_some()
+    }
+
+    /// The entry count when the current run began; a checkpoint stores it so a
+    /// load can resume the journal at its own start (spec §4.15b).
+    #[must_use]
+    pub fn base(&self) -> usize {
+        self.base
     }
 
     /// Announces an input statement and says how it behaves: `Live` in normal
@@ -163,6 +176,17 @@ impl Journal {
     pub fn start_replay(&mut self, target: usize) {
         self.replay = Some(target);
         self.replay_count = 0;
+    }
+
+    /// Starts a new run at entry count `base`: the journal drops everything
+    /// the old run recorded, and indices count from `base` so a rewind target
+    /// stays valid across the load. A load uses it so the new run's indices
+    /// start from zero instead of continuing the old run's count.
+    pub fn reset(&mut self, base: usize) {
+        self.entries.clear();
+        self.replay = None;
+        self.replay_count = 0;
+        self.base = base;
     }
 
     /// The choice the player recorded for the menu entry just suppressed, so
@@ -282,5 +306,21 @@ mod tests {
         assert_eq!(entries[3].kind, JournalKind::Menu);
         assert_eq!(entries[3].text, "Go. / Stay.");
         assert_eq!(entries[3].choice, None);
+    }
+
+    #[test]
+    fn reset_starts_a_fresh_run_at_the_given_base() {
+        let mut journal = Journal::new();
+        journal.begin(JournalEntry::narrator("Old run."));
+        journal.reset(3);
+        assert_eq!(journal.base(), 3);
+        assert!(journal.is_empty());
+        assert!(!journal.is_replaying());
+        assert_eq!(
+            journal.begin(JournalEntry::narrator("New run.")),
+            Utterance::Live
+        );
+        assert_eq!(journal.len(), 1);
+        assert_eq!(journal.entries()[0], JournalEntry::narrator("New run."));
     }
 }

@@ -63,7 +63,11 @@ fn demo_vn_compiles_through_the_full_pipeline() {
     // of a handcrafted slot list.
     assert!(rust.contains("game.overlay().await;"));
     assert!(rust.contains("game.restore(state.checkpoint).await;"));
-    assert!(rust.contains("save::write(\"wrap_up\", \"auto\", &game.snapshot(), "));
+    assert!(
+        rust.contains(
+            "save::write(\"wrap_up\", \"auto\", &game.snapshot(), game.journal().base(), "
+        )
+    );
     assert!(rust.contains(
         "    let fbl_choice = game.menu(&[\"Hand it over.\", \"Deflect with a joke.\"]).await;"
     ));

@@ -44,19 +44,24 @@ pub struct Checkpoint {
     pub sprites: Vec<(String, Option<String>)>,
 }
 
-/// What a loaded checkpoint knows: where the story resumes and the display
-/// state to rebuild.
+/// What a loaded checkpoint knows: where the story resumes, the display state
+/// to rebuild, and the journal position to resume at.
 pub struct SaveState {
     /// Label to jump to; the story re-runs from its top.
     pub label: String,
     /// Music, backdrop, and sprites as of the save.
     pub checkpoint: Checkpoint,
+    /// Journal entry count when the save was written; a load resumes the
+    /// journal here so rewind indices stay aligned across the load. Saves
+    /// written before journal checkpoints existed carry 0.
+    pub journal_base: usize,
 }
 
 /// Writes checkpoint `slot`: captures the variables through `capture` and
-/// stores them together with `label`, the display `checkpoint`, and a
-/// `saved_at` timestamp. `thumbnail` (PNG bytes) lands beside the slot as
-/// `saves/<slot>.png` for the overlay's pictures.
+/// stores them together with `label`, the display `checkpoint`, the journal
+/// position `journal_base`, and a `saved_at` timestamp. `thumbnail` (PNG
+/// bytes) lands beside the slot as `saves/<slot>.png` for the overlay's
+/// pictures.
 ///
 /// Failures (unwritable slot, full disk) warn on stderr and leave the story
 /// running; a thumbnail that will not write never sinks the save itself.
@@ -64,6 +69,7 @@ pub fn write(
     label: &str,
     slot: &str,
     checkpoint: &Checkpoint,
+    journal_base: usize,
     capture: impl FnOnce(&mut Map<String, Value>),
     thumbnail: Option<Vec<u8>>,
 ) {
@@ -72,6 +78,7 @@ pub fn write(
     let save = serde_json::json!({
         "label": label,
         "saved_at": now_secs(),
+        "journal_base": journal_base,
         "checkpoint": checkpoint,
         "variables": variables,
     });
@@ -133,11 +140,18 @@ pub fn read(slot: &str, restore: impl FnOnce(&Map<String, Value>)) -> Option<Sav
         .get("checkpoint")
         .and_then(|value| serde_json::from_value::<Checkpoint>(value.clone()).ok())
         .unwrap_or_default();
+    let journal_base = parsed
+        .get("journal_base")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .try_into()
+        .unwrap_or(0);
     restore(variables);
     eprintln!("fabellum: loaded {slot}");
     Some(SaveState {
         label: label.to_string(),
         checkpoint,
+        journal_base,
     })
 }
 
@@ -270,6 +284,7 @@ mod tests {
             "start",
             "unit-round-trip",
             &Checkpoint::default(),
+            0,
             |vars| {
                 vars.insert("trust".into(), Value::from(5));
                 vars.insert("rate".into(), Value::from(1.5));
@@ -301,10 +316,11 @@ mod tests {
             scene: Some(("street".to_string(), Some("night".to_string()))),
             sprites: vec![("mei".to_string(), Some("happy".to_string()))],
         };
-        write("mid", "unit-checkpoint", &checkpoint, |_| {}, None);
+        write("mid", "unit-checkpoint", &checkpoint, 2, |_| {}, None);
         let state = read("unit-checkpoint", |_| {}).expect("checkpoint exists");
         assert_eq!(state.label, "mid");
         assert_eq!(state.checkpoint, checkpoint);
+        assert_eq!(state.journal_base, 2);
         cleanup("unit-checkpoint");
     }
 
@@ -319,13 +335,14 @@ mod tests {
         let state = read("unit-legacy", |_| {}).expect("legacy save loads");
         assert_eq!(state.label, "mid");
         assert_eq!(state.checkpoint, Checkpoint::default());
+        assert_eq!(state.journal_base, 0);
         cleanup("unit-legacy");
     }
 
     #[test]
     fn has_reports_whether_a_slot_loads() {
         assert!(!has("unit-has-missing"));
-        write("mid", "unit-has", &Checkpoint::default(), |_| {}, None);
+        write("mid", "unit-has", &Checkpoint::default(), 0, |_| {}, None);
         assert!(has("unit-has"));
         cleanup("unit-has");
         fs::create_dir_all("saves").expect("saves dir");
@@ -355,6 +372,7 @@ mod tests {
             "mid",
             "unit/weird:slot",
             &Checkpoint::default(),
+            0,
             |vars| {
                 vars.insert("x".into(), Value::from(1));
             },
@@ -369,9 +387,9 @@ mod tests {
 
     #[test]
     fn slots_list_valid_checkpoints_sorted_numerically() {
-        write("act1", "1", &Checkpoint::default(), |_| {}, None);
-        write("act2", "2", &Checkpoint::default(), |_| {}, None);
-        write("act10", "10", &Checkpoint::default(), |_| {}, None);
+        write("act1", "1", &Checkpoint::default(), 0, |_| {}, None);
+        write("act2", "2", &Checkpoint::default(), 0, |_| {}, None);
+        write("act10", "10", &Checkpoint::default(), 0, |_| {}, None);
         fs::create_dir_all("saves").expect("saves dir");
         fs::write("saves/bad.json", "{ not json").expect("write junk");
         fs::write("saves/note.txt", "not a save").expect("write note");
@@ -396,7 +414,14 @@ mod tests {
 
     #[test]
     fn write_stamps_the_save_with_the_current_time() {
-        write("start", "unit-stamp", &Checkpoint::default(), |_| {}, None);
+        write(
+            "start",
+            "unit-stamp",
+            &Checkpoint::default(),
+            0,
+            |_| {},
+            None,
+        );
         let text = fs::read_to_string("saves/unit-stamp.json").expect("save exists");
         let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
         let stamp = parsed
@@ -416,6 +441,7 @@ mod tests {
             "start",
             "unit-thumb",
             &Checkpoint::default(),
+            0,
             |_| {},
             Some(pixels.clone()),
         );
@@ -430,6 +456,7 @@ mod tests {
             "start",
             "unit-nothumb",
             &Checkpoint::default(),
+            0,
             |_| {},
             None,
         );
@@ -443,6 +470,7 @@ mod tests {
             "act1",
             "unit-meta",
             &Checkpoint::default(),
+            0,
             |_| {},
             Some(vec![7u8; 16]),
         );
