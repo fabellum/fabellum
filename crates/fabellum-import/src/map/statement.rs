@@ -124,11 +124,18 @@ impl Mapper {
     }
 
     pub(super) fn menu(&mut self, line: &Line, tail: &str) {
-        if !tail.is_empty() {
-            self.error(line, "expected `menu:`");
+        // `menu:` or `menu name:` — the label lets a choice body `jump` back
+        // to re-display the menu (spec §8).
+        let name = tail.strip_suffix(':').unwrap_or(tail);
+        if name.is_empty() {
+            self.emit(line, "menu:");
+        } else if is_label_name(name) {
+            self.emit(line, &format!("menu {name}:"));
+        } else {
+            self.error(line, "expected `menu:` or `menu <name>:`");
             return;
         }
-        self.emit(line, "menu:");
+        self.menu_indents.push(line.indent);
     }
 
     pub(super) fn branch(&mut self, line: &Line, keyword: &str, tail: &str) {
@@ -284,6 +291,12 @@ impl Mapper {
         };
         let after = line.text[end..].trim();
         if after.is_empty() {
+            if !self.menu_indents.is_empty() {
+                // A bare string inside a menu is a caption above the choices;
+                // Fabellum Script has no menu captions yet.
+                self.warn(line, "menu caption skipped; not in Fabellum Script");
+                return;
+            }
             self.emit(line, &format!("narrator {string}"));
         } else if after == ":" {
             self.emit(line, &format!("{string}:"));

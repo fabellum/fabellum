@@ -82,6 +82,10 @@ struct Mapper {
     /// Mapped translation tables (`"original" = "translation"` pairs per
     /// language), hoisted to the top like `defines`.
     tables: Vec<(String, Vec<(String, String)>)>,
+    /// Indentation of the open `menu` headers; a line at or below the
+    /// innermost one ends that menu, and a bare string inside an open menu
+    /// is a caption the importer skips.
+    menu_indents: Vec<usize>,
 }
 
 impl Mapper {
@@ -125,6 +129,15 @@ impl Mapper {
         if self.translate_block.is_some() {
             self.close_translate_block();
         }
+        // A line at or below an open menu's indentation ends that menu; the
+        // innermost menus close first.
+        while self
+            .menu_indents
+            .last()
+            .is_some_and(|&top| line.indent <= top)
+        {
+            self.menu_indents.pop();
+        }
         let (keyword, tail) = split_first_word(&line.text);
         match keyword {
             "define" | "default" => self.default_define(line, keyword, tail),
@@ -167,7 +180,7 @@ impl Mapper {
             "play" => self.play(line, tail),
             "stop" => self.stop(line, tail),
             "voice" => self.voice_(line, tail),
-            "queue" | "with" => {
+            "queue" | "with" | "set" => {
                 self.warn(
                     line,
                     &format!("`{keyword}` skipped; not in Fabellum Script"),

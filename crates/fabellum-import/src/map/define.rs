@@ -6,8 +6,8 @@
 
 use crate::scan::Line;
 use crate::text::{
-    find_string_span, is_character_call, is_label_name, simple_assign, split_image_assign,
-    strip_translation_wrapper,
+    find_string_span, is_character_call, is_label_name, paren_balance, simple_assign,
+    split_image_assign, strip_translation_wrapper,
 };
 
 use super::Mapper;
@@ -90,8 +90,18 @@ impl Mapper {
 
     /// `$ …` — Ren'Py's inline-expression sugar. A first `$ x = rhs` introduces
     /// the variable (`let x = rhs`); later ones and compound operators are kept
-    /// verbatim so they compile as assignments.
+    /// verbatim so they compile as assignments. A `$` call whose arguments
+    /// span several lines is arbitrary Python: the whole call is skipped.
     pub(super) fn dollar(&mut self, line: &Line) {
+        let balance = paren_balance(&line.text);
+        if balance > 0 {
+            self.warn(
+                line,
+                "`$` call skipped; arbitrary Python calls are not in Fabellum Script",
+            );
+            self.skip_parens = Some(balance);
+            return;
+        }
         let rest = line.text[1..].trim();
         if let Some((name, rhs)) = simple_assign(rest)
             && self.declared.insert(name.clone())

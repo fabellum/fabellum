@@ -772,6 +772,64 @@ label start:
     }
 
     #[test]
+    fn a_labeled_menu_keeps_its_label() {
+        let result =
+            imported("label start:\n    menu again:\n        \"go\":\n            jump again\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    menu again:\n        \"go\":\n            jump again\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_say_menuitem_passes_through_unchanged() {
+        let result = imported(
+            "label start:\n    menu:\n        mei \"Again?\"\n        \"go\":\n            pass\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        mei \"Again?\"\n        \"go\":\n            pass\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_menu_set_line_is_skipped_with_a_warning() {
+        let result = imported(
+            "label start:\n    menu:\n        set x = 1\n        \"go\":\n            pass\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"go\":\n            pass\n"
+        );
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("`set`")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_menu_caption_is_skipped_with_a_warning() {
+        let result = imported(
+            "label start:\n    menu:\n        \"Pick one.\"\n        \"go\":\n            pass\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"go\":\n            pass\n"
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("caption")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
     fn audio_extras_and_stop_sound_are_skipped() {
         let result = imported(
             "label start:\n    play music \"a.ogg\" fadein 1\n    stop sound\n    queue music \"b.ogg\"\n",
@@ -809,6 +867,19 @@ label start:
         assert_eq!(
             result.script,
             "label start:\n    $ random()\n    let score = base + 1\n"
+        );
+    }
+
+    #[test]
+    fn a_multiline_dollar_call_is_skipped_whole_with_a_warning() {
+        let result = imported(
+            "label start:\n    $ add_achievement(\n        name=\"x\",\n        )\n    \"done\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("`$`")),
+            "{:?}",
+            result.warnings
         );
     }
 }
