@@ -155,6 +155,7 @@ impl Parser<'_> {
             Some(Token::While) => self.parse_while(),
             Some(Token::Break) => self.parse_break(),
             Some(Token::Continue) => self.parse_continue(),
+            Some(Token::Pass) => self.parse_pass(),
             Some(Token::Menu) => self.parse_menu(),
             Some(Token::If) => self.parse_if(),
             Some(Token::Let) => self.parse_let(),
@@ -386,6 +387,12 @@ impl Parser<'_> {
         self.bump();
         self.end_statement()?;
         Ok(Statement::Continue)
+    }
+
+    fn parse_pass(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        self.end_statement()?;
+        Ok(Statement::Pass)
     }
 
     fn parse_let(&mut self) -> Result<Statement, ParseError> {
@@ -1603,6 +1610,29 @@ mod tests {
                 ],
             }]
         );
+    }
+
+    #[test]
+    fn parses_pass_statement() {
+        assert_eq!(ast("pass\n"), vec![Statement::Pass]);
+    }
+
+    #[test]
+    fn parses_a_menu_choice_whose_body_is_pass() {
+        assert_eq!(
+            ast("menu:\n    \"quiet\":\n        pass\n"),
+            vec![Statement::Menu {
+                choices: vec![Choice {
+                    prompt: "quiet".to_owned(),
+                    body: vec![Statement::Pass],
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_pass_with_arguments() {
+        assert_eq!(error("pass now\n"), "expected end of statement");
     }
 
     #[test]

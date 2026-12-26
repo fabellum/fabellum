@@ -387,6 +387,43 @@ fn the_overlay_statement_lists_slots_and_back_or_load() {
 }
 
 #[test]
+fn a_pass_menu_choice_runs_in_the_terminal() {
+    let scratch = Scratch::new("pass");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    menu:\n        \"say hi\":\n            narrator \"greeting\"\n        \"say nothing\":\n            pass\n    narrator \"the end\"\n",
+    )
+    .expect("write story");
+    assert!(run(scratch.path(), &["build", "demo"]).status.success());
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    let mut child = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"2\n")
+            .expect("write choice");
+    }
+    let out = child.wait_with_output().expect("game output");
+    assert!(out.status.success());
+    let played = String::from_utf8_lossy(&out.stdout).into_owned();
+    // The `pass` choice did nothing, but the story carried on past the menu.
+    assert!(played.contains("the end"), "{played}");
+    assert!(!played.contains("greeting"), "{played}");
+}
+
+#[test]
 fn demo_example_showcases_menu_gallery_and_saves() {
     let scratch = Scratch::new("demo-vn");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

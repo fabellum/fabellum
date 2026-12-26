@@ -62,7 +62,7 @@ character names, and variable names follow this rule.
 
 Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `table`,
 `language`, `narrator`, `music`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`,
-`call`, `return`, `pause`, `while`, `break`, `continue`, `let`, `with`, `at`, `and`, `or`, `not`,
+`call`, `return`, `pause`, `while`, `break`, `continue`, `pass`, `let`, `with`, `at`, `and`, `or`, `not`,
 `true`, `false`, `null`, `save`, `load`, `preload`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
@@ -371,6 +371,10 @@ What happens when control reaches the end of a block (a `label`, or a `menu` cho
 A `return` with no active `call` also ends the playthrough. This keeps flow explicit: use `jump`
 to move between sections and `call`/`return` for reusable detours.
 
+The `pass` statement does nothing. It exists so a block — typically a `menu` choice — can have a
+body even when no action should follow; imported Ren'Py scripts use it for choices that end
+immediately.
+
 ### 4.11 `music` / `sound` / `voice`
 
 `music "track"` starts looping background music at `track`, a path relative to the game
@@ -629,6 +633,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `if cond:`            | `if cond:`                 | identical                               |
 | `while cond:`         | `while cond:`              | identical (§4.13)                       |
 | `break` / `continue`  | `break` / `continue`       | identical                               |
+| `pass`                | `pass`                     | identical; a no-op so blocks are never empty (§4.10) |
 | `pause` / `pause 2.5` | `pause` / `pause 2.5`      | identical; `hard` dropped with a warning |
 | `translate <lang> strings:` | `table <lang>:`      | `old`/`new` pairs become table entries; tables hoisted to the top (§4.14) |
 | `language <name>`     | `language "<name>"`        | activates a table; dynamic expressions skipped with a warning (§4.14) |

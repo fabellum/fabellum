@@ -127,6 +127,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_pass_keyword() {
+        let tokens = lex("pass");
+        assert_eq!(tokens, vec![Token::Pass, Token::Eof]);
+    }
+
+    #[test]
     fn lexes_audio_keywords() {
         let tokens = lex("music sound");
         assert_eq!(tokens, vec![Token::Music, Token::Sound, Token::Eof]);

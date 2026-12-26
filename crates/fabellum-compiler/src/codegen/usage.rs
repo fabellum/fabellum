@@ -104,7 +104,8 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
         | Statement::Transform { .. }
         | Statement::Table { .. }
         | Statement::Break
-        | Statement::Continue => Usage {
+        | Statement::Continue
+        | Statement::Pass => Usage {
             game: false,
             story: false,
         },

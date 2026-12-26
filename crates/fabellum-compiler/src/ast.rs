@@ -102,6 +102,8 @@ pub enum Statement {
     Break,
     /// `continue` — jumps to the next iteration of the innermost `while`.
     Continue,
+    /// `pass` — does nothing; exists so a block is never empty.
+    Pass,
     /// `save "slot"` — checkpoint the current label and variables.
     Save { slot: String },
     /// `load "slot"` — restore a checkpoint and jump to its label.

@@ -154,6 +154,26 @@ label start:
     }
 
     #[test]
+    fn pass_statements_pass_through() {
+        let result = imported("label start:\n    pass\n    narrator \"x\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    pass\n    narrator \"x\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_menu_choice_with_pass_keeps_its_body() {
+        let result = imported("label start:\n    menu:\n        \"quiet\":\n            pass\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"quiet\":\n            pass\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn pause_statements_pass_through() {
         let result = imported("label start:\n    pause\n    pause 2.5\n");
         assert_eq!(result.script, "label start:\n    pause\n    pause 2.5\n");

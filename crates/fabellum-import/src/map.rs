@@ -143,7 +143,7 @@ impl Mapper {
             "jump" | "call" => self.transfer(line, keyword, tail),
             "return" => self.emit(line, "return"),
             "while" => self.while_(line, tail),
-            "break" | "continue" => self.emit(line, keyword),
+            "break" | "continue" | "pass" => self.emit(line, keyword),
             "pause" => self.pause(line, tail),
             "play" => self.play(line, tail),
             "stop" => self.stop(line, tail),

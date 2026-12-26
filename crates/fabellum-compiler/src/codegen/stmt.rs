@@ -139,6 +139,9 @@ fn generate_statement(
         }
         Statement::Break => line(out, &format!("{pad}break;")),
         Statement::Continue => line(out, &format!("{pad}continue;")),
+        // `pass` emits nothing: an empty Rust block is valid, so a menu
+        // choice (or any block) whose only statement is `pass` compiles.
+        Statement::Pass => {}
         Statement::Save { slot } => save::generate_save(out, &pad, ctx, slot),
         Statement::Load { slot } => save::generate_load(out, &pad, ctx, slot),
         Statement::Label { .. } => {
