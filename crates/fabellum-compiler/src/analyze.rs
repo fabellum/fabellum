@@ -71,7 +71,12 @@ fn collect(
                     return Err(error(mismatch));
                 }
             }
-            Statement::Menu { choices } => {
+            Statement::Menu { label, choices, .. } => {
+                if let Some(label) = label
+                    && !labels.insert(label.clone())
+                {
+                    return Err(error(format!("duplicate label `{label}`")));
+                }
                 for choice in choices {
                     collect(&choice.body, labels, vars)?;
                 }
@@ -131,7 +136,7 @@ fn check(
                 }
             }
             Statement::Label { body, .. } => check(body, labels, vars, depth)?,
-            Statement::Menu { choices } => {
+            Statement::Menu { choices, .. } => {
                 for choice in choices {
                     check(&choice.body, labels, vars, depth)?;
                 }

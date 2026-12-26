@@ -1468,6 +1468,8 @@ mod tests {
                 "menu:\n    \"Open.\":\n        trust += 1\n        jump letter\n    \"Ask.\":\n        jump noise\n"
             ),
             vec![Statement::Menu {
+                label: None,
+                say: None,
                 choices: vec![
                     Choice {
                         prompt: "Open.".to_owned(),
@@ -1622,11 +1624,71 @@ mod tests {
         assert_eq!(
             ast("menu:\n    \"quiet\":\n        pass\n"),
             vec![Statement::Menu {
+                label: None,
+                say: None,
                 choices: vec![Choice {
                     prompt: "quiet".to_owned(),
                     body: vec![Statement::Pass],
                 }],
             }]
+        );
+    }
+
+    #[test]
+    fn parses_menu_with_a_label() {
+        // The label turns the menu into a re-displayable loop (spec §4.5);
+        // a choice body can `jump` back to it.
+        assert_eq!(
+            ast("label start:\n    menu again:\n        \"go\":\n            return\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Menu {
+                    label: Some("again".to_owned()),
+                    say: None,
+                    choices: vec![Choice {
+                        prompt: "go".to_owned(),
+                        body: vec![Statement::Return],
+                    }],
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_a_say_menuitem() {
+        assert_eq!(
+            ast(
+                "label start:\n    menu:\n        mei \"Again?\"\n        \"go\":\n            return\n"
+            ),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Menu {
+                    label: None,
+                    say: Some(("mei".to_owned(), "Again?".to_owned())),
+                    choices: vec![Choice {
+                        prompt: "go".to_owned(),
+                        body: vec![Statement::Return],
+                    }],
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_a_second_say_menuitem() {
+        assert_eq!(
+            error(
+                "label start:\n    menu:\n        mei \"One.\"\n        mei \"Two.\"\n        \"go\":\n            return\n"
+            ),
+            "a menu can have at most one say menuitem"
+        );
+    }
+
+    #[test]
+    fn rejects_a_menu_without_choices() {
+        assert_eq!(
+            error("label start:\n    menu:\n        mei \"One.\"\n"),
+            "expected a menu choice"
         );
     }
 

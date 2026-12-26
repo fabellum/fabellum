@@ -54,7 +54,7 @@ fn infer_block(
                 vars.push((name.clone(), inferred));
             }
             Statement::Label { body, .. } => infer_block(body, vars)?,
-            Statement::Menu { choices } => {
+            Statement::Menu { choices, .. } => {
                 for choice in choices {
                     infer_block(&choice.body, vars)?;
                 }

@@ -72,8 +72,15 @@ pub enum Statement {
     Narrator { text: String },
     /// `speaker "text"` — character dialogue.
     Say { speaker: String, text: String },
-    /// `menu:` with `"prompt":` choice blocks.
-    Menu { choices: Vec<Choice> },
+    /// `menu [label]:` — the optional label turns the menu into a loop that a
+    /// choice body can `jump` back to; the optional say menuitem is
+    /// `(speaker, text)` shown before the choices every time the menu
+    /// displays (spec §4.5).
+    Menu {
+        label: Option<String>,
+        say: Option<(String, String)>,
+        choices: Vec<Choice>,
+    },
     /// An `if`/`elif`/`else` chain.
     If {
         branches: Vec<Branch>,

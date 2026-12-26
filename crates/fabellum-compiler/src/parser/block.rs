@@ -171,16 +171,54 @@ impl Parser<'_> {
         Ok(items)
     }
 
-    /// Parses a `menu:` header with `"prompt":` choice blocks.
+    /// Parses a `menu [label]:` header with an optional say menuitem and
+    /// `"prompt":` choice blocks (spec §4.5).
     ///
     /// # Errors
     ///
     /// Returns [`ParseError`] on malformed menus or choices.
     pub(super) fn parse_menu(&mut self) -> Result<Statement, ParseError> {
         self.bump();
+        let label = match self.peek() {
+            Some(Token::Ident(name)) => Some(name.clone()),
+            _ => None,
+        };
+        if label.is_some() {
+            self.bump();
+        }
         self.expect(&Token::Colon, "`:`")?;
-        let choices = self.parse_indented_block(Self::parse_choice)?;
-        Ok(Statement::Menu { choices })
+        self.expect(&Token::Newline, "a newline after the menu header")?;
+        self.expect(&Token::Indent, "an indented block")?;
+        let mut say = None;
+        let mut choices = Vec::new();
+        while !self.at_end() && self.peek() != Some(&Token::Dedent) {
+            match self.peek() {
+                Some(Token::Str(_)) => choices.push(self.parse_choice()?),
+                Some(Token::Ident(_)) => {
+                    if say.is_some() {
+                        return Err(Self::error("a menu can have at most one say menuitem"));
+                    }
+                    match self.parse_ident_statement()? {
+                        Statement::Say { speaker, text } => say = Some((speaker, text)),
+                        _ => {
+                            return Err(Self::error("expected a menu choice or a say menuitem"));
+                        }
+                    }
+                }
+                _ => return Err(Self::error("expected a menu choice or a say menuitem")),
+            }
+        }
+        if choices.is_empty() {
+            return Err(Self::error("expected a menu choice"));
+        }
+        if self.peek() == Some(&Token::Dedent) {
+            self.pos += 1;
+        }
+        Ok(Statement::Menu {
+            label,
+            say,
+            choices,
+        })
     }
 
     /// Parses one menu choice: a string prompt, a colon, and a block.

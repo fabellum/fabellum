@@ -69,6 +69,8 @@ fn hello_start_label_is_complete() {
                 text: "You're awake.".into(),
             },
             Statement::Menu {
+                label: None,
+                say: None,
                 choices: vec![
                     Choice {
                         prompt: "Ask her name.".into(),
@@ -118,7 +120,7 @@ fn branching_menu_adjusts_trust() {
         }
     );
     let menu = match start.last() {
-        Some(Statement::Menu { choices }) => choices,
+        Some(Statement::Menu { choices, .. }) => choices,
         other => panic!("expected a menu last, got {other:?}"),
     };
     assert_eq!(menu.len(), 2);

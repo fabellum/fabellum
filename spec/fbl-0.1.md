@@ -273,6 +273,22 @@ Each choice is a `"prompt":` header followed by an indented block. After a choic
 completes, execution continues with the statement following the `menu` — unless a `jump`, `call`,
 or `return` redirects.
 
+A menu may carry a label and at most one say menuitem — a `speaker "text"` line shown before
+the choices:
+
+```fbl
+menu again:
+    mei "Again?"
+    "Go again.":
+        jump again
+    "Stop.":
+        return
+```
+
+The label turns the menu into a loop: a `jump` to the menu's own label re-displays the menu
+(say menuitem included) instead of leaving it; falling off the end of the menu breaks the loop
+and the story continues past it. Menu labels are project-wide unique, like other labels.
+
 ### 4.6 `if` / `elif` / `else`
 
 Conditional branching.

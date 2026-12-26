@@ -800,6 +800,43 @@ fn main() {
     }
 
     #[test]
+    fn generates_a_labeled_menu_as_a_loop() {
+        // A labeled menu becomes a loop; a choice that jumps back to the
+        // label re-displays the menu instead of leaving it (spec §4.5).
+        let source = generate_source(
+            "label start:\n    menu again:\n        \"go\":\n            jump again\n        \"stop\":\n            return\n",
+        );
+        assert!(source.contains("'again: loop {"), "{source}");
+        assert!(source.contains("continue 'again;"), "{source}");
+        assert!(source.contains("break 'again;"), "{source}");
+    }
+
+    #[test]
+    fn a_jump_to_another_label_inside_a_menu_stays_a_jump() {
+        let source = generate_source(
+            "label start:\n    menu again:\n        \"go\":\n            jump elsewhere\nlabel elsewhere:\n    return\n",
+        );
+        assert!(source.contains("game.jump(\"elsewhere\");"), "{source}");
+        assert!(!source.contains("continue 'elsewhere"), "{source}");
+    }
+
+    #[test]
+    fn generates_the_say_menuitem_inside_the_loop() {
+        // The say menuitem shows before the choices and shows again every
+        // time the menu re-displays, so it sits inside the loop.
+        let source = generate_source(
+            "label start:\n    menu again:\n        mei \"Again?\"\n        \"go\":\n            return\n",
+        );
+        let loop_start = source.find("'again: loop {").expect("the loop");
+        let say = source
+            .find("game.say(\"mei\", \"Again?\").await;")
+            .expect("the say menuitem");
+        let menu = source.find("game.menu(").expect("the menu");
+        assert!(loop_start < say, "{source}");
+        assert!(say < menu, "{source}");
+    }
+
+    #[test]
     fn names_story_when_an_input_statement_is_the_only_user() {
         let source = generate_source("let trust = 0\nlabel quiet:\n    narrator \"Hi.\"\n");
         assert!(

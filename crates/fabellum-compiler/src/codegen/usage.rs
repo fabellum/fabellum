@@ -56,7 +56,7 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
             game: true,
             story: true,
         },
-        Statement::Menu { choices } => {
+        Statement::Menu { choices, .. } => {
             let mut usage = Usage {
                 game: true,
                 story: has_vars,
