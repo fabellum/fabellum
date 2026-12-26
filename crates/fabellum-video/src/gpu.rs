@@ -376,11 +376,12 @@ impl Renderer for Gpu {
         // capture sees real pixels instead of an undefined (black) buffer.
         self.draw();
         let image = macroquad::texture::get_screen_data();
-        crate::capture::encode_png(
-            &image.bytes,
-            u32::from(image.width),
-            u32::from(image.height),
-        )
+        // glReadPixels hands the frame back bottom-up while every other
+        // image in the engine is top-down: flip the rows before encoding,
+        // or the thumbnail lands mirrored on the Y axis.
+        let mut pixels = image.bytes;
+        crate::capture::flip_rows(&mut pixels, usize::from(image.width));
+        crate::capture::encode_png(&pixels, u32::from(image.width), u32::from(image.height))
     }
 }
 

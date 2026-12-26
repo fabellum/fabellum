@@ -93,6 +93,31 @@ fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) {
     }
 }
 
+/// Writes a PNG whose top half is `top` and bottom half is `bottom` — an
+/// orientation probe for save thumbnails: a vertically mirrored capture
+/// swaps the two halves.
+fn write_two_tone_png(path: &Path, width: u32, height: u32, top: [u8; 3], bottom: [u8; 3]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("create asset dir");
+    }
+    let mut file = std::fs::File::create(path).expect("create png");
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("png header");
+    let half = height / 2;
+    let mut pixels = Vec::new();
+    for y in 0..height {
+        let row = if y < half { top } else { bottom };
+        for _ in 0..width {
+            pixels.extend_from_slice(&row);
+        }
+    }
+    if let Err(err) = writer.write_image_data(&pixels) {
+        panic!("png pixels: {err:?}");
+    }
+}
+
 /// Writes a short square-wave WAV (mono, 16-bit, 22 050 Hz); e2e fixtures need
 /// real audio files to prove the game picks up actual sound data.
 fn write_wav(path: &Path, samples: u32) {
@@ -1331,6 +1356,63 @@ fn a_smoke_save_writes_the_slot_and_its_thumbnail() {
         "the thumbnail is not a PNG: {png:?}"
     );
     assert_thumbnail_has_pixels(&png);
+}
+
+#[test]
+fn a_save_thumbnail_is_upright_not_mirrored() {
+    skip_without_display!();
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-thumbupright");
+    std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    scene street\n    narrator \"Hello.\"\n",
+    )
+    .expect("write story");
+    // Red on top, blue on bottom: a vertically mirrored capture swaps halves.
+    write_two_tone_png(
+        &dir.join("demo/assets/scenes/street.png"),
+        64,
+        64,
+        [220, 40, 40],
+        [40, 60, 220],
+    );
+    for stale in ["1.json", "1.png"] {
+        let _ = std::fs::remove_file(dir.join("demo/saves").join(stale));
+    }
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_SAVE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let png = std::fs::read(dir.join("demo/saves/1.png")).expect("read thumbnail");
+    let decoder = png::Decoder::new(std::io::Cursor::new(png));
+    let mut reader = decoder.read_info().expect("png info");
+    let (width, height) = (reader.info().width, reader.info().height);
+    let mut pixels = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+    reader.next_frame(&mut pixels).expect("png frame");
+    // The 960×600 window is filled by the backdrop: the top eighth is red,
+    // and the band above the textbox (y ≥ 450) is still the backdrop's blue
+    // half. A mirrored thumbnail shows blue on top and red below.
+    let pixel = |x: u32, y: u32| {
+        let index = (y * width + x) as usize * 4;
+        [pixels[index], pixels[index + 1], pixels[index + 2]]
+    };
+    let top = pixel(width / 2, height / 8);
+    assert!(
+        top[0] > 150 && top[2] < 120,
+        "the thumbnail's top is not red (mirrored?): {top:?}"
+    );
+    let lower = pixel(width / 2, height * 5 / 8);
+    assert!(
+        lower[2] > 150 && lower[0] < 120,
+        "the thumbnail's lower half is not blue (mirrored?): {lower:?}"
+    );
 }
 
 /// A save thumbnail must show the frame the player saw — not a black

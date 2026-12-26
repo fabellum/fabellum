@@ -11,6 +11,28 @@ use std::io::Cursor;
 ///
 /// Returns `None` when the buffer does not match the dimensions or the
 /// encoder refuses the frame — a missing thumbnail is never fatal.
+/// Flips a row-major RGBA8 buffer vertically in place: the first row becomes
+/// the last, the second the second-to-last, and so on. Pixels inside a row
+/// keep their left-to-right order — only the row order changes.
+///
+/// `glReadPixels` hands frames back bottom-up while every other image in the
+/// engine is top-down, so screen captures must be flipped before they meet
+/// the top-down PNG encoder.
+pub fn flip_rows(pixels: &mut [u8], width: usize) {
+    let row_len = width.saturating_mul(4);
+    if row_len == 0 {
+        return;
+    }
+    let rows = pixels.len() / row_len;
+    for pair in 0..rows / 2 {
+        let top = pair * row_len;
+        let bottom = (rows - 1 - pair) * row_len;
+        for offset in 0..row_len {
+            pixels.swap(top + offset, bottom + offset);
+        }
+    }
+}
+
 #[must_use]
 pub fn encode_png(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     let expected = usize::try_from(width)
@@ -32,7 +54,65 @@ pub fn encode_png(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::encode_png;
+    use super::{encode_png, flip_rows};
+
+    #[test]
+    fn flips_a_single_column_frame_row_by_row() {
+        let mut pixels = vec![
+            255u8, 0, 0, 255, // row 0: red
+            0, 255, 0, 255, // row 1: green (the middle row stays put)
+            0, 0, 255, 255, // row 2: blue
+        ];
+        flip_rows(&mut pixels, 1);
+        assert_eq!(
+            pixels,
+            vec![0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255,]
+        );
+    }
+
+    #[test]
+    fn flips_a_wide_frame_without_mirroring_it_left_to_right() {
+        // 2×2: top row [red, green], bottom row [blue, white].
+        let mut pixels = vec![
+            255u8, 0, 0, 255, 0, 255, 0, 255, //
+            0, 0, 255, 255, 255, 255, 255, 255, //
+        ];
+        flip_rows(&mut pixels, 2);
+        // Rows swap; pixels within a row keep their left-to-right order.
+        assert_eq!(
+            pixels,
+            vec![
+                0, 0, 255, 255, 255, 255, 255, 255, //
+                255, 0, 0, 255, 0, 255, 0, 255, //
+            ]
+        );
+    }
+
+    #[test]
+    fn an_odd_row_count_keeps_the_middle_row() {
+        let mut pixels = vec![
+            1u8, 1, 1, 1, // row 0
+            2, 2, 2, 2, // row 1 (middle)
+            3, 3, 3, 3, // row 2
+            4, 4, 4, 4, // row 3
+            5, 5, 5, 5, // row 4
+        ];
+        flip_rows(&mut pixels, 1);
+        assert_eq!(
+            pixels,
+            vec![5, 5, 5, 5, 4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1,]
+        );
+    }
+
+    #[test]
+    fn flipping_an_empty_or_zero_width_frame_changes_nothing() {
+        let mut empty: Vec<u8> = Vec::new();
+        flip_rows(&mut empty, 4);
+        assert_eq!(empty.len(), 0);
+        let mut zero_width = vec![9u8; 12];
+        flip_rows(&mut zero_width, 0);
+        assert_eq!(zero_width, vec![9u8; 12]);
+    }
 
     #[test]
     fn encodes_a_round_trip_frame() {
