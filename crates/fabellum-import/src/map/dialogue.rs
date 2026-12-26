@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Dialogue lines: bare strings (narration and menu captions) and
+//! `speaker "text"` lines.
+
+use crate::scan::Line;
+use crate::text::{find_string_span, is_ident_start, quote_open, split_first_word};
+
+use super::Mapper;
+
+impl Mapper {
+    pub(super) fn other(&mut self, line: &Line) {
+        if line.text.starts_with('"') || line.text.starts_with('\'') {
+            self.string_line(line);
+        } else if is_ident_start(&line.text) {
+            self.dialogue(line);
+        } else {
+            self.error(line, &format!("unsupported statement `{}`", line.text));
+        }
+    }
+
+    fn string_line(&mut self, line: &Line) {
+        let Some((string, _, end)) = find_string_span(&line.text) else {
+            if quote_open(&line.text) {
+                // The string continues on the next line; `line` joins the
+                // pair before dispatch.
+                self.multiline_string = Some(line.text.clone());
+                return;
+            }
+            self.error(line, "expected a string");
+            return;
+        };
+        let after = line.text[end..].trim();
+        if after.is_empty() {
+            if !self.menu_indents.is_empty() {
+                // A bare string inside a menu is a caption above the choices;
+                // Fabellum Script has no menu captions yet.
+                self.warn(line, "menu caption skipped; not in Fabellum Script");
+                return;
+            }
+            self.emit(line, &format!("narrator {string}"));
+        } else if after == ":" {
+            self.emit(line, &format!("{string}:"));
+        } else {
+            let (word, rest) = split_first_word(after);
+            if word == "if" && rest.ends_with(':') {
+                self.warn(
+                    line,
+                    "choice condition dropped; the choice is always available",
+                );
+                self.emit(line, &format!("{string}:"));
+            } else if word == "with" {
+                self.warn(line, "`with` dropped from narration");
+                self.emit(line, &format!("narrator {string}"));
+            } else {
+                self.error(line, &format!("unsupported `{after}` after a string"));
+            }
+        }
+    }
+
+    fn dialogue(&mut self, line: &Line) {
+        let Some((string, start, end)) = find_string_span(&line.text) else {
+            if quote_open(&line.text) {
+                self.multiline_string = Some(line.text.clone());
+                return;
+            }
+            self.error(line, &format!("unsupported statement `{}`", line.text));
+            return;
+        };
+        // The speaker and any attributes are everything before the string.
+        // Slicing the prefix at the string's start (rather than at the first
+        // token's length) keeps multi-line continuations such as
+        // `yes_action=ShowMenu('save')` — whose first token runs past the
+        // opening quote — from panicking on an inverted byte range.
+        let before = &line.text[..start];
+        let mut words = before.split_whitespace();
+        let Some(character) = words.next() else {
+            self.error(line, &format!("unsupported statement `{}`", line.text));
+            return;
+        };
+        if !character.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            self.warn(line, "line skipped; not a dialogue speaker");
+            return;
+        }
+        let extras: Vec<&str> = words.collect();
+        let tail = line.text[end..].trim();
+        if let Some(expr) = extras.first() {
+            if extras.len() > 1 || !tail.is_empty() {
+                self.warn(line, "extra dialogue attributes dropped");
+            }
+            self.emit(line, &format!("show {character} {expr}"));
+        } else if !tail.is_empty() {
+            self.warn(line, "`with` dropped from dialogue");
+        }
+        self.emit(line, &format!("{character} {string}"));
+    }
+}

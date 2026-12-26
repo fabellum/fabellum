@@ -910,4 +910,138 @@ label start:
             result.warnings
         );
     }
+
+    #[test]
+    fn a_show_block_is_skipped_with_a_warning() {
+        let result = imported(
+            "label start:\n    show eileen happy:\n        alpha 0\n        linear 1.0 alpha 1\n        repeat\n    show eileen sad\n    \"done\"\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    show eileen sad\n    narrator \"done\"\n"
+        );
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("show")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_parallel_block_is_skipped_with_a_warning() {
+        let result = imported(
+            "label start:\n    parallel:\n        alpha 0.2\n        linear 1.0 alpha 1\n    \"done\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("parallel")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_dynamic_play_is_skipped_with_a_warning() {
+        let result = imported(
+            "label start:\n    play music t6 fadeout 1\n    play sound click\n    \"done\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert_eq!(
+            result
+                .warnings
+                .iter()
+                .filter(|w| w.message.contains("play"))
+                .count(),
+            2,
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_call_with_arguments_maps_the_label_and_drops_them() {
+        let result = imported("label start:\n    call updateconsole (history)\n    \"done\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    call updateconsole\n    narrator \"done\"\n"
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("arguments")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_dynamic_transfer_target_is_skipped_with_a_warning() {
+        let result = imported(
+            "label start:\n    jump expression persistent.autoload\n    call expression menu_choice\n    \"done\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert_eq!(
+            result
+                .warnings
+                .iter()
+                .filter(|w| w.message.contains("skipped"))
+                .count(),
+            2,
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_parameterized_label_drops_its_parameters() {
+        let result = imported("label endgame(pause_length=4.0):\n    \"done\"\n");
+        assert_eq!(result.script, "label endgame:\n    narrator \"done\"\n");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("parameter")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_variable_pause_is_skipped_with_a_warning() {
+        let result = imported("label start:\n    pause pause_length\n    \"done\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("pause")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_multiline_image_definition_is_skipped_with_a_warning() {
+        let result = imported(
+            "image y_kill = ConditionSwitch(\n    \"True\", \"images/a.png\",\n)\nlabel start:\n    \"done\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("image")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_multiline_dialogue_string_is_joined_with_a_space() {
+        let result = imported(
+            "label start:\n    \"We walked to school together and\n    I waited for her.\"\n    mei \"Hello\n    there\"\n    \"done\"\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    narrator \"We walked to school together and I waited for her.\"\n    mei \"Hello there\"\n    narrator \"done\"\n"
+        );
+    }
 }

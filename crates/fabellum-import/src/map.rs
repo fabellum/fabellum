@@ -8,9 +8,12 @@
 //! skipped with a warning; anything else is an error. The methods live in
 //! this file (dispatch, config skipping, diagnostics), in `define`
 //! (definition-introducing statements), in `statement` (in-label statements),
-//! and in `transform` (reusable placements).
+//! in `audio` (audio and timing), in `dialogue` (dialogue lines), and in
+//! `transform` (reusable placements).
 
+mod audio;
 mod define;
+mod dialogue;
 mod statement;
 mod transform;
 mod translate;
@@ -18,7 +21,7 @@ mod translate;
 use std::collections::HashSet;
 
 use super::scan::Line;
-use super::text::{delim_balance, split_first_word};
+use super::text::{delim_balance, quote_open, split_first_word};
 use crate::Diagnostic;
 
 /// Words that introduce a position or transition, never a sprite expression.
@@ -87,6 +90,10 @@ struct Mapper {
     /// innermost one ends that menu, and a bare string inside an open menu
     /// is a caption the importer skips.
     menu_indents: Vec<usize>,
+    /// Text of a string literal left open at the end of a line: the next
+    /// line continues it, and the pair is joined with a space and mapped
+    /// as one statement.
+    multiline_string: Option<String>,
 }
 
 impl Mapper {
@@ -96,6 +103,9 @@ impl Mapper {
         if let Some(balance) = self.skip_delims {
             let next = balance + delim_balance(&line.text);
             self.skip_delims = (next > 0).then_some(next);
+            return;
+        }
+        if self.join_multiline_string(line) {
             return;
         }
         // Lines indented deeper than an open `transform` header are its
@@ -163,6 +173,7 @@ impl Mapper {
             "show" => self.show(line, tail),
             "hide" => self.hide(line, tail),
             "menu" => self.menu(line, tail),
+            "parallel" => self.parallel(line),
             "if" | "elif" => self.branch(line, keyword, tail),
             "else" => self.else_(line, tail),
             "jump" => self.transfer(line, "jump", tail),
@@ -189,6 +200,40 @@ impl Mapper {
             }
             keyword if keyword.starts_with('$') => self.dollar(line),
             _ => self.other(line),
+        }
+    }
+
+    /// A line that ended inside a string literal is the first half of a
+    /// multi-line string: join it with this line and map the pair as one
+    /// statement. Returns true when this line completed the join and was
+    /// consumed.
+    fn join_multiline_string(&mut self, line: &Line) -> bool {
+        let Some(pending) = self.multiline_string.take() else {
+            return false;
+        };
+        let joined = format!("{pending} {}", line.text);
+        if quote_open(&joined) {
+            self.multiline_string = Some(joined);
+            return true;
+        }
+        let joined = Line {
+            number: line.number,
+            indent: line.indent,
+            text: joined,
+        };
+        self.line(&joined);
+        true
+    }
+
+    /// `parallel:` runs animations concurrently; concurrent execution is not
+    /// in Fabellum Script, so the block is skipped with a warning.
+    fn parallel(&mut self, line: &Line) {
+        self.warn(
+            line,
+            "`parallel` skipped; concurrent execution is not in Fabellum Script",
+        );
+        if line.text.ends_with(':') {
+            self.skip_from = Some(line.indent);
         }
     }
 

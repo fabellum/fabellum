@@ -64,6 +64,17 @@ impl Mapper {
     /// warning. A trailing colon opens a block of transform properties, which
     /// are not in Fabellum Script: the whole block is skipped.
     pub(super) fn image(&mut self, line: &Line, tail: &str) {
+        // `image NAME = Expression(` — a dynamic image whose value spans
+        // lines is skipped whole, like a multi-line `default`.
+        let balance = delim_balance(&line.text);
+        if balance > 0 {
+            self.warn(
+                line,
+                "`image` skipped; multi-line expressions are not in Fabellum Script",
+            );
+            self.skip_delims = Some(balance);
+            return;
+        }
         if tail.trim_end().ends_with(':') {
             self.warn(
                 line,

@@ -110,13 +110,15 @@ pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
     Some((name.to_string(), rhs.to_string()))
 }
 
-/// Net balance of all three delimiter kinds — `()`, `[]`, `{}` — of one line
-/// of text: each open delimiter adds one, each close removes one. Delimiters
-/// inside string literals and escape sequences are ignored, so a multi-line
-/// expression (`= {` … `}`, `confirm(…`) can be tracked line by line. Bytes
-/// are safe to scan directly: quotes and delimiters are ASCII, and multi-byte
-/// UTF-8 sequences never contain ASCII bytes.
-pub(super) fn delim_balance(text: &str) -> i32 {
+/// Scans one line of text in a single pass and returns the net balance of
+/// all three delimiter kinds — `()`, `[]`, `{}` — plus whether the line ends
+/// inside a string literal. Each open delimiter adds one to the balance, each
+/// close removes one. Quotes, delimiters, and escapes inside string literals
+/// are handled, so a multi-line expression (`= {` … `}`, `confirm(…`) or an
+/// open string can be tracked line by line. Bytes are safe to scan directly:
+/// quotes and delimiters are ASCII, and multi-byte UTF-8 sequences never
+/// contain ASCII bytes.
+fn scan_line(text: &str) -> (i32, bool) {
     let mut balance = 0i32;
     let mut quote: Option<u8> = None;
     let mut escaped = false;
@@ -137,7 +139,20 @@ pub(super) fn delim_balance(text: &str) -> i32 {
             balance -= 1;
         }
     }
-    balance
+    (balance, quote.is_some())
+}
+
+/// Net balance of all three delimiter kinds of one line of text; see
+/// [`scan_line`].
+pub(super) fn delim_balance(text: &str) -> i32 {
+    scan_line(text).0
+}
+
+/// True when the line ends inside a `'…'`/`"…"` string literal: the string
+/// is left open, so this physical line is the first half of a string that
+/// continues on the next line.
+pub(super) fn quote_open(text: &str) -> bool {
+    scan_line(text).1
 }
 
 /// Strips Ren'Py translation wrappers — `_(…)` and `_p(…)` — from a whole
@@ -191,7 +206,7 @@ fn unwrap_wrapper(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        delim_balance, is_character_call, is_definition_name, split_image_assign,
+        delim_balance, is_character_call, is_definition_name, quote_open, split_image_assign,
         strip_translation_wrapper,
     };
 
@@ -295,5 +310,25 @@ mod tests {
         assert_eq!(delim_balance("f(\"(\")"), 0);
         assert_eq!(delim_balance("f(\"{\")"), 0);
         assert_eq!(delim_balance("f(\"a\\\"b\")"), 0);
+    }
+
+    #[test]
+    fn a_string_open_at_the_end_of_a_line_is_reported() {
+        assert!(quote_open("\"We walked to school and"));
+        assert!(quote_open("mei \"Hello"));
+        assert!(quote_open("'single"));
+    }
+
+    #[test]
+    fn a_closed_string_leaves_the_line_without_an_open_quote() {
+        assert!(!quote_open("\"done\""));
+        assert!(!quote_open("'x' + 'y'"));
+        assert!(!quote_open("f(\"a\\\"b\")"));
+    }
+
+    #[test]
+    fn an_escaped_quote_does_not_close_the_string() {
+        assert!(quote_open("f(\"a\\\""));
+        assert!(!quote_open("f(\"a\\\"\")"));
     }
 }
