@@ -252,6 +252,29 @@ label start:
     }
 
     #[test]
+    fn a_call_from_tag_is_dropped_with_a_warning() {
+        let result =
+            imported("label start:\n    call ask from _call_ask\n    narrator \"after\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    call ask\n    narrator \"after\"\n"
+        );
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("from"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_call_without_a_from_tag_maps_unchanged() {
+        let result = imported("label start:\n    call ask\n");
+        assert_eq!(result.script, "label start:\n    call ask\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn pause_statements_pass_through() {
         let result = imported("label start:\n    pause\n    pause 2.5\n");
         assert_eq!(result.script, "label start:\n    pause\n    pause 2.5\n");

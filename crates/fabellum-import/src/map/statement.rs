@@ -158,8 +158,18 @@ impl Mapper {
     }
 
     pub(super) fn transfer(&mut self, line: &Line, keyword: &str, tail: &str) {
-        let name = tail.trim();
-        if name.is_empty() || !is_label_name(name) {
+        let mut name = tail.trim().to_string();
+        if keyword == "call" {
+            // Ren'Py's `call X from Y` names the frame that a bare `return`
+            // inside X resumes; Fabellum calls return implicitly, so the tag
+            // and everything after it are dropped with a warning.
+            let words: Vec<&str> = name.split_whitespace().collect();
+            if let Some(pos) = words.iter().position(|word| *word == "from") {
+                name = words[..pos].join(" ");
+                self.warn(line, "`from` tag dropped; Fabellum calls return implicitly");
+            }
+        }
+        if name.is_empty() || !is_label_name(&name) {
             self.error(line, &format!("`{keyword}` needs a label name"));
             return;
         }
