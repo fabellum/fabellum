@@ -186,6 +186,41 @@ label start:
     }
 
     #[test]
+    fn multiline_dialogue_strings_join_into_one_line() {
+        let result = imported("label start:\n    mei \"\"\"\n    Hello.\n    \"\"\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    mei \"\\n    Hello.\\n    \"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn translation_wrappers_are_dropped_from_defines() {
+        let result = imported("define intro = _p(\"Hello.\")\ndefine x = _(\"World.\")\n");
+        assert_eq!(
+            result.script,
+            "let intro = \"Hello.\"\nlet x = \"World.\"\n"
+        );
+        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .all(|w| w.message.contains("wrapper")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_multiline_translation_define_maps_to_a_let_string() {
+        let result = imported("define intro = _p(\"\"\"\nText.\n\"\"\")\n");
+        assert_eq!(result.script, "let intro = \"\\nText.\\n\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    }
+
+    #[test]
     fn pause_statements_pass_through() {
         let result = imported("label start:\n    pause\n    pause 2.5\n");
         assert_eq!(result.script, "label start:\n    pause\n    pause 2.5\n");

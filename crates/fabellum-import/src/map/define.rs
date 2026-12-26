@@ -7,13 +7,16 @@
 use crate::scan::Line;
 use crate::text::{
     find_string_span, is_character_call, is_label_name, simple_assign, split_image_assign,
+    strip_translation_wrapper,
 };
 
 use super::Mapper;
 
 impl Mapper {
     /// `default x = expr` and `define NAME = expr` introduce game-wide
-    /// variables — the counterpart is a top-level `let` (spec §8). A
+    /// variables — the counterpart is a top-level `let` (spec §8). Ren'Py
+    /// translation wrappers (`_(…)`, `_p(…)`) around the value are dropped
+    /// with a warning: Fabellum Script has no translation wrapper. A
     /// `define` of a `Character(...)` is a character definition; character
     /// names are implicit in Fabellum, so it is skipped with a warning.
     pub(super) fn default_define(&mut self, line: &Line, keyword: &str, tail: &str) {
@@ -24,6 +27,13 @@ impl Mapper {
             );
             return;
         };
+        let (rhs, wrapped) = strip_translation_wrapper(&rhs);
+        if wrapped {
+            self.warn(
+                line,
+                "`_`/`_p` translation wrapper dropped; Fabellum Script has no translation wrapper",
+            );
+        }
         if is_character_call(&rhs) {
             self.warn(
                 line,

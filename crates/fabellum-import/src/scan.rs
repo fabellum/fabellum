@@ -16,8 +16,14 @@ pub(super) struct Line {
 /// Splits `source` into significant lines: blank and comment-only lines are
 /// dropped, inline comments are cut, and a tab in the indentation counts as
 /// 4 columns.
+///
+/// Triple-quoted Ren'Py strings (`"""…"""`, `'''…'''`) may span lines; they
+/// are joined into one logical line and rewritten as a single-line fbl
+/// string with `\n` escapes. A string left open at end of input closes
+/// implicitly there.
 pub(super) fn scan(source: &str) -> Vec<Line> {
     let mut lines = Vec::new();
+    let mut open: Option<Multiline> = None;
     for (index, raw) in source.lines().enumerate() {
         // A UTF-8 BOM (U+FEFF) prefixes many Windows-authored `.rpy` files;
         // it is not whitespace, so without stripping it a leading comment or
@@ -28,42 +34,207 @@ pub(super) fn scan(source: &str) -> Vec<Line> {
             .chars()
             .map(|c| if c == '\t' { 4 } else { 1 })
             .sum();
-        let text = strip_inline_comment(trimmed.trim_end());
-        if text.is_empty() || text.starts_with('#') {
+        let text = trimmed.trim_end();
+        if open.is_some() {
+            // Continuation lines keep their leading whitespace: inside a
+            // triple-quoted string it is verbatim content, Ren'Py-faithful.
+            open.as_mut().expect("checked above").absorb(raw.trim_end());
+            if open.as_ref().expect("checked above").closed {
+                let multiline = open.take().expect("closed above");
+                lines.push(Line {
+                    number: multiline.number,
+                    indent: multiline.indent,
+                    text: multiline.finish(),
+                });
+            }
+            continue;
+        }
+        let (text, opened) = normalize(text);
+        if let Some((quote, content)) = opened {
+            open = Some(Multiline {
+                number: index + 1,
+                indent,
+                prefix: text,
+                quote,
+                content,
+                suffix: String::new(),
+                closed: false,
+            });
+            continue;
+        }
+        if text.is_empty() {
             continue;
         }
         lines.push(Line {
             number: index + 1,
             indent,
-            text: text.to_string(),
+            text,
+        });
+    }
+    // An unterminated triple-quoted string at end of input closes there.
+    if let Some(mut multiline) = open {
+        multiline.closed = true;
+        let text = multiline.finish();
+        lines.push(Line {
+            number: multiline.number,
+            indent: multiline.indent,
+            text,
         });
     }
     lines
 }
 
-/// Cuts an inline `#` comment from a line, ignoring `#` characters inside
-/// single- or double-quoted strings (backslash escapes apply inside). A
-/// line whose content is only a comment reduces to the empty string, so
-/// the caller drops it like any other blank line.
-fn strip_inline_comment(text: &str) -> &str {
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for (index, ch) in text.char_indices() {
-        if let Some(open) = quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == open {
-                quote = None;
-            }
-        } else if ch == '#' {
-            return text[..index].trim_end();
-        } else if ch == '"' || ch == '\'' {
-            quote = Some(ch);
+/// A triple-quoted string left open at the end of a physical line: the text
+/// before the opening run, the quote character, and the content collected
+/// so far (real newlines included).
+struct Multiline {
+    number: usize,
+    indent: usize,
+    prefix: String,
+    quote: char,
+    content: String,
+    /// Text after the closing run, filled in when the string closes.
+    suffix: String,
+    closed: bool,
+}
+
+impl Multiline {
+    /// Appends one physical line to the string content; a line holding the
+    /// closing run ends the string, and whatever follows it becomes the
+    /// suffix.
+    fn absorb(&mut self, line: &str) {
+        self.content.push('\n');
+        if let Some(close) = find_close(line, self.quote) {
+            self.content.push_str(&line[..close]);
+            self.suffix = line[close + 3..].to_string();
+            self.closed = true;
+        } else {
+            self.content.push_str(line);
         }
     }
-    text
+
+    /// The joined logical line: the prefix, the content as a single-line fbl
+    /// string, then the normalized suffix.
+    fn finish(&self) -> String {
+        let (suffix, _) = normalize(&self.suffix);
+        format!(
+            "{}\"{}\"{}",
+            self.prefix,
+            escape_content(&self.content),
+            suffix
+        )
+    }
+}
+
+/// Byte index of the closing `"""`/`'''` run in `line`, honouring backslash
+/// escapes, or `None` when the run is not on this line.
+fn find_close(line: &str, quote: char) -> Option<usize> {
+    let triple = triple_run(quote);
+    let mut escaped = false;
+    for (index, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if line[index..].starts_with(triple) {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// The three-character run that opens or closes a triple-quoted string.
+fn triple_run(quote: char) -> &'static str {
+    if quote == '"' { "\"\"\"" } else { "'''" }
+}
+
+/// Content of a triple-quoted string as an fbl string body: real newlines
+/// become `\n` escapes and `"` becomes `\"`. Backslashes are kept verbatim —
+/// Ren'Py and fbl share the `\"`, `\\`, `\n`, `\'` escapes, so the common
+/// cases round-trip unchanged.
+fn escape_content(content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    for ch in content.chars() {
+        match ch {
+            '\n' => out.push_str("\\n"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Normalizes one physical line: cuts the inline comment (string-aware) and
+/// rewrites every complete triple-quoted string as a single-line fbl string.
+/// Returns the new text and, when a triple-quoted string is left open at the
+/// end, its quote character and the content collected after the opening run.
+fn normalize(text: &str) -> (String, Option<(char, String)>) {
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0;
+    // `None` outside strings; `Some(q)` inside a `'…'`/`"…"` string;
+    // `Some((q, content))` inside an open triple-quoted string.
+    let mut quote: Option<char> = None;
+    let mut triple: Option<(char, String)> = None;
+    while pos < text.len() {
+        let ch = text[pos..].chars().next().expect("pos is a boundary");
+        if let Some((tq, content)) = triple.as_mut() {
+            if ch == '\\' {
+                content.push('\\');
+                pos += 1;
+                if let Some(next) = text[pos..].chars().next() {
+                    content.push(next);
+                    pos += next.len_utf8();
+                }
+            } else if text[pos..].starts_with(triple_run(*tq)) {
+                let (_, content) = triple.take().expect("checked above");
+                out.push('"');
+                out.push_str(&escape_content(&content));
+                out.push('"');
+                pos += 3;
+            } else {
+                content.push(ch);
+                pos += ch.len_utf8();
+            }
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == '\\' {
+                out.push('\\');
+                pos += 1;
+                if let Some(next) = text[pos..].chars().next() {
+                    out.push(next);
+                    pos += next.len_utf8();
+                }
+            } else if ch == q {
+                quote = None;
+                out.push(ch);
+                pos += 1;
+            } else {
+                out.push(ch);
+                pos += ch.len_utf8();
+            }
+            continue;
+        }
+        if ch == '#' {
+            // The comment is gone; the whitespace before it goes too.
+            out.truncate(out.trim_end().len());
+            break;
+        }
+        if ch == '"' || ch == '\'' {
+            if text[pos..].starts_with(triple_run(ch)) {
+                pos += 3;
+                triple = Some((ch, String::new()));
+            } else {
+                out.push(ch);
+                pos += 1;
+                quote = Some(ch);
+            }
+            continue;
+        }
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+    (out, triple)
 }
 
 #[cfg(test)]
@@ -139,5 +310,62 @@ mod tests {
         let lines = scan("label start:\n\u{feff}define e = Character(\"Eileen\")\n");
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1].text, "define e = Character(\"Eileen\")");
+    }
+
+    #[test]
+    fn joins_multiline_triple_quoted_strings() {
+        let lines = scan("mei \"\"\"\nHello.\nWorld.\n\"\"\"\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].number, 1);
+        assert_eq!(lines[0].text, "mei \"\\nHello.\\nWorld.\\n\"");
+    }
+
+    #[test]
+    fn rewrites_same_line_triple_quoted_strings() {
+        let lines = scan("mei \"\"\"hi\"\"\"\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "mei \"hi\"");
+    }
+
+    #[test]
+    fn escapes_quotes_inside_triple_quoted_strings() {
+        let lines = scan("mei \"\"\"say \"hi\" now\"\"\"\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "mei \"say \\\"hi\\\" now\"");
+    }
+
+    #[test]
+    fn joins_single_triple_quoted_strings() {
+        let lines = scan("mei '''hi'''\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "mei \"hi\"");
+    }
+
+    #[test]
+    fn a_comment_after_the_closing_triple_run_is_cut() {
+        let lines = scan("mei \"\"\"hi\"\"\" # x\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "mei \"hi\"");
+    }
+
+    #[test]
+    fn a_hash_inside_multiline_content_is_kept() {
+        let lines = scan("mei \"\"\"\n# not a comment\n\"\"\"\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "mei \"\\n# not a comment\\n\"");
+    }
+
+    #[test]
+    fn an_unterminated_triple_string_closes_at_end_of_input() {
+        let lines = scan("mei \"\"\"abc");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "mei \"abc\"");
+    }
+
+    #[test]
+    fn text_after_the_closing_run_is_kept() {
+        let lines = scan("x = \"\"\"a\"\"\") + 1\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "x = \"a\") + 1");
     }
 }

@@ -110,9 +110,59 @@ pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
     Some((name.to_string(), rhs.to_string()))
 }
 
+/// Strips Ren'Py translation wrappers — `_(…)` and `_p(…)` — from a whole
+/// expression, returning the inner expression and whether anything was
+/// stripped. Wrappers may nest; every layer is removed. A wrapper only
+/// counts when it spans the entire expression.
+pub(super) fn strip_translation_wrapper(rhs: &str) -> (String, bool) {
+    let mut current = rhs.trim();
+    let mut stripped = false;
+    while let Some(inner) = unwrap_wrapper(current) {
+        current = inner.trim();
+        stripped = true;
+    }
+    (current.to_string(), stripped)
+}
+
+/// If `text` is exactly a `_p(…)` or `_()` wrapper with balanced parens,
+/// returns the inner expression. The parens must balance outside string
+/// literals, and the closing paren must end the text.
+fn unwrap_wrapper(text: &str) -> Option<&str> {
+    let body = text
+        .strip_prefix("_p(")
+        .or_else(|| text.strip_prefix("_("))?;
+    // `depth` counts the wrapper's own opening paren, already consumed.
+    let mut depth = 1i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, ch) in body.char_indices() {
+        if let Some(open) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == open {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '(' {
+            depth += 1;
+        } else if ch == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return (index == body.len() - 1).then_some(&body[..index]);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_character_call, is_definition_name, split_image_assign};
+    use super::{
+        is_character_call, is_definition_name, split_image_assign, strip_translation_wrapper,
+    };
 
     #[test]
     fn definition_names_are_plain_identifiers() {
@@ -152,5 +202,49 @@ mod tests {
         assert!(!is_character_call("Character_count"));
         assert!(!is_character_call("character"));
         assert!(!is_character_call("(5 + 3)"));
+    }
+
+    #[test]
+    fn strips_translation_wrappers() {
+        assert_eq!(
+            strip_translation_wrapper("_p(\"Hello.\")"),
+            ("\"Hello.\"".to_string(), true)
+        );
+        assert_eq!(
+            strip_translation_wrapper("_('x')"),
+            ("'x'".to_string(), true)
+        );
+        assert_eq!(
+            strip_translation_wrapper("plain"),
+            ("plain".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn strips_nested_translation_wrappers() {
+        assert_eq!(
+            strip_translation_wrapper("_( _(\"x\") )"),
+            ("\"x\"".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn a_wrapper_must_span_the_whole_expression() {
+        assert_eq!(
+            strip_translation_wrapper("f(_(\"x\"))"),
+            ("f(_(\"x\"))".to_string(), false)
+        );
+        assert_eq!(
+            strip_translation_wrapper("_p(\"a\") + _p(\"b\")"),
+            ("_p(\"a\") + _p(\"b\")".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn parens_and_escapes_inside_wrapped_strings_do_not_confuse_the_balance() {
+        assert_eq!(
+            strip_translation_wrapper("_(\"a(b\\\"c\")"),
+            ("\"a(b\\\"c\"".to_string(), true)
+        );
     }
 }
