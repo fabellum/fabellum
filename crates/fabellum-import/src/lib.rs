@@ -275,6 +275,16 @@ label start:
     }
 
     #[test]
+    fn a_backslash_continued_if_maps_to_a_single_line() {
+        let result = imported("label start:\n    if a and \\\n    b:\n        narrator \"x\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    if a and b:\n        narrator \"x\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn pause_statements_pass_through() {
         let result = imported("label start:\n    pause\n    pause 2.5\n");
         assert_eq!(result.script, "label start:\n    pause\n    pause 2.5\n");

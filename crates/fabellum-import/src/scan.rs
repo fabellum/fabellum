@@ -17,6 +17,11 @@ pub(super) struct Line {
 /// dropped, inline comments are cut, and a tab in the indentation counts as
 /// 4 columns.
 ///
+/// A line ending in `\` outside strings continues onto the next significant
+/// line (Ren'Py's lexer skips the backslash-newline pair); blank and
+/// comment-only lines in between are skipped, and the joined line keeps the
+/// first line's number and indentation.
+///
 /// Triple-quoted Ren'Py strings (`"""…"""`, `'''…'''`) may span lines; they
 /// are joined into one logical line and rewritten as a single-line fbl
 /// string with `\n` escapes. A string left open at end of input closes
@@ -24,6 +29,7 @@ pub(super) struct Line {
 pub(super) fn scan(source: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut open: Option<Multiline> = None;
+    let mut pending: Option<Pending> = None;
     for (index, raw) in source.lines().enumerate() {
         // A UTF-8 BOM (U+FEFF) prefixes many Windows-authored `.rpy` files;
         // it is not whitespace, so without stripping it a leading comment or
@@ -49,12 +55,18 @@ pub(super) fn scan(source: &str) -> Vec<Line> {
             }
             continue;
         }
-        let (text, opened) = normalize(text);
+        let (text, opened, continued) = normalize(text);
         if let Some((quote, content)) = opened {
+            // A pending continuation before an opening triple becomes the
+            // string's prefix (`mei \` + `"""abc` is one say statement).
+            let (number, indent, prefix) = match pending.take() {
+                Some(p) => (p.number, p.indent, join(&p.text, &text)),
+                None => (index + 1, indent, text),
+            };
             open = Some(Multiline {
-                number: index + 1,
+                number,
                 indent,
-                prefix: text,
+                prefix,
                 quote,
                 content,
                 suffix: String::new(),
@@ -63,12 +75,40 @@ pub(super) fn scan(source: &str) -> Vec<Line> {
             continue;
         }
         if text.is_empty() {
+            // A blank or comment-only line keeps a pending continuation
+            // alive, as Ren'Py's lexer skips them between continued lines.
             continue;
         }
-        lines.push(Line {
-            number: index + 1,
-            indent,
-            text,
+        if continued {
+            let head = text
+                .strip_suffix('\\')
+                .expect("a continued line ends in a backslash")
+                .trim_end();
+            pending = Some(match pending.take() {
+                Some(p) => Pending {
+                    number: p.number,
+                    indent: p.indent,
+                    text: join(&p.text, head),
+                },
+                None => Pending {
+                    number: index + 1,
+                    indent,
+                    text: head.to_string(),
+                },
+            });
+            continue;
+        }
+        lines.push(match pending.take() {
+            Some(p) => Line {
+                number: p.number,
+                indent: p.indent,
+                text: join(&p.text, &text),
+            },
+            None => Line {
+                number: index + 1,
+                indent,
+                text,
+            },
         });
     }
     // An unterminated triple-quoted string at end of input closes there.
@@ -81,7 +121,34 @@ pub(super) fn scan(source: &str) -> Vec<Line> {
             text,
         });
     }
+    // A `\` continuation left dangling at end of input is kept as-is; the
+    // mapper reports it rather than the scanner dropping it silently.
+    if let Some(pending) = pending {
+        lines.push(Line {
+            number: pending.number,
+            indent: pending.indent,
+            text: pending.text,
+        });
+    }
     lines
+}
+
+/// A line ended with a `\` continuation: its text (backslash stripped) waits
+/// to be joined with the next significant line.
+struct Pending {
+    number: usize,
+    indent: usize,
+    text: String,
+}
+
+/// Joins continuation halves with a single space; an empty head (a line that
+/// held nothing but `\`) contributes nothing.
+fn join(head: &str, tail: &str) -> String {
+    if head.is_empty() {
+        tail.to_string()
+    } else {
+        format!("{head} {tail}")
+    }
 }
 
 /// A triple-quoted string left open at the end of a physical line: the text
@@ -116,7 +183,7 @@ impl Multiline {
     /// The joined logical line: the prefix, the content as a single-line fbl
     /// string, then the normalized suffix.
     fn finish(&self) -> String {
-        let (suffix, _) = normalize(&self.suffix);
+        let (suffix, _, _) = normalize(&self.suffix);
         format!(
             "{}\"{}\"{}",
             self.prefix,
@@ -166,18 +233,23 @@ fn escape_content(content: &str) -> String {
 
 /// Normalizes one physical line: cuts the inline comment (string-aware) and
 /// rewrites every complete triple-quoted string as a single-line fbl string.
-/// Returns the new text and, when a triple-quoted string is left open at the
-/// end, its quote character and the content collected after the opening run.
-fn normalize(text: &str) -> (String, Option<(char, String)>) {
+/// Returns the new text, the quote character and content collected so far
+/// when a triple-quoted string is left open at the end, and whether the line
+/// ends in a `\` line-continuation backslash written outside any string.
+fn normalize(text: &str) -> (String, Option<(char, String)>, bool) {
     let mut out = String::with_capacity(text.len());
     let mut pos = 0;
     // `None` outside strings; `Some(q)` inside a `'…'`/`"…"` string;
     // `Some((q, content))` inside an open triple-quoted string.
     let mut quote: Option<char> = None;
     let mut triple: Option<(char, String)> = None;
+    // True when the last character written to `out` was a plain `\` outside
+    // any string: a line-continuation backslash.
+    let mut continued = false;
     while pos < text.len() {
         let ch = text[pos..].chars().next().expect("pos is a boundary");
         if let Some((tq, content)) = triple.as_mut() {
+            continued = false;
             if ch == '\\' {
                 content.push('\\');
                 pos += 1;
@@ -198,6 +270,7 @@ fn normalize(text: &str) -> (String, Option<(char, String)>) {
             continue;
         }
         if let Some(q) = quote {
+            continued = false;
             if ch == '\\' {
                 out.push('\\');
                 pos += 1;
@@ -221,6 +294,7 @@ fn normalize(text: &str) -> (String, Option<(char, String)>) {
             break;
         }
         if ch == '"' || ch == '\'' {
+            continued = false;
             if text[pos..].starts_with(triple_run(ch)) {
                 pos += 3;
                 triple = Some((ch, String::new()));
@@ -231,10 +305,11 @@ fn normalize(text: &str) -> (String, Option<(char, String)>) {
             }
             continue;
         }
+        continued = ch == '\\';
         out.push(ch);
         pos += ch.len_utf8();
     }
-    (out, triple)
+    (out, triple, continued)
 }
 
 #[cfg(test)]
@@ -367,5 +442,35 @@ mod tests {
         let lines = scan("x = \"\"\"a\"\"\") + 1\n");
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text, "x = \"a\") + 1");
+    }
+
+    #[test]
+    fn joins_backslash_continuation_lines() {
+        let lines = scan("if a and \\\n    b:\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].number, 1);
+        assert_eq!(lines[0].text, "if a and b:");
+    }
+
+    #[test]
+    fn joins_chained_backslash_continuations() {
+        let lines = scan("if a \\\nand b \\\nand c:\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "if a and b and c:");
+    }
+
+    #[test]
+    fn a_backslash_after_a_string_continues_the_line() {
+        let lines = scan("x = \"a\" + \\\nb\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "x = \"a\" + b");
+    }
+
+    #[test]
+    fn a_continuation_joins_the_prefix_of_a_multiline_string() {
+        let lines = scan("mei \\\n\"\"\"abc\n\"\"\"\n");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].number, 1);
+        assert_eq!(lines[0].text, "mei \"abc\\n\"");
     }
 }
