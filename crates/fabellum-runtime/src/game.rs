@@ -434,6 +434,11 @@ impl<R: Renderer> Game<R> {
 
     async fn commit_scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         self.scene = Some((image.to_string(), variant.map(str::to_string)));
+        // A scene empties the stage (Ren'Py semantics): the sprites from the
+        // previous scene are gone. Clear the tracked set here so it stays in
+        // step with the renderer, the save snapshots, and the rollback replay
+        // — which re-runs this during a silent pass.
+        self.sprites.clear();
         if self.replaying() {
             return;
         }
@@ -485,6 +490,10 @@ impl<R: Renderer> Game<R> {
     /// repaint the backdrop, hide the sprites from before the rollback, and
     /// present the target's own sprites. Music is not touched.
     async fn sync_display(&mut self) {
+        // Capture the target's sprites before repainting the backdrop: the
+        // scene commit empties the stage, so reading the set afterwards would
+        // always come up empty and drop the target's own sprites.
+        let target = self.sprites.clone();
         let scene = self.scene.clone();
         if let Some((image, variant)) = &scene {
             self.commit_scene(image, variant.as_deref(), None).await;
@@ -493,7 +502,6 @@ impl<R: Renderer> Game<R> {
         for (character, _) in &stale {
             self.renderer.hide(character).await;
         }
-        let target = self.sprites.clone();
         for (character, expression) in &target {
             self.present(character, expression.as_deref(), None).await;
         }
@@ -1177,16 +1185,19 @@ mod tests {
             "the backdrop is rebuilt"
         );
         assert!(
-            events.borrow().contains(&Event::Hide("rin".to_string())),
-            "sprites missing from the save leave the stage"
-        );
-        assert!(
             events.borrow().contains(&Event::Show(
                 "mei".to_string(),
                 Some("happy".to_string()),
                 None,
             )),
             "the saved sprite comes back"
+        );
+        // rin was on stage but not in the save: the rebuilt scene empties the
+        // stage, so the only sprite left is the one the save carried.
+        assert_eq!(
+            game.snapshot().sprites,
+            vec![("mei".to_string(), Some("happy".to_string()))],
+            "the stage ends up exactly as the save left it"
         );
         assert_eq!(game.music(), Some("theme.ogg"));
     }
@@ -1556,5 +1567,64 @@ mod tests {
         let entries = mirror.borrow();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].choice, Some(1));
+    }
+
+    #[test]
+    fn a_scene_clears_the_sprites_on_stage() {
+        // Ren'Py semantics: `scene` empties the stage. A sprite shown before
+        // a new scene is gone afterwards — the tracked picture (and the save
+        // it feeds) must not keep a character the new scene removed.
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.show("mei", None, None).await;
+            game.scene("office").play().await;
+        });
+        assert_eq!(
+            game.snapshot().sprites,
+            Vec::new(),
+            "the scene clears the stage"
+        );
+        assert!(
+            events.borrow().contains(&Event::Scene {
+                image: "office".to_string(),
+                variant: None,
+                transition: None,
+            }),
+            "the new scene reaches the renderer"
+        );
+    }
+
+    #[test]
+    fn rolling_back_before_a_sprite_appears_leaves_the_stage_empty() {
+        // Bug: rolling back to a point before a character was shown left the
+        // sprite on stage. At the rollback target the stage holds only the
+        // sprites the story had shown by then — none, when the sprite comes
+        // later.
+        let (mut game, _events) = record(&[]);
+        block_on(async {
+            game.scene("street").play().await;
+            game.narrator("intro").await; // entry 0
+            game.show("mei", None, None).await;
+            game.narrator("with mei").await; // entry 1
+        });
+        game.rollback_to(0);
+        // The story replays from the start, stopping at the target.
+        block_on(game.scene("street").play());
+        block_on(game.narrator("intro"));
+        assert_eq!(
+            game.snapshot().sprites,
+            Vec::new(),
+            "at the rollback target the sprite is not on stage yet"
+        );
+        // Past the target the story shows mei again, live.
+        block_on(async {
+            game.show("mei", None, None).await;
+            game.narrator("with mei").await;
+        });
+        assert_eq!(
+            game.snapshot().sprites,
+            vec![("mei".to_string(), None)],
+            "the sprite returns once the story reaches it again"
+        );
     }
 }
