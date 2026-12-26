@@ -337,8 +337,9 @@ impl Overlay {
     }
 
     /// Switches to `screen`, filling its rows and resetting pagination and
-    /// selection. Rollback opens on the last page: the newest entries are
-    /// the ones a player rewinds to, and they must never sit off-screen.
+    /// selection. Save, Load, and Rollback open on the last page: the newest
+    /// entries are the ones a player looks for, and they must never sit
+    /// off-screen.
     fn show(&mut self, screen: Screen) {
         self.screen = screen;
         self.page = 0;
@@ -350,10 +351,12 @@ impl Overlay {
             Screen::Save => {
                 self.full = save_rows(&self.slots);
                 self.capacity = page_capacity(self.screen_w, self.screen_h);
+                self.page = page_count(self.full.len(), self.capacity).saturating_sub(1);
             }
             Screen::Load => {
                 self.full = load_rows(&self.slots);
                 self.capacity = page_capacity(self.screen_w, self.screen_h);
+                self.page = page_count(self.full.len(), self.capacity).saturating_sub(1);
             }
             Screen::Rollback => {
                 self.full = rollback_rows(&self.entries);
@@ -561,7 +564,8 @@ mod tests {
         ];
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(220.0));
-        assert_eq!(texts(overlay.rows()), ["+", "3", "auto", "11"]);
+        // Untimed slots keep their listing order; the new-slot cell closes.
+        assert_eq!(texts(overlay.rows()), ["3", "auto", "11", "+"]);
     }
 
     #[test]
@@ -578,14 +582,14 @@ mod tests {
         let slots = vec![meta("1", "start"), meta("2", "start")];
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(220.0));
-        // Cells: "+" at left = 164, then "1" and "2"; the first free number
-        // is 3, and clicking a filled cell still overwrites that slot.
+        // Cells: "1" and "2", then "+" last at right = 696; the first free
+        // number is 3, and clicking a filled cell still overwrites that slot.
         assert_eq!(
-            overlay.step(&click_xy(264.0, 300.0)),
+            overlay.step(&click_xy(696.0, 300.0)),
             Action::Save("3".to_string())
         );
         assert_eq!(
-            overlay.step(&click_xy(480.0, 300.0)),
+            overlay.step(&click_xy(264.0, 300.0)),
             Action::Save("1".to_string())
         );
     }
@@ -598,11 +602,57 @@ mod tests {
         let mut overlay = Overlay::new(&[existing], &[], 960.0, 600.0);
         overlay.step(&click(220.0));
         let rows = overlay.rows();
-        assert_eq!(texts(rows), ["+", "3"]);
-        assert_eq!(rows[1].subtitle.as_deref(), Some("2026-01-01 00:00"));
-        assert_eq!(rows[1].thumbnail.as_deref(), Some("saves/3.png"));
-        assert_eq!(rows[0].subtitle, None);
-        assert_eq!(rows[0].thumbnail, None);
+        assert_eq!(texts(rows), ["3", "+"]);
+        assert_eq!(rows[0].subtitle.as_deref(), Some("2026-01-01 00:00"));
+        assert_eq!(rows[0].thumbnail.as_deref(), Some("saves/3.png"));
+        assert_eq!(rows[1].subtitle, None);
+        assert_eq!(rows[1].thumbnail, None);
+    }
+
+    #[test]
+    fn save_tiles_run_oldest_first_with_the_new_slot_last() {
+        let mut older = meta("1", "start");
+        older.saved_at = Some(100);
+        let mut newer = meta("2", "start");
+        newer.saved_at = Some(300);
+        let untimed = meta("3", "start");
+        // Listing order is by slot name; display order is by save time, with
+        // untimed slots first and the new-slot cell closing the grid.
+        let slots = vec![newer, untimed, older];
+        let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
+        overlay.step(&click(220.0));
+        assert_eq!(texts(overlay.rows()), ["3", "1", "2", "+"]);
+    }
+
+    #[test]
+    fn load_tiles_run_oldest_first() {
+        let mut older = meta("1", "start");
+        older.saved_at = Some(300);
+        let mut newer = meta("2", "start");
+        newer.saved_at = Some(100);
+        let slots = vec![older, newer];
+        let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
+        overlay.step(&click(280.0));
+        assert_eq!(texts(overlay.rows()), ["2", "1"]);
+    }
+
+    #[test]
+    fn the_save_screen_opens_on_the_latest_page() {
+        let slots = numbered_slots(13);
+        let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
+        overlay.step(&click(220.0));
+        // The newest saves live on the last page, so that is where it opens.
+        assert_eq!(overlay.page_info(), Some((2, 2)));
+        assert_eq!(texts(overlay.rows())[0], "11");
+    }
+
+    #[test]
+    fn the_load_screen_opens_on_the_latest_page() {
+        let slots = numbered_slots(13);
+        let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
+        overlay.step(&click(280.0));
+        assert_eq!(overlay.page_info(), Some((2, 2)));
+        assert_eq!(texts(overlay.rows())[0], "11");
     }
 
     #[test]
@@ -625,22 +675,22 @@ mod tests {
         let slots = numbered_slots(13);
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(220.0));
-        // 14 rows ("+" plus 13 slots) span two pages once the navigation
-        // buttons reserve their cells.
-        assert_eq!(overlay.page_info(), Some((1, 2)));
-        let first = texts(overlay.rows());
-        assert_eq!(first.len(), 11);
-        assert_eq!(first[0], "+");
-        assert_eq!(first[10], "Next >");
-        // The Next cell (row 2, column 2 of the 11-cell grid) centers at
-        // (588, 446).
-        assert_eq!(overlay.step(&click_xy(588.0, 446.0)), Action::None);
+        // 14 rows (13 slots plus the new-slot cell) span two pages once the
+        // navigation buttons reserve their cells — and the screen opens on
+        // the last one, where the newest slots live.
         assert_eq!(overlay.page_info(), Some((2, 2)));
-        assert_eq!(texts(overlay.rows()), ["10", "11", "12", "13", "< Prev"]);
+        let last = texts(overlay.rows());
+        assert_eq!(last.len(), 5);
+        assert_eq!(last[0], "11");
+        assert_eq!(last[4], "< Prev");
         // The Prev cell (row 1, column 0 of the 5-cell grid) centers at
         // (156, 373) and returns to the first page.
         assert_eq!(overlay.step(&click_xy(156.0, 373.0)), Action::None);
         assert_eq!(overlay.page_info(), Some((1, 2)));
+        let first = texts(overlay.rows());
+        assert_eq!(first.len(), 11);
+        assert_eq!(first[0], "1");
+        assert_eq!(first[10], "Next >");
     }
 
     #[test]
@@ -648,22 +698,24 @@ mod tests {
         let slots = numbered_slots(21);
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(220.0));
-        assert_eq!(overlay.page_info(), Some((1, 3)));
+        assert_eq!(overlay.page_info(), Some((3, 3)));
+        // The last page holds slot 21 and the new-slot cell; its Prev cell
+        // (the middle of a centered 3-cell row) centers at (696, 300).
         let mut seen = slot_texts(&overlay);
-        overlay.step(&click_xy(588.0, 446.0));
-        seen.extend(slot_texts(&overlay));
-        // Page 2 is full (12 cells), so its Next button sits in the last
-        // column at (804, 446).
-        overlay.step(&click_xy(804.0, 446.0));
-        seen.extend(slot_texts(&overlay));
-        let expected: Vec<String> = std::iter::once("+".to_string())
-            .chain((1..=21).map(|number| number.to_string()))
-            .collect();
-        assert_eq!(seen, expected);
-        // On the last page the Prev cell (row 0, column 2 of the centered
-        // 3-cell grid) centers at (696, 300) and steps back one page.
         overlay.step(&click_xy(696.0, 300.0));
         assert_eq!(overlay.page_info(), Some((2, 3)));
+        seen.extend(slot_texts(&overlay));
+        // The middle page is full: 10 slots plus both nav buttons, so its
+        // Prev cell sits in the last column at (588, 446).
+        overlay.step(&click_xy(588.0, 446.0));
+        assert_eq!(overlay.page_info(), Some((1, 3)));
+        seen.extend(slot_texts(&overlay));
+        let expected: Vec<String> = std::iter::once("21".to_string())
+            .chain(std::iter::once("+".to_string()))
+            .chain((11..=20).map(|number| number.to_string()))
+            .chain((1..=10).map(|number| number.to_string()))
+            .collect();
+        assert_eq!(seen, expected);
     }
 
     // --- Load screen: filled slots only ---
@@ -716,14 +768,21 @@ mod tests {
         let slots = numbered_slots(13);
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(280.0));
+        // 13 slots span two pages once the navigation buttons reserve their
+        // cells — and the screen opens on the last one.
+        assert_eq!(overlay.page_info(), Some((2, 2)));
+        let last = texts(overlay.rows());
+        assert_eq!(last.len(), 4);
+        assert_eq!(last[0], "11");
+        assert_eq!(last[3], "< Prev");
+        // The Prev cell (row 0, column 3 of the 4-cell grid) centers at
+        // (804, 300) and returns to the first page.
+        assert_eq!(overlay.step(&click_xy(804.0, 300.0)), Action::None);
         assert_eq!(overlay.page_info(), Some((1, 2)));
         let first = texts(overlay.rows());
         assert_eq!(first.len(), 11);
         assert_eq!(first[9], "10");
         assert_eq!(first[10], "Next >");
-        overlay.step(&click_xy(588.0, 446.0));
-        assert_eq!(overlay.page_info(), Some((2, 2)));
-        assert_eq!(texts(overlay.rows()), ["11", "12", "13", "< Prev"]);
     }
 
     #[test]
@@ -845,11 +904,11 @@ mod tests {
         let slots = vec![meta("1", "start"), meta("2", "start")];
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(220.0));
-        // Rows: "+", "1", "2". Down selects "+", Right moves onto "1".
+        // Rows: "1", "2", "+". Down selects "1", Right moves onto "2".
         overlay.step(&nav(Nav::Down));
         overlay.step(&nav(Nav::Right));
         let action = overlay.step(&nav(Nav::Enter));
-        assert_eq!(action, Action::Save("1".to_string()));
+        assert_eq!(action, Action::Save("2".to_string()));
     }
 
     #[test]
@@ -857,13 +916,13 @@ mod tests {
         let slots = numbered_slots(5);
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(220.0));
-        // Six rows: "+" plus slots 1–5. Cell 5 (row 1, column 1, slot "5")
-        // centers at (372, 373).
+        // Six rows: slots 1–5, then "+" last. The new-slot cell (row 1,
+        // column 1) centers at (372, 373).
         let action = overlay.step(&Input {
             nav: Nav::Enter,
             ..input_xy(372.0, 373.0)
         });
-        assert_eq!(action, Action::Save("5".to_string()));
+        assert_eq!(action, Action::Save("6".to_string()));
     }
 
     #[test]

@@ -76,18 +76,18 @@ pub(crate) fn confirm_rows() -> Vec<Row> {
     ]
 }
 
-/// Save screen: the new-slot cell first, then the filled slots in order.
+/// Save screen: the filled slots oldest first, then the new-slot cell last.
 #[must_use]
 pub(crate) fn save_rows(slots: &[SlotMeta]) -> Vec<Row> {
-    let mut rows = vec![Row {
+    let mut rows = slot_rows(slots);
+    rows.push(Row {
         text: "+".to_string(),
         kind: RowKind::NewSave,
         slot: None,
         entry: None,
         subtitle: None,
         thumbnail: None,
-    }];
-    rows.extend(slot_rows(slots));
+    });
     rows
 }
 
@@ -147,8 +147,12 @@ pub(crate) fn gallery_rows(items: &[GalleryItem]) -> Vec<Row> {
 }
 
 fn slot_rows(slots: &[SlotMeta]) -> Vec<Row> {
-    slots
-        .iter()
+    // Display order is save time, oldest first; untimed slots count as the
+    // oldest. Ties keep the listing (slot-name) order — a stable sort.
+    let mut ordered: Vec<&SlotMeta> = slots.iter().collect();
+    ordered.sort_by_key(|meta| meta.saved_at);
+    ordered
+        .into_iter()
         .map(|meta| Row {
             text: meta.slot.clone(),
             kind: RowKind::Item,
