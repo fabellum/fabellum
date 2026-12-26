@@ -6,7 +6,8 @@
 
 use crate::scan::Line;
 use crate::text::{
-    find_string_span, is_definition_name, is_ident_start, is_label_name, split_first_word,
+    find_string_span, is_definition_name, is_ident_start, is_label_name, paren_balance,
+    split_first_word,
 };
 
 use super::{Mapper, POSITION_WORDS};
@@ -61,6 +62,13 @@ impl Mapper {
             self.error(line, "`show` needs a character");
             return;
         };
+        if character == "screen" {
+            self.warn(
+                line,
+                "`show screen` skipped; screens are not in Fabellum Script yet",
+            );
+            return;
+        }
         let rest: Vec<&str> = words.collect();
         // `at` introduces the placement; everything before it is the sprite
         // expression and extra details, everything after it is the placement.
@@ -101,6 +109,13 @@ impl Mapper {
             self.error(line, "`hide` needs a character");
             return;
         };
+        if character == "screen" {
+            self.warn(
+                line,
+                "`hide screen` skipped; screens are not in Fabellum Script yet",
+            );
+            return;
+        }
         let extras: Vec<&str> = words.collect();
         if !extras.is_empty() {
             self.warn(line, "extra `hide` details dropped");
@@ -149,6 +164,21 @@ impl Mapper {
             return;
         }
         self.emit(line, &format!("{keyword} {name}"));
+    }
+
+    /// `call screen …` — Ren'Py screens are not in Fabellum Script yet, so
+    /// the statement is skipped with a warning. When its arguments span
+    /// several lines, the open paren balance is tracked so the whole call is
+    /// skipped, not just its first line.
+    pub(super) fn call_screen(&mut self, line: &Line) {
+        self.warn(
+            line,
+            "`call screen` skipped; screens are not in Fabellum Script yet",
+        );
+        let balance = paren_balance(&line.text);
+        if balance > 0 {
+            self.skip_parens = Some(balance);
+        }
     }
 
     pub(super) fn play(&mut self, line: &Line, tail: &str) {

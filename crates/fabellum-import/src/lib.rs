@@ -221,6 +221,37 @@ label start:
     }
 
     #[test]
+    fn call_screen_statements_are_skipped_with_a_warning() {
+        let result = imported("label start:\n    call screen pong\n    narrator \"after\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"after\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert_eq!(result.warnings[0].line, 2);
+        assert!(
+            result.warnings[0].message.contains("call screen"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_multiline_call_screen_skips_until_its_parens_balance() {
+        let result = imported(
+            "label start:\n    call screen confirm(\n        \"Sure (really)?\",\n        )\n    narrator \"after\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"after\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn show_and_hide_screen_statements_are_skipped() {
+        let result = imported(
+            "label start:\n    show screen ctc()\n    hide screen ctc\n    narrator \"x\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+    }
+
+    #[test]
     fn pause_statements_pass_through() {
         let result = imported("label start:\n    pause\n    pause 2.5\n");
         assert_eq!(result.script, "label start:\n    pause\n    pause 2.5\n");

@@ -110,6 +110,33 @@ pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
     Some((name.to_string(), rhs.to_string()))
 }
 
+/// Net parenthesis balance of one line of text: `(` adds one, `)` removes
+/// one. Parens inside string literals and escape sequences are ignored, so
+/// a multi-line `call screen confirm(…)` can be tracked line by line.
+pub(super) fn paren_balance(text: &str) -> i32 {
+    let mut balance = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in text.chars() {
+        if let Some(open) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == open {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '(' {
+            balance += 1;
+        } else if ch == ')' {
+            balance -= 1;
+        }
+    }
+    balance
+}
+
 /// Strips Ren'Py translation wrappers — `_(…)` and `_p(…)` — from a whole
 /// expression, returning the inner expression and whether anything was
 /// stripped. Wrappers may nest; every layer is removed. A wrapper only
@@ -161,7 +188,8 @@ fn unwrap_wrapper(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_character_call, is_definition_name, split_image_assign, strip_translation_wrapper,
+        is_character_call, is_definition_name, paren_balance, split_image_assign,
+        strip_translation_wrapper,
     };
 
     #[test]
@@ -246,5 +274,14 @@ mod tests {
             strip_translation_wrapper("_(\"a(b\\\"c\")"),
             ("\"a(b\\\"c\"".to_string(), true)
         );
+    }
+
+    #[test]
+    fn paren_balance_ignores_parens_inside_strings() {
+        assert_eq!(paren_balance("confirm("), 1);
+        assert_eq!(paren_balance("a(b)c"), 0);
+        assert_eq!(paren_balance("f(\"(\")"), 0);
+        assert_eq!(paren_balance("f(\"a\\\"b\")"), 0);
+        assert_eq!(paren_balance(")"), -1);
     }
 }
