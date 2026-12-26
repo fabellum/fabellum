@@ -1330,6 +1330,71 @@ fn a_smoke_save_writes_the_slot_and_its_thumbnail() {
         png.starts_with(&[0x89, b'P', b'N', b'G']),
         "the thumbnail is not a PNG: {png:?}"
     );
+    assert_thumbnail_has_pixels(&png);
+}
+
+/// A save thumbnail must show the frame the player saw — not a black
+/// rectangle captured from an empty framebuffer after the swap.
+fn assert_thumbnail_has_pixels(png: &[u8]) {
+    let decoder = png::Decoder::new(std::io::Cursor::new(png.to_vec()));
+    let mut reader = decoder.read_info().expect("png info");
+    assert_eq!(
+        reader.info().color_type,
+        png::ColorType::Rgba,
+        "thumbnail color type"
+    );
+    let mut pixels = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+    reader.next_frame(&mut pixels).expect("png frame");
+    let (width, height) = (reader.info().width, reader.info().height);
+    assert!(
+        pixels
+            .chunks(4)
+            .any(|px| px[0] != 0 || px[1] != 0 || px[2] != 0),
+        "the thumbnail is a black rectangle: {width}x{height}"
+    );
+}
+
+#[test]
+fn an_explicit_save_statement_captures_the_scene_thumbnail() {
+    skip_without_display!();
+    // Fixed directory for the incremental macroquad build; stale saves from
+    // earlier runs are removed so the assertions see only this run's output.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-explicitsave");
+    std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    \
+         narrator \"One.\"\n    \
+         save \"auto\"\n    \
+         narrator \"Two.\"\n    \
+         return\n",
+    )
+    .expect("write story");
+    for stale in ["auto.json", "auto.png"] {
+        let _ = std::fs::remove_file(dir.join("demo/saves").join(stale));
+    }
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    // The `save "auto"` statement runs mid-story, outside any wait loop —
+    // the demo-vn autosaves at branch points rely on this path. The capture
+    // must redraw the current scene state and read it back, exactly like the
+    // overlay-driven saves.
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(played.contains("fabellum: saved auto"), "{played}");
+    assert!(
+        dir.join("demo/saves/auto.json").is_file(),
+        "the save slot was not written"
+    );
+    let png = std::fs::read(dir.join("demo/saves/auto.png")).expect("read thumbnail");
+    assert_thumbnail_has_pixels(&png);
 }
 
 #[test]
