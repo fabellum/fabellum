@@ -6,9 +6,10 @@
 //! The overlay has four screens — Main (Save / Load / Rollback / Resume),
 //! Save (filled slots plus a new-slot cell), Load (existing slots only),
 //! Rollback (journal list) — and turns player input into [`Action`]s the
-//! GPU backend applies. Grid screens paginate once they overflow the
-//! viewport, with `Next >` / `< Prev` cells and a page counter. Keeping the
-//! machine pure lets the whole flow be tested without a graphics context.
+//! GPU backend applies. Paginated screens — the slot grids and the rollback
+//! list — overflow into `Next >` / `< Prev` pages with a page counter.
+//! Keeping the machine pure lets the whole flow be tested without a
+//! graphics context.
 
 mod rows;
 
@@ -16,7 +17,7 @@ use fabellum_runtime::journal::JournalEntry;
 use fabellum_runtime::save::SlotMeta;
 
 use crate::grid::{Grid, page_capacity};
-use crate::menu::row_index_at;
+use crate::menu::{list_capacity, row_index_at};
 use rows::RowKind;
 use rows::{load_rows, main_rows, next_free_slot, page_count, page_rows, rollback_rows, save_rows};
 
@@ -31,7 +32,7 @@ pub(crate) enum Screen {
     Save,
     /// Existing slots only; paginated.
     Load,
-    /// Journal entries to rewind to (spec §4.15).
+    /// Journal entries to rewind to (spec §4.15); paginated.
     Rollback,
 }
 
@@ -136,11 +137,11 @@ impl Overlay {
         self.screen
     }
 
-    /// `(current, total)` page numbers for grid screens, or `None` when the
-    /// grid fits on a single page.
+    /// `(current, total)` page numbers for paginated screens, or `None`
+    /// when the screen fits on a single page.
     #[must_use]
     pub(crate) fn page_info(&self) -> Option<(usize, usize)> {
-        if !matches!(self.screen, Screen::Save | Screen::Load) {
+        if !matches!(self.screen, Screen::Save | Screen::Load | Screen::Rollback) {
             return None;
         }
         let total = page_count(self.full.len(), self.capacity);
@@ -286,20 +287,24 @@ impl Overlay {
                 self.screen = Screen::Save;
                 self.full = save_rows(&self.slots);
                 self.capacity = page_capacity(self.screen_w, self.screen_h);
+                self.page = 0;
             }
             1 => {
                 self.screen = Screen::Load;
                 self.full = load_rows(&self.slots);
                 self.capacity = page_capacity(self.screen_w, self.screen_h);
+                self.page = 0;
             }
             2 => {
                 self.screen = Screen::Rollback;
                 self.full = rollback_rows(&self.entries);
-                self.capacity = 0;
+                self.capacity = list_capacity(self.screen_h);
+                // Open on the last page: the newest entries are the ones a
+                // player rewinds to, and they must never sit off-screen.
+                self.page = page_count(self.full.len(), self.capacity).saturating_sub(1);
             }
             _ => return Action::Close,
         }
-        self.page = 0;
         self.selected = None;
         self.rebuild();
         Action::None
@@ -313,8 +318,10 @@ impl Overlay {
 
     fn rebuild(&mut self) {
         self.rows = match self.screen {
-            Screen::Save | Screen::Load => page_rows(&self.full, self.page, self.capacity),
-            Screen::Main | Screen::Rollback => self.full.clone(),
+            Screen::Save | Screen::Load | Screen::Rollback => {
+                page_rows(&self.full, self.page, self.capacity)
+            }
+            Screen::Main => self.full.clone(),
         };
     }
 }
@@ -794,22 +801,65 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_navigation_reaches_every_rollback_row() {
+    fn a_long_rollback_list_opens_on_the_latest_page() {
         let entries: Vec<JournalEntry> = (0..15)
             .map(|index| JournalEntry::narrator(&format!("Line {index}.")))
             .collect();
         let mut overlay = Overlay::new(&[], &entries, 960.0, 600.0);
         overlay.step(&click(320.0));
-        // No cap: every journal entry gets a row, and a band taller than the
-        // screen starts at the top.
-        assert_eq!(overlay.rows().len(), 15);
-        // The first Down selects row 0, so reaching row 14 takes 15 presses.
-        for _ in 0..15 {
-            overlay.step(&nav(Nav::Down));
-        }
-        assert_eq!(overlay.selected(), Some(14));
-        let action = overlay.step(&nav(Nav::Enter));
-        assert_eq!(action, Action::Rollback(14));
+        // 600px fits nine rows, two of which the nav cells reserve: seven
+        // entries per page, so 15 entries span three pages — and the overlay
+        // opens on the last one, where the newest entries live.
+        assert_eq!(overlay.page_info(), Some((3, 3)));
+        assert_eq!(texts(overlay.rows()), ["Line 14.", "< Prev"]);
+        // Keyboard navigation works inside the visible window: Down selects
+        // the newest entry and Enter rewinds to it.
+        overlay.step(&nav(Nav::Down));
+        assert_eq!(overlay.selected(), Some(0));
+        assert_eq!(overlay.step(&nav(Nav::Enter)), Action::Rollback(14));
+    }
+
+    #[test]
+    fn rollback_pages_walk_back_and_forward() {
+        let entries: Vec<JournalEntry> = (0..15)
+            .map(|index| JournalEntry::narrator(&format!("Line {index}.")))
+            .collect();
+        let mut overlay = Overlay::new(&[], &entries, 960.0, 600.0);
+        overlay.step(&click(320.0));
+        // Last page: two rows center in 600px, so "< Prev" spans 300..360.
+        overlay.step(&click(320.0));
+        assert_eq!(overlay.page_info(), Some((2, 3)));
+        // Middle page: nine rows start at y = 30; "< Prev" spans 450..510.
+        assert_eq!(overlay.rows().len(), 9);
+        overlay.step(&click(480.0));
+        assert_eq!(overlay.page_info(), Some((1, 3)));
+        // First page: eight rows start at y = 60; "Next >" spans 480..540.
+        assert_eq!(overlay.rows().len(), 8);
+        overlay.step(&click(510.0));
+        assert_eq!(overlay.page_info(), Some((2, 3)));
+    }
+
+    #[test]
+    fn the_rollback_list_pages_only_past_one_page() {
+        let nine: Vec<JournalEntry> = (0..9)
+            .map(|index| JournalEntry::narrator(&format!("Line {index}.")))
+            .collect();
+        let mut overlay = Overlay::new(&[], &nine, 960.0, 600.0);
+        overlay.step(&click(320.0));
+        // Nine entries exactly fill one page: no nav rows, no counter.
+        assert_eq!(overlay.page_info(), None);
+        assert_eq!(overlay.rows().len(), 9);
+        // A tenth entry spills onto a second page.
+        let ten: Vec<JournalEntry> = (0..10)
+            .map(|index| JournalEntry::narrator(&format!("Line {index}.")))
+            .collect();
+        let mut overlay = Overlay::new(&[], &ten, 960.0, 600.0);
+        overlay.step(&click(320.0));
+        assert_eq!(overlay.page_info(), Some((2, 2)));
+        assert_eq!(
+            texts(overlay.rows()),
+            ["Line 7.", "Line 8.", "Line 9.", "< Prev"]
+        );
     }
 
     #[test]

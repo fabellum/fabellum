@@ -21,6 +21,24 @@ fn block_height(count: usize) -> f32 {
     height
 }
 
+/// Vertical strip reserved below a list band for the page counter, so a
+/// full page never pushes the counter off-screen.
+const LIST_COUNTER_SPACE: f32 = 44.0;
+
+/// How many 60px rows fit a `screen_height` viewport, reserving room for
+/// the page counter; zero on viewports too short for even one row.
+#[must_use]
+pub(crate) fn list_capacity(screen_height: f32) -> usize {
+    let available = screen_height - LIST_COUNTER_SPACE;
+    let mut rows = 0usize;
+    let mut used = 0.0;
+    while used + ROW_HEIGHT <= available {
+        used += ROW_HEIGHT;
+        rows += 1;
+    }
+    rows
+}
+
 /// Baseline that centers the font's ascent/descent ink band inside a
 /// hit-test row, so the hover highlight matches what the player sees.
 pub(crate) fn baseline_in_row(row_top: f32, row_height: f32, ascent: f32, descent: f32) -> f32 {
@@ -46,9 +64,19 @@ pub(crate) fn row_index_at(y: f32, screen_height: f32, count: usize) -> Option<u
 
 #[cfg(test)]
 mod tests {
-    use super::{ROW_HEIGHT, band_top, row_index_at};
+    use super::{ROW_HEIGHT, band_top, list_capacity, row_index_at};
 
     const SCREEN_H: f32 = 600.0;
+
+    #[test]
+    fn the_list_capacity_reserves_room_for_the_page_counter() {
+        // 600px minus the 44px counter strip fits nine 60px rows; the tenth
+        // would push the counter off-screen.
+        assert_eq!(list_capacity(SCREEN_H), 9);
+        assert_eq!(list_capacity(300.0), 4);
+        assert_eq!(list_capacity(100.0), 0);
+        assert_eq!(list_capacity(660.0), 10);
+    }
 
     #[test]
     fn the_band_centers_any_row_count() {

@@ -238,7 +238,8 @@ impl Gpu {
         }
     }
 
-    /// Main and Rollback screens: a vertical list of rows.
+    /// Main and Rollback screens: a vertical list of rows, with a page
+    /// counter under the band when the list spans several pages.
     fn draw_overlay_list(&self, overlay: &Overlay) {
         let rows = overlay.rows();
         let height = screen_height();
@@ -252,6 +253,17 @@ impl Gpu {
             let baseline = baseline_in_row(row_top, ROW_HEIGHT, ascent, descent);
             self.draw_line(&row.text, 40.0, baseline, MENU_TEXT_SIZE, color);
             row_top += ROW_HEIGHT;
+        }
+        if let Some((page, total)) = overlay.page_info() {
+            let counter = format!("{page}/{total}");
+            self.draw_centered(
+                &counter,
+                0.0,
+                screen_width(),
+                row_top + 26.0,
+                PAGE_COUNTER_SIZE,
+                GRAY,
+            );
         }
     }
 
