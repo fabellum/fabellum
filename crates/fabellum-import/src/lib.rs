@@ -174,6 +174,18 @@ label start:
     }
 
     #[test]
+    fn inline_comments_do_not_break_block_headers() {
+        let result = imported(
+            "label start:\n    if trust:\n        narrator \"x\" # trailing\n    return # end\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    if trust:\n        narrator \"x\"\n    return\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn pause_statements_pass_through() {
         let result = imported("label start:\n    pause\n    pause 2.5\n");
         assert_eq!(result.script, "label start:\n    pause\n    pause 2.5\n");

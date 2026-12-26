@@ -14,7 +14,8 @@ pub(super) struct Line {
 }
 
 /// Splits `source` into significant lines: blank and comment-only lines are
-/// dropped, and a tab in the indentation counts as 4 columns.
+/// dropped, inline comments are cut, and a tab in the indentation counts as
+/// 4 columns.
 pub(super) fn scan(source: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     for (index, raw) in source.lines().enumerate() {
@@ -27,7 +28,7 @@ pub(super) fn scan(source: &str) -> Vec<Line> {
             .chars()
             .map(|c| if c == '\t' { 4 } else { 1 })
             .sum();
-        let text = trimmed.trim_end();
+        let text = strip_inline_comment(trimmed.trim_end());
         if text.is_empty() || text.starts_with('#') {
             continue;
         }
@@ -38,6 +39,31 @@ pub(super) fn scan(source: &str) -> Vec<Line> {
         });
     }
     lines
+}
+
+/// Cuts an inline `#` comment from a line, ignoring `#` characters inside
+/// single- or double-quoted strings (backslash escapes apply inside). A
+/// line whose content is only a comment reduces to the empty string, so
+/// the caller drops it like any other blank line.
+fn strip_inline_comment(text: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, ch) in text.char_indices() {
+        if let Some(open) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == open {
+                quote = None;
+            }
+        } else if ch == '#' {
+            return text[..index].trim_end();
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -80,6 +106,32 @@ mod tests {
         let lines = scan("\u{feff}# TODO: translation\nlabel start:\n");
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text, "label start:");
+    }
+
+    #[test]
+    fn strips_inline_comments_outside_strings() {
+        let lines = scan("if x: # guard\n    return # done\n");
+        assert_eq!(lines[0].text, "if x:");
+        assert_eq!(lines[1].text, "return");
+    }
+
+    #[test]
+    fn keeps_hash_characters_inside_strings() {
+        let lines = scan("narrator \"a # b\"\nmei 'c # d'\n");
+        assert_eq!(lines[0].text, "narrator \"a # b\"");
+        assert_eq!(lines[1].text, "mei 'c # d'");
+    }
+
+    #[test]
+    fn an_escaped_quote_does_not_end_the_string() {
+        let lines = scan("mei \"say \\\"hi\\\" # x\"\n");
+        assert_eq!(lines[0].text, "mei \"say \\\"hi\\\" # x\"");
+    }
+
+    #[test]
+    fn a_line_reduced_to_only_a_comment_by_stripping_is_dropped() {
+        let lines = scan("label start:\n    # whole line\n");
+        assert_eq!(lines.len(), 1);
     }
 
     #[test]
