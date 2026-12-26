@@ -134,8 +134,14 @@ impl Gpu {
     /// Renders the menu until the player picks a row (smoke mode: option 0).
     /// Esc opens the save/load overlay; a load or rollback ends the wait with
     /// option 0, because the generated overlay check jumps before the branch
-    /// runs.
+    /// runs. `FBL_SMOKE_ROLLBACK` drives the overlay on top of the choice
+    /// scene — the bug #4 scenario, where the menu underneath must stay
+    /// hidden while the overlay is open.
     pub(super) async fn wait_choice(&mut self) -> usize {
+        if let Some(target) = self.smoke_rollback.take() {
+            self.smoke_rollback_cycle(target).await;
+            return 0;
+        }
         loop {
             let (_, mouse_y) = mouse_position();
             self.hover = row_index_at(mouse_y, screen_height(), self.menu.len());

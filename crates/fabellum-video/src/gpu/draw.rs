@@ -105,7 +105,12 @@ impl Gpu {
             draw_texture_ex(texture, 0.0, 0.0, WHITE, params);
         }
         self.draw_sprites();
-        self.draw_menu();
+        // The scene menu is decorative while the overlay is open: input goes
+        // to the overlay, and drawing the menu underneath let its hover
+        // highlight bleed through the dim sheet (bug #4).
+        if self.overlay.is_none() {
+            self.draw_menu();
+        }
         if textbox_visible(&self.text) {
             self.draw_textbox();
         }

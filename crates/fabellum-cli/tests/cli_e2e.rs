@@ -1138,6 +1138,45 @@ fn a_smoke_rollback_rewinds_the_story() {
 }
 
 #[test]
+fn a_smoke_rollback_from_a_choice_scene_rewinds() {
+    skip_without_display!();
+    // Bug #4's scenario end to end: the player opens the overlay while a
+    // choice scene is on screen. The menu is the story's only utterance, so
+    // the only interactive wait is the choice itself; `FBL_SMOKE_ROLLBACK=0`
+    // drives the overlay on top of it (the scene menu must stay hidden
+    // underneath — its hover highlight used to bleed through the dim sheet)
+    // and rewinds to journal entry 0. `let` statements keep the branches
+    // utterance-free, so a rollback can only come from the choice wait.
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-choice-rollback");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "label start:\n    \
+         let trust = 0\n    \
+         menu:\n        \
+         \"Go.\":\n            \
+         trust += 1\n        \
+         \"Stay.\":\n            \
+         trust += 2\n    \
+         return\n",
+    )
+    .expect("write story");
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_ROLLBACK", "0")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(played.contains("fabellum: rolled back to 0"), "{played}");
+}
+
+#[test]
 fn achievements_persist_across_runs() {
     let scratch = Scratch::new("achievements");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
