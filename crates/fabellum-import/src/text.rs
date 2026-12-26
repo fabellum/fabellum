@@ -110,6 +110,108 @@ pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
     Some((name.to_string(), rhs.to_string()))
 }
 
+/// Drops a Ren'Py init priority (`-2`, `100`) from the start of a
+/// `define`/`default` tail. Fabellum Script has no init priorities — `let`s
+/// run in source order — and only literal values map, so the priority only
+/// loses ordering and the definition still maps.
+pub(super) fn strip_priority(tail: &str) -> &str {
+    let mut rest = tail.trim_start();
+    if let Some(after_sign) = rest.strip_prefix('-') {
+        rest = after_sign;
+    }
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return tail;
+    }
+    let after = &rest[digits..];
+    match after.chars().next() {
+        Some(c) if c.is_whitespace() => after.trim_start(),
+        _ => tail,
+    }
+}
+
+/// Normalizes a `define`/`default` value to a Fabellum Script literal:
+/// `True`/`False` become `true`/`false`, and number and string literals
+/// pass through when Fabellum can lex them — the same number grammar
+/// (`_` digit separators, fraction, `e`/`E` exponent) and string escapes
+/// limited to `\n`, `\"`, `\'`, `\\`. Returns `None` for values a `let`
+/// cannot carry — lists, dicts, calls, `None`, variable references,
+/// arithmetic — which the importer skips with a warning rather than emits
+/// verbatim (the output would not compile).
+pub(super) fn map_literal_value(rhs: &str) -> Option<String> {
+    let rhs = rhs.trim();
+    match rhs {
+        "True" => return Some("true".to_string()),
+        "False" => return Some("false".to_string()),
+        _ => {}
+    }
+    (is_fbl_string(rhs) || is_fbl_number(rhs)).then(|| rhs.to_string())
+}
+
+/// True when the whole text is one string literal whose escapes Fabellum
+/// knows.
+fn is_fbl_string(text: &str) -> bool {
+    let Some((span, start, end)) = find_string_span(text) else {
+        return false;
+    };
+    start == 0 && end == text.len() && escapes_known(span)
+}
+
+/// True when every `\X` in a closed string literal is one of `\n`, `\"`,
+/// `\'`, `\\` — the escapes the Fabellum lexer decodes.
+fn escapes_known(literal: &str) -> bool {
+    let mut chars = literal.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && !matches!(chars.next(), Some('n' | '"' | '\'' | '\\')) {
+            return false;
+        }
+    }
+    true
+}
+
+/// True when the whole text is a number Fabellum lexes: an optional `-`,
+/// digits with `_` separators, an optional fraction and `e`/`E` exponent,
+/// and a value in the literal's range.
+fn is_fbl_number(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let int_part = digits
+        .bytes()
+        .take_while(|b| b.is_ascii_digit() || *b == b'_')
+        .count();
+    if int_part == 0 {
+        return false;
+    }
+    let mut rest = &digits[int_part..];
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let frac_part = fraction
+            .bytes()
+            .take_while(|b| b.is_ascii_digit() || *b == b'_')
+            .count();
+        if frac_part == 0 {
+            return false;
+        }
+        rest = &fraction[frac_part..];
+    }
+    if let Some(after_e) = rest.strip_prefix(['e', 'E']) {
+        let after_sign = after_e.strip_prefix(['+', '-']).unwrap_or(after_e);
+        let exp_part = after_sign.bytes().take_while(u8::is_ascii_digit).count();
+        if exp_part == 0 {
+            return false;
+        }
+        rest = &after_sign[exp_part..];
+    }
+    if !rest.is_empty() {
+        return false;
+    }
+    // `_` is a separator, not a digit: parse like the Fabellum lexer does.
+    let cleaned: String = digits.chars().filter(|&c| c != '_').collect();
+    if cleaned.contains(['.', 'e', 'E']) {
+        cleaned.parse::<f64>().is_ok_and(f64::is_finite)
+    } else {
+        cleaned.parse::<i64>().is_ok()
+    }
+}
+
 /// Scans one line of text in a single pass and returns the net balance of
 /// all three delimiter kinds — `()`, `[]`, `{}` — plus whether the line ends
 /// inside a string literal. Each open delimiter adds one to the balance, each
@@ -206,9 +308,56 @@ fn unwrap_wrapper(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        delim_balance, is_character_call, is_definition_name, quote_open, split_image_assign,
-        strip_translation_wrapper,
+        delim_balance, is_character_call, is_definition_name, map_literal_value, quote_open,
+        split_image_assign, strip_priority, strip_translation_wrapper,
     };
+
+    #[test]
+    fn priorities_are_dropped_from_the_front_of_a_tail() {
+        assert_eq!(strip_priority("-2 x = 1"), "x = 1");
+        assert_eq!(strip_priority("100 x = 1"), "x = 1");
+        assert_eq!(strip_priority("x = 1"), "x = 1");
+        assert_eq!(strip_priority("-2x = 1"), "-2x = 1");
+        assert_eq!(strip_priority("-"), "-");
+    }
+
+    #[test]
+    fn literal_values_map_to_themselves_and_booleans_lower_case() {
+        assert_eq!(map_literal_value("42").as_deref(), Some("42"));
+        assert_eq!(map_literal_value("-3.5").as_deref(), Some("-3.5"));
+        assert_eq!(map_literal_value("1e5").as_deref(), Some("1e5"));
+        assert_eq!(map_literal_value("1_000").as_deref(), Some("1_000"));
+        assert_eq!(map_literal_value("\"a\"").as_deref(), Some("\"a\""));
+        assert_eq!(map_literal_value("'a'").as_deref(), Some("'a'"));
+        assert_eq!(map_literal_value("True").as_deref(), Some("true"));
+        assert_eq!(map_literal_value("False").as_deref(), Some("false"));
+    }
+
+    #[test]
+    fn values_a_let_cannot_carry_do_not_map() {
+        assert_eq!(map_literal_value("[1, 2]"), None);
+        assert_eq!(map_literal_value("{\"a\": 1}"), None);
+        assert_eq!(map_literal_value("fn(1)"), None);
+        assert_eq!(map_literal_value("None"), None);
+        assert_eq!(map_literal_value("other"), None);
+        assert_eq!(map_literal_value(".5"), None);
+        assert_eq!(map_literal_value("0x10"), None);
+        assert_eq!(map_literal_value("1."), None);
+        assert_eq!(map_literal_value("1e"), None);
+        assert_eq!(map_literal_value("+5"), None);
+        assert_eq!(map_literal_value("99999999999999999999"), None);
+    }
+
+    #[test]
+    fn only_the_escapes_fbl_decodes_pass_the_string_check() {
+        assert_eq!(map_literal_value("\"a\\nb\"").as_deref(), Some("\"a\\nb\""));
+        assert_eq!(
+            map_literal_value("\"a\\\"b\\\\c\\'d\"").as_deref(),
+            Some("\"a\\\"b\\\\c\\'d\"")
+        );
+        assert_eq!(map_literal_value("\"tab\\there\""), None);
+        assert_eq!(map_literal_value("\"uni\\u0436\""), None);
+    }
 
     #[test]
     fn definition_names_are_plain_identifiers() {

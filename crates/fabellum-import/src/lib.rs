@@ -897,6 +897,74 @@ label start:
     }
 
     #[test]
+    fn a_define_with_a_non_literal_value_is_skipped_with_a_warning() {
+        let source = "\
+define items = [1, 2, 3]
+define called = some_fn(1, 2)
+define nothing = None
+label start:
+    narrator \"done\"
+";
+        let result = imported(source);
+        // A value Fabellum cannot put in a `let` is skipped with a warning:
+        // emitting `let items = [1, 2, 3]` verbatim would not compile.
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert_eq!(result.warnings.len(), 3, "{:?}", result.warnings);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .all(|w| w.message.contains("literal")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn python_booleans_map_to_fbl_literals() {
+        let result = imported("define yes = True\ndefine no = False\n");
+        assert_eq!(result.script, "let yes = true\nlet no = false\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn an_init_priority_is_dropped_from_defines_and_defaults() {
+        let result = imported("define -2 text_size = 24\ndefault -1 quick_menu = True\n");
+        assert_eq!(result.script, "let text_size = 24\nlet quick_menu = true\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_string_with_an_escape_fbl_does_not_know_is_skipped() {
+        let result =
+            imported("define greeting = \"tab\\there\"\nlabel start:\n    narrator \"done\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("literal"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn known_string_escapes_pass_through() {
+        let result = imported("define s = \"a\\nb\"\nlabel start:\n    narrator \"done\"\n");
+        assert_eq!(
+            result.script,
+            "let s = \"a\\nb\"\nlabel start:\n    narrator \"done\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn number_literals_pass_through_and_odd_ones_are_skipped() {
+        let result = imported("define big = 1_000\ndefine frac = 1.5e3\ndefine odd = .5\n");
+        assert_eq!(result.script, "let big = 1_000\nlet frac = 1.5e3\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    }
+
+    #[test]
     fn a_multiline_default_expression_is_skipped_with_a_warning() {
         let result =
             imported("default scores = {\n    \"a\": (0, 0)\n}\nlabel start:\n    \"done\"\n");

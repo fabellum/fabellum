@@ -6,21 +6,25 @@
 
 use crate::scan::Line;
 use crate::text::{
-    delim_balance, find_string_span, is_character_call, is_label_name, simple_assign,
-    split_image_assign, strip_translation_wrapper,
+    delim_balance, find_string_span, is_character_call, is_label_name, map_literal_value,
+    simple_assign, split_image_assign, strip_priority, strip_translation_wrapper,
 };
 
 use super::Mapper;
 
 impl Mapper {
     /// `default x = expr` and `define NAME = expr` introduce game-wide
-    /// variables — the counterpart is a top-level `let` (spec §8). Ren'Py
-    /// translation wrappers (`_(…)`, `_p(…)`) around the value are dropped
-    /// with a warning: Fabellum Script has no translation wrapper. A
-    /// `define` of a `Character(...)` is a character definition; character
-    /// names are implicit in Fabellum, so it is skipped with a warning. A
-    /// value that spans several lines (a dict/list comprehension, …) is
-    /// skipped whole: multi-line expressions are not in Fabellum Script.
+    /// variables — the counterpart is a top-level `let` (spec §8). A Ren'Py
+    /// init priority (`define -2 …`) is dropped: Fabellum Script has no init
+    /// priorities. Ren'Py translation wrappers (`_(…)`, `_p(…)`) around the
+    /// value are dropped with a warning: Fabellum Script has no translation
+    /// wrapper. A `define` of a `Character(...)` is a character definition;
+    /// character names are implicit in Fabellum, so it is skipped with a
+    /// warning. Only literal values map — a list, dict, call, `None`, or
+    /// variable reference is skipped with a warning rather than emitted
+    /// verbatim, because Fabellum Script has no such `let` value. A value
+    /// that spans several lines (a dict/list comprehension, …) is skipped
+    /// whole: multi-line expressions are not in Fabellum Script.
     pub(super) fn default_define(&mut self, line: &Line, keyword: &str, tail: &str) {
         let balance = delim_balance(&line.text);
         if balance > 0 {
@@ -31,7 +35,7 @@ impl Mapper {
             self.skip_delims = Some(balance);
             return;
         }
-        let Some((name, rhs)) = simple_assign(tail) else {
+        let Some((name, rhs)) = simple_assign(strip_priority(tail)) else {
             self.warn(
                 line,
                 &format!("`{keyword}` skipped; only simple `name = value` forms map to `let`"),
@@ -52,8 +56,17 @@ impl Mapper {
             );
             return;
         }
+        let Some(value) = map_literal_value(&rhs) else {
+            self.warn(
+                line,
+                &format!(
+                    "`{keyword}` skipped; only literal values (numbers, strings, true/false) map to `let`"
+                ),
+            );
+            return;
+        };
         self.declared.insert(name.clone());
-        self.emit(line, &format!("let {name} = {rhs}"));
+        self.emit(line, &format!("let {name} = {value}"));
     }
 
     /// `image NAME [words...] = "path"` — an image definition. The `bg`/`cg`
