@@ -24,6 +24,8 @@ pub struct Game<R> {
     sprites: Vec<(String, Option<String>)>,
     journal: Journal,
     pre_rollback_sprites: Vec<(String, Option<String>)>,
+    main_menu: bool,
+    main_menu_choice: Option<usize>,
     renderer: R,
 }
 
@@ -56,6 +58,8 @@ impl<R: Renderer> Game<R> {
             sprites: Vec::new(),
             journal: Journal::new(),
             pre_rollback_sprites: Vec::new(),
+            main_menu: false,
+            main_menu_choice: None,
             renderer,
         }
     }
@@ -161,6 +165,7 @@ impl<R: Renderer> Game<R> {
     /// in-game mode (Esc opens the overlay). Unlike the overlay wait this
     /// never suspends, so a rewind replay applies it like any other state.
     pub fn set_main_menu(&mut self, on: bool) {
+        self.main_menu = on;
         self.renderer.set_main_menu(on);
     }
 
@@ -231,11 +236,25 @@ impl<R: Renderer> Game<R> {
     /// Presents the menu and returns the player's choice index; prompts are
     /// translated through the active table. A rewind replay answers a menu
     /// with the choice it originally recorded, so replay lands on its target.
+    ///
+    /// The main menu is the exception: it is not story text, so its choice is
+    /// remembered but never journaled. A rewind replay passes the main menu
+    /// silently, returning the original choice — a rollback can never land on
+    /// (or re-ask) the title screen.
     pub async fn menu(&mut self, prompts: &[&str]) -> usize {
         let translated: Vec<String> = prompts
             .iter()
             .map(|prompt| self.translate(prompt))
             .collect();
+        if self.main_menu {
+            if self.replaying() {
+                return self.main_menu_choice.unwrap_or(0);
+            }
+            let refs: Vec<&str> = translated.iter().map(String::as_str).collect();
+            let chosen = self.renderer.choose(&refs).await;
+            self.main_menu_choice = Some(chosen);
+            return chosen;
+        }
         let joined = translated.join(" / ");
         if !self.announce(JournalEntry::menu(&joined)).await {
             return self.journal.recorded_choice().unwrap_or(0);
@@ -1625,6 +1644,62 @@ mod tests {
             game.snapshot().sprites,
             vec![("mei".to_string(), None)],
             "the sprite returns once the story reaches it again"
+        );
+    }
+
+    #[test]
+    fn the_main_menu_stays_out_of_the_rollback_journal() {
+        // Bug: the main menu's menu statement was journaled as entry 0, so a
+        // rollback to entry 0 rewound into the title screen. The main menu is
+        // not story text: its choice is remembered, but it never enters the
+        // journal — there is nothing to roll back to.
+        let (mut game, _events) = record(&[0]);
+        block_on(async {
+            game.set_main_menu(true);
+            game.menu(&["New Game", "Gallery", "Load Game"]).await;
+            game.set_main_menu(false);
+            game.narrator("The story begins.").await;
+        });
+        assert_eq!(
+            game.journal().len(),
+            1,
+            "only the story's own input statements are journaled"
+        );
+        assert_eq!(game.journal().entries()[0].text, "The story begins.");
+    }
+
+    #[test]
+    fn a_rewind_replay_passes_the_main_menu_silently() {
+        // During a replay the story runs past the main menu again: it must
+        // answer with the choice the player originally made — without asking
+        // again and without touching the journal.
+        let (mut game, events) = record(&[0]);
+        block_on(async {
+            game.set_main_menu(true);
+            game.menu(&["New Game", "Gallery", "Load Game"]).await;
+            game.set_main_menu(false);
+            game.narrator("The story begins.").await;
+        });
+        game.rollback_to(0);
+        events.borrow_mut().clear();
+        block_on(async {
+            game.set_main_menu(true);
+            let choice = game.menu(&["New Game", "Gallery", "Load Game"]).await;
+            assert_eq!(choice, 0, "the replay answers with the original choice");
+            game.set_main_menu(false);
+            game.narrator("The story begins.").await;
+        });
+        assert!(
+            !events
+                .borrow()
+                .iter()
+                .any(|event| matches!(event, Event::Choose(_))),
+            "the replay does not re-ask the main menu"
+        );
+        assert_eq!(
+            game.journal().len(),
+            1,
+            "the main menu stays out of the journal through the replay"
         );
     }
 }
