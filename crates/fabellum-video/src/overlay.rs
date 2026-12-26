@@ -3,25 +3,27 @@
 
 //! The save/load overlay: a pure state machine over screens and rows.
 //!
-//! The overlay has five screens — Main (Save / Load / Rollback / Resume),
+//! The overlay has six screens — Main (Save / Load / Rollback / Resume),
 //! Save (filled slots plus a new-slot cell), Load (existing slots only),
-//! Rollback (journal list), `ConfirmQuit` (the main menu's quit dialog) — and
-//! turns player input into [`Action`]s the GPU backend applies. Paginated screens — the slot grids and the rollback
-//! list — overflow into `Next >` / `< Prev` pages with a page counter.
+//! Rollback (journal list), `ConfirmQuit` (the main menu's quit dialog),
+//! Gallery (the CG tiles of the `gallery` statement) — and
+//! turns player input into [`Action`]s the GPU backend applies. Paginated screens — the slot grids, the rollback
+//! list, and the gallery — overflow into `Next >` / `< Prev` pages with a page counter.
 //! Keeping the machine pure lets the whole flow be tested without a
 //! graphics context.
 
 mod rows;
 
 use fabellum_runtime::journal::JournalEntry;
+use fabellum_runtime::render::GalleryItem;
 use fabellum_runtime::save::SlotMeta;
 
 use crate::grid::{Grid, page_capacity};
 use crate::menu::{list_capacity, row_index_at};
 use rows::RowKind;
 use rows::{
-    confirm_rows, load_rows, main_rows, next_free_slot, page_count, page_rows, rollback_rows,
-    save_rows,
+    confirm_rows, gallery_rows, load_rows, main_rows, next_free_slot, page_count, page_rows,
+    rollback_rows, save_rows,
 };
 
 pub(crate) use rows::Row;
@@ -39,6 +41,8 @@ pub(crate) enum Screen {
     Rollback,
     /// The main menu's quit dialog: Esc asks before leaving the game.
     ConfirmQuit,
+    /// The CG gallery (spec §4.12b): one tile per `cg_` image definition; paginated.
+    Gallery,
 }
 
 /// What player input produced.
@@ -56,6 +60,8 @@ pub(crate) enum Action {
     Rollback(usize),
     /// Leave the game; only the confirm-quit dialog produces it.
     Quit,
+    /// View the CG at `path` full-screen; only the gallery screen produces it.
+    View(String),
 }
 
 /// Keyboard navigation for one frame; at most one key fires per frame.
@@ -87,6 +93,8 @@ pub(crate) struct Overlay {
     screen: Screen,
     slots: Vec<SlotMeta>,
     entries: Vec<JournalEntry>,
+    /// The CG gallery entries, for the gallery screen's tiles.
+    gallery: Vec<GalleryItem>,
     /// Every row of the current screen, before pagination.
     full: Vec<Row>,
     rows: Vec<Row>,
@@ -116,6 +124,7 @@ impl Overlay {
             screen: Screen::Main,
             slots: slots.to_vec(),
             entries: entries.to_vec(),
+            gallery: Vec::new(),
             full,
             rows,
             page: 0,
@@ -141,6 +150,17 @@ impl Overlay {
         overlay
     }
 
+    /// Opens directly on the CG gallery with `items` as its tiles: the
+    /// `gallery` statement uses this, and there is no main screen behind it —
+    /// Esc closes the gallery and the story resumes.
+    #[must_use]
+    pub(crate) fn new_gallery(items: &[GalleryItem], screen_w: f32, screen_h: f32) -> Self {
+        let mut overlay = Self::new(&[], &[], screen_w, screen_h);
+        overlay.gallery = items.to_vec();
+        overlay.show(Screen::Gallery);
+        overlay
+    }
+
     /// The rows currently shown.
     #[must_use]
     pub(crate) fn rows(&self) -> &[Row] {
@@ -163,7 +183,10 @@ impl Overlay {
     /// when the screen fits on a single page.
     #[must_use]
     pub(crate) fn page_info(&self) -> Option<(usize, usize)> {
-        if !matches!(self.screen, Screen::Save | Screen::Load | Screen::Rollback) {
+        if !matches!(
+            self.screen,
+            Screen::Save | Screen::Load | Screen::Rollback | Screen::Gallery
+        ) {
             return None;
         }
         let total = page_count(self.full.len(), self.capacity);
@@ -181,7 +204,7 @@ impl Overlay {
         let count = self.rows.len();
         match self.screen {
             Screen::Main | Screen::Rollback | Screen::ConfirmQuit => self.step_list(input, count),
-            Screen::Save | Screen::Load => self.step_grid(input, count),
+            Screen::Save | Screen::Load | Screen::Gallery => self.step_grid(input, count),
         }
     }
 
@@ -261,7 +284,7 @@ impl Overlay {
 
     fn escape(&mut self) -> Action {
         match self.screen {
-            Screen::Main | Screen::ConfirmQuit => Action::Close,
+            Screen::Main | Screen::ConfirmQuit | Screen::Gallery => Action::Close,
             Screen::Save | Screen::Load | Screen::Rollback => {
                 self.show(Screen::Main);
                 Action::None
@@ -276,6 +299,7 @@ impl Overlay {
         let kind = row.kind;
         let slot = row.slot.clone();
         let entry = row.entry;
+        let thumbnail = row.thumbnail.clone();
         match kind {
             RowKind::Placeholder => Action::None,
             RowKind::PagePrev => {
@@ -294,6 +318,7 @@ impl Overlay {
                 Screen::Load => slot.map_or(Action::None, Action::Load),
                 Screen::Rollback => entry.map_or(Action::None, Action::Rollback),
                 Screen::ConfirmQuit => Action::Close,
+                Screen::Gallery => thumbnail.map_or(Action::None, Action::View),
             },
         }
     }
@@ -339,6 +364,10 @@ impl Overlay {
                 self.full = confirm_rows();
                 self.capacity = 0;
             }
+            Screen::Gallery => {
+                self.full = gallery_rows(&self.gallery);
+                self.capacity = page_capacity(self.screen_w, self.screen_h);
+            }
         }
         self.selected = None;
         self.rebuild();
@@ -352,7 +381,7 @@ impl Overlay {
 
     fn rebuild(&mut self) {
         self.rows = match self.screen {
-            Screen::Save | Screen::Load | Screen::Rollback => {
+            Screen::Save | Screen::Load | Screen::Rollback | Screen::Gallery => {
                 page_rows(&self.full, self.page, self.capacity)
             }
             Screen::Main | Screen::ConfirmQuit => self.full.clone(),
@@ -973,6 +1002,85 @@ mod tests {
             texts(overlay.rows()),
             ["Line 7.", "Line 8.", "Line 9.", "< Prev"]
         );
+    }
+
+    // --- Gallery screen (the `gallery` statement) ---
+
+    fn gallery_item(
+        title: &str,
+        path: &str,
+        unlocked: bool,
+    ) -> fabellum_runtime::render::GalleryItem {
+        fabellum_runtime::render::GalleryItem {
+            title: (*title).to_string(),
+            path: (*path).to_string(),
+            unlocked,
+        }
+    }
+
+    #[test]
+    fn the_gallery_screen_shows_every_cg_as_a_tile() {
+        let items = vec![
+            gallery_item("street", "art/street.png", true),
+            gallery_item("office", "art/office.png", false),
+        ];
+        let overlay = Overlay::new_gallery(&items, 960.0, 600.0);
+        assert_eq!(overlay.screen(), Screen::Gallery);
+        assert_eq!(texts(overlay.rows()), ["street", "office"]);
+        let rows = overlay.rows();
+        // Unlocked tiles carry their artwork; locked ones show nothing.
+        assert_eq!(rows[0].thumbnail.as_deref(), Some("art/street.png"));
+        assert_eq!(rows[1].thumbnail, None);
+    }
+
+    #[test]
+    fn clicking_an_unlocked_tile_views_the_cg() {
+        let items = vec![gallery_item("street", "art/street.png", true)];
+        let mut overlay = Overlay::new_gallery(&items, 960.0, 600.0);
+        // The single cell centers at (380, 235)–(580, 365).
+        assert_eq!(
+            overlay.step(&click_xy(480.0, 300.0)),
+            Action::View("art/street.png".to_string())
+        );
+    }
+
+    #[test]
+    fn clicking_a_locked_tile_is_inert() {
+        let items = vec![gallery_item("street", "art/street.png", false)];
+        let mut overlay = Overlay::new_gallery(&items, 960.0, 600.0);
+        assert_eq!(overlay.step(&click_xy(480.0, 300.0)), Action::None);
+    }
+
+    #[test]
+    fn esc_from_the_gallery_closes_it() {
+        let items = vec![gallery_item("street", "art/street.png", true)];
+        let mut overlay = Overlay::new_gallery(&items, 960.0, 600.0);
+        assert_eq!(overlay.step(&esc()), Action::Close);
+    }
+
+    #[test]
+    fn an_empty_gallery_offers_a_placeholder_row() {
+        let mut overlay = Overlay::new_gallery(&[], 960.0, 600.0);
+        assert_eq!(overlay.rows().len(), 1);
+        assert_eq!(overlay.rows()[0].text, "No artwork yet");
+        // The single placeholder cell centers at (380, 235)–(580, 365);
+        // clicking it is inert.
+        assert_eq!(overlay.step(&click_xy(480.0, 300.0)), Action::None);
+    }
+
+    #[test]
+    fn the_gallery_pages_when_tiles_overflow() {
+        let items: Vec<_> = (0..13)
+            .map(|index| gallery_item(&format!("cg {index}"), &format!("art/{index}.png"), true))
+            .collect();
+        let mut overlay = Overlay::new_gallery(&items, 960.0, 600.0);
+        // Thirteen tiles span two pages once the nav cells reserve theirs.
+        assert_eq!(overlay.page_info(), Some((1, 2)));
+        assert_eq!(texts(overlay.rows()).len(), 11);
+        // The Next cell sits where the slot grids put it: (588, 446).
+        assert_eq!(overlay.step(&click_xy(588.0, 446.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((2, 2)));
+        assert_eq!(texts(overlay.rows()), ["cg 10", "cg 11", "cg 12", "< Prev"]);
     }
 
     #[test]

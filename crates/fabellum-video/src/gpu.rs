@@ -5,7 +5,7 @@
 //! through macroquad, driving the story frame by frame.
 
 use fabellum_runtime::journal::JournalEntry;
-use fabellum_runtime::render::{Renderer, Style, Transform};
+use fabellum_runtime::render::{GalleryItem, Renderer, Style, Transform};
 use macroquad::audio::play_sound_once;
 use macroquad::color::Color;
 use macroquad::color::colors::BLACK;
@@ -21,6 +21,7 @@ use crate::transition::{Transition, TransitionState, play_transition, resolve_tr
 use std::future::Future;
 
 mod draw;
+mod gallery;
 mod smoke;
 mod wait;
 
@@ -51,6 +52,8 @@ pub struct Gpu {
     save_request: Option<String>,
     load_request: Option<String>,
     rollback_request: Option<usize>,
+    /// The CG queued for full-screen viewing; the gallery wait picks it up.
+    view_request: Option<String>,
     /// Main-menu mode (`main_menu on`): Esc asks before quitting instead of
     /// opening the in-game overlay.
     main_menu: bool,
@@ -63,6 +66,8 @@ pub struct Gpu {
     smoke_save_at: Option<String>,
     smoke_rollback: Option<usize>,
     smoke_quit: Option<String>,
+    /// Gallery tile index `FBL_SMOKE_GALLERY` clicks automatically.
+    smoke_gallery: Option<usize>,
     transition: Option<TransitionState>,
     frames: u64,
     autoclose: bool,
@@ -96,6 +101,7 @@ impl Gpu {
             save_request: None,
             load_request: None,
             rollback_request: None,
+            view_request: None,
             main_menu: false,
             quit_request: false,
             journal: Vec::new(),
@@ -114,6 +120,9 @@ impl Gpu {
             smoke_quit: std::env::var("FBL_SMOKE_QUIT")
                 .ok()
                 .filter(|value| !value.is_empty()),
+            smoke_gallery: std::env::var("FBL_SMOKE_GALLERY")
+                .ok()
+                .and_then(|value| value.parse().ok()),
             transition: None,
             frames: 0,
             autoclose,
@@ -277,6 +286,12 @@ impl Renderer for Gpu {
         // The `overlay` statement (spec §4.12): the save/load overlay opens
         // on its own and the story waits until the player is done with it.
         self.wait_overlay().await;
+    }
+
+    async fn gallery(&mut self, items: &[GalleryItem]) {
+        // The `gallery` statement (spec §4.12b): the CG tiles open on their
+        // own and the story waits until the player is done with them.
+        self.wait_gallery(items).await;
     }
 
     fn set_main_menu(&mut self, on: bool) {

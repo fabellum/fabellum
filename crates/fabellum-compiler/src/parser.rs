@@ -152,6 +152,7 @@ impl Parser<'_> {
             Some(Token::Return) => self.parse_return(),
             Some(Token::Pause) => self.parse_pause(),
             Some(Token::Overlay) => self.parse_overlay(),
+            Some(Token::Gallery) => self.parse_gallery(),
             Some(Token::MainMenu) => self.parse_main_menu(),
             Some(Token::While) => self.parse_while(),
             Some(Token::Break) => self.parse_break(),
@@ -378,6 +379,14 @@ impl Parser<'_> {
         Ok(Statement::Overlay)
     }
 
+    /// Parses the bare `gallery` statement (spec §4.12b): it takes no
+    /// arguments, so anything but a statement end is an error.
+    fn parse_gallery(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        self.end_statement()?;
+        Ok(Statement::Gallery)
+    }
+
     /// Parses `main_menu on` and `main_menu off` — the switch between
     /// main-menu mode and in-game mode.
     fn parse_main_menu(&mut self) -> Result<Statement, ParseError> {
@@ -562,6 +571,24 @@ mod tests {
     #[test]
     fn rejects_arguments_after_overlay() {
         assert!(error("label start:\n    overlay load").contains("expected end of statement"));
+    }
+
+    #[test]
+    fn parses_gallery_statement() {
+        // `gallery` opens the CG gallery and waits until the player is done
+        // with it (spec §4.12b).
+        assert_eq!(
+            ast("label start:\n    gallery"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Gallery],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_arguments_after_gallery() {
+        assert!(error("label start:\n    gallery all").contains("expected end of statement"));
     }
 
     #[test]

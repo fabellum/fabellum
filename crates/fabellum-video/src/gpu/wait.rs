@@ -16,7 +16,7 @@ use crate::overlay::{Action, Input, Nav, Overlay, Screen};
 use super::Gpu;
 
 /// Longest a smoke-mode wait draws before the run gives up with exit code 1.
-const SMOKE_FRAME_CAP: u64 = 600;
+pub(super) const SMOKE_FRAME_CAP: u64 = 600;
 
 const NUMBER_CODES: [KeyCode; 9] = [
     KeyCode::Key1,
@@ -237,7 +237,7 @@ impl Gpu {
 
     /// Starts background loads for every open-overlay thumbnail so grid cells
     /// show their art as soon as it finishes loading.
-    fn preload_overlay_thumbnails(&mut self) {
+    pub(super) fn preload_overlay_thumbnails(&mut self) {
         let Some(overlay) = &self.overlay else {
             return;
         };
@@ -270,7 +270,7 @@ impl Gpu {
     /// Ends the run once a quit was requested — the confirm-quit dialog's
     /// Yes row, or `FBL_SMOKE_QUIT` in main-menu mode. Every wait loop calls
     /// this before processing input.
-    fn exit_if_quitting(&self) {
+    pub(super) fn exit_if_quitting(&self) {
         if self.quit_request {
             eprintln!("fabellum: quit");
             std::process::exit(0);
@@ -346,6 +346,13 @@ impl Gpu {
             Action::Quit => {
                 self.overlay = None;
                 self.quit_request = true;
+                false
+            }
+            Action::View(path) => {
+                // The tiles step aside; the gallery wait's loop top picks the
+                // CG up and views it full-screen.
+                self.overlay = None;
+                self.view_request = Some(path);
                 false
             }
         }

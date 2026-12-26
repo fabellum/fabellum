@@ -49,6 +49,19 @@ pub struct Style {
     pub yalign: Option<f32>,
 }
 
+/// One entry of the CG gallery (spec §4.12b): a `cg_`-prefixed image
+/// definition, its title (the name without the prefix), and whether the
+/// achievement store has unlocked it yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GalleryItem {
+    /// The tile's caption: the image name without its `cg_` prefix.
+    pub title: String,
+    /// The image's asset path, viewed full-screen once unlocked.
+    pub path: String,
+    /// Whether the achievement store holds the image's name.
+    pub unlocked: bool,
+}
+
 /// Receives everything the story shows; implemented by the terminal renderer,
 /// the graphics renderer (`fabellum-video`), and test or embedding recorders.
 ///
@@ -113,6 +126,12 @@ pub trait Renderer {
     /// requests a load or rollback (spec §4.12); renderers without an overlay
     /// complete immediately (default).
     fn overlay(&mut self) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
+    /// Opens the CG gallery for `items` and waits until the player is done
+    /// with it (spec §4.12b); renderers without a gallery complete immediately
+    /// (default).
+    fn gallery(&mut self, _items: &[GalleryItem]) -> impl Future<Output = ()> {
         std::future::ready(())
     }
     /// Switches renderer mode: `true` is main-menu mode (Esc asks before
@@ -314,6 +333,24 @@ impl Renderer for TerminalRenderer {
     }
     fn take_load_request(&mut self) -> Option<String> {
         self.pending_load.take()
+    }
+    /// The terminal gallery is a text list (spec §4.12b): one line per CG,
+    /// locked entries marked. There is no picture to view in a terminal, so
+    /// the wait completes at once — a ready future, not an `async fn`: there
+    /// is nothing to suspend on.
+    fn gallery(&mut self, items: &[GalleryItem]) -> impl Future<Output = ()> {
+        if items.is_empty() {
+            println!("[gallery: nothing to see yet]");
+            return std::future::ready(());
+        }
+        for item in items {
+            if item.unlocked {
+                println!("[gallery: {}]", item.title);
+            } else {
+                println!("[gallery: {} — locked]", item.title);
+            }
+        }
+        std::future::ready(())
     }
     async fn play_music(&mut self, track: &str) {
         println!("[music: {track}]");

@@ -38,7 +38,9 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
         | Statement::Jump { .. }
         | Statement::PreloadScene { .. }
         | Statement::PreloadCharacter { .. }
-        | Statement::MainMenu { .. } => Usage {
+        | Statement::MainMenu { .. }
+        // The gallery wait offers no load path, so no overlay check follows.
+        | Statement::Gallery => Usage {
             game: true,
             story: false,
         },

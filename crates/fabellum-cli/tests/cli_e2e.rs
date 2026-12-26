@@ -433,11 +433,10 @@ fn demo_example_showcases_menu_gallery_and_saves() {
     let binary = scratch
         .path()
         .join("demo/.fabellum/build/target/debug/demo");
-    // Gallery while everything is locked → back → new game → hand the file
-    // over → good ending → main menu → gallery with the street unlocked (the
-    // empty line advances the `pause` that lets the player look at the CG) →
-    // back → load game through the `overlay` statement → auto slot → resumes
-    // at the checkpoint (picture and music included) → main menu.
+    // Gallery while everything is locked → new game → hand the file over →
+    // good ending → main menu → gallery with every CG unlocked → load game
+    // through the `overlay` statement → auto slot → resumes at the checkpoint
+    // (picture and music included) → main menu.
     let mut child = Command::new(&binary)
         .current_dir(scratch.path().join("demo"))
         .stdin(Stdio::piped())
@@ -451,7 +450,7 @@ fn demo_example_showcases_menu_gallery_and_saves() {
             .stdin
             .as_mut()
             .expect("piped stdin")
-            .write_all(b"2\n1\n4\n1\n1\n1\n2\n1\n\n4\n3\n2\n1\n")
+            .write_all(b"2\n1\n1\n1\n2\n3\n2\n")
             .expect("write choices");
     }
     let out = child.wait_with_output().expect("game output");
@@ -462,23 +461,29 @@ fn demo_example_showcases_menu_gallery_and_saves() {
     // The `overlay` statement offers the real slots: back out or load one.
     assert!(played.contains("1. Back"), "{played}");
     assert!(played.contains("2. Load slot auto"), "{played}");
-    // First gallery visit: the scene is still locked.
-    assert!(
-        played.contains("You have not seen this scene yet."),
-        "{played}"
-    );
-    // The gallery shows pictures only — no captions for seen scenes, and no
-    // header line lingering over the viewed CG.
-    assert!(!played.contains("Seen:"), "{played}");
-    assert!(
-        !played.contains("Gallery — the scenes you have seen."),
-        "{played}"
-    );
-    // After playing it: the gallery shows the unlocked street (the opening
-    // shows it once too, hence the count).
+    // First gallery visit: every CG is still locked. The story unlocks them
+    // along the way, so the second visit lists them all unlocked.
+    for title in ["street", "office", "rooftop"] {
+        assert_eq!(
+            played
+                .matches(format!("[gallery: {title} — locked]").as_str())
+                .count(),
+            1,
+            "{played}"
+        );
+        assert_eq!(
+            played
+                .matches(format!("[gallery: {title}]").as_str())
+                .count(),
+            1,
+            "{played}"
+        );
+    }
+    // The story plays the street scene exactly once: the gallery lists tiles
+    // now, it no longer replays scenes.
     assert_eq!(
         played.matches("[scene: street at night with fade]").count(),
-        2,
+        1,
         "{played}"
     );
     // The good ending plays, then the load resumes from the checkpoint.
@@ -1202,6 +1207,85 @@ fn the_overlay_statement_opens_the_save_overlay() {
     assert!(
         !narrated.contains("Not reached."),
         "the story played past the overlay: {narrated}"
+    );
+}
+
+#[test]
+fn the_gallery_statement_views_unlocked_cg_tiles() {
+    skip_without_display!();
+    // Fixed directory on purpose: the macroquad build cache under .fabellum
+    // survives across test runs so later runs stay incremental. One build,
+    // two runs: an unlocked tile (viewed full-screen), then a locked one
+    // (inert — the gallery simply closes).
+    let dir = std::env::temp_dir().join("fbl-e2e-graphics-gallery");
+    std::fs::create_dir_all(dir.join("demo")).expect("create demo dir");
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        "image cg_street = \"assets/scenes/street.png\"\n\
+         image cg_cafe = \"assets/scenes/cafe.png\"\n\
+         label start:\n    \
+         gallery\n    \
+         sound \"assets/audio/click.wav\"\n    \
+         narrator \"Done.\"\n",
+    )
+    .expect("write story");
+    write_png(
+        &dir.join("demo/assets/scenes/street.png"),
+        64,
+        64,
+        [30, 34, 66],
+    );
+    write_png(
+        &dir.join("demo/assets/scenes/cafe.png"),
+        64,
+        64,
+        [80, 60, 40],
+    );
+    write_wav(&dir.join("demo/assets/audio/click.wav"), 2_205);
+    // The achievement store unlocks the street, not the cafe: the gallery
+    // tiles follow it.
+    std::fs::write(dir.join("demo/achievements.json"), "[\"cg_street\"]")
+        .expect("write achievement store");
+    let out = run(&dir, &["build", "demo", "--graphics"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let binary = dir.join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+    // `FBL_SMOKE_GALLERY=0` clicks the first tile — the unlocked street: the
+    // CG must be viewed full-screen, and the story must carry on past the
+    // reopened-and-closed gallery.
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_GALLERY", "0")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(
+        played.contains("fabellum: viewed assets/scenes/street.png"),
+        "the unlocked tile was not viewed: {played}"
+    );
+    assert!(
+        played.contains("loaded assets/audio/click.wav"),
+        "the story did not carry on past the gallery: {played}"
+    );
+    // `FBL_SMOKE_GALLERY=1` clicks the locked cafe: inert — no viewing, the
+    // gallery just closes and the story carries on.
+    let play = Command::new(&binary)
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_GALLERY", "1")
+        .output()
+        .expect("run the game");
+    assert!(play.status.success(), "{}", stderr_text(&play));
+    let played = stderr_text(&play);
+    assert!(
+        !played.contains("fabellum: viewed"),
+        "the locked tile was viewed: {played}"
+    );
+    assert!(
+        played.contains("loaded assets/audio/click.wav"),
+        "the story did not carry on past the gallery: {played}"
     );
 }
 

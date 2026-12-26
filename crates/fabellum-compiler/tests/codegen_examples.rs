@@ -53,9 +53,11 @@ fn demo_vn_compiles_through_the_full_pipeline() {
     assert!(rust.contains("game.scene(\"street\").at(\"night\").with(\"fade\").play().await;"));
     assert!(rust.contains("game.preload_scene(\"office\", None).await;"));
     assert!(rust.contains("game.preload_character(\"mei\", Some(\"happy\")).await;"));
-    // The gallery lingers on each unlocked CG with a click `pause`, while the
-    // endings breathe with a timed `pause 2.5` (spec §4.4b).
-    assert!(rust.contains("game.pause().await;"));
+    // The CG gallery is the built-in `gallery` statement over `cg_` image
+    // definitions (spec §4.12b); the endings breathe with a timed
+    // `pause 2.5` (spec §4.4b).
+    assert!(rust.contains("game.gallery().await;"));
+    assert!(rust.contains("game.define_image(\"cg_street\", \"assets/scenes/street.png\");"));
     assert!(rust.contains("game.pause_for(2.5).await;"));
     // The load menu goes through the `overlay` statement (spec §4.12) instead
     // of a handcrafted slot list.

@@ -5,7 +5,7 @@
 //! queries read it (CQRS).
 
 use crate::journal::{Journal, JournalEntry, Utterance};
-use crate::render::{Renderer, Style, TerminalRenderer, Transform};
+use crate::render::{GalleryItem, Renderer, Style, TerminalRenderer, Transform};
 use crate::save::Checkpoint;
 
 /// Drives a transpiled story: dispatches labels, renders text, reads choices.
@@ -128,6 +128,33 @@ impl<R: Renderer> Game<R> {
             return;
         }
         self.renderer.overlay().await;
+    }
+
+    /// Opens the CG gallery and waits until the player is done with it
+    /// (spec §4.12b). The entries are every `cg_`-prefixed image definition,
+    /// gated on the achievement store; a rewind replay skips the wait like
+    /// the overlay does.
+    pub async fn gallery(&mut self) {
+        if self.replaying() {
+            return;
+        }
+        let items = self.gallery_items();
+        self.renderer.gallery(&items).await;
+    }
+
+    /// The gallery entries: every `cg_` image definition in registration
+    /// order, its title the name without the prefix, its lock state from the
+    /// achievement store.
+    fn gallery_items(&self) -> Vec<GalleryItem> {
+        self.images
+            .iter()
+            .filter(|(name, _)| name.starts_with("cg_"))
+            .map(|(name, path)| GalleryItem {
+                title: gallery_title(name),
+                path: path.clone(),
+                unlocked: crate::achievements::is_unlocked(name),
+            })
+            .collect()
     }
 
     /// Switches between main-menu mode (Esc asks before quitting) and
@@ -511,6 +538,12 @@ impl<R: Renderer> Game<R> {
     }
 }
 
+/// A gallery tile's caption: the image name without its `cg_` prefix,
+/// underscores read as spaces (`cg_street_night` → "street night").
+fn gallery_title(name: &str) -> String {
+    name.strip_prefix("cg_").unwrap_or(name).replace('_', " ")
+}
+
 /// Builder returned by [`Game::scene`]; `.play().await` commits the scene.
 pub struct SceneCall<'a, R> {
     game: &'a mut Game<R>,
@@ -549,7 +582,7 @@ mod tests {
     use super::Game;
     use crate::exec::block_on;
     use crate::journal::JournalEntry;
-    use crate::render::{Renderer, Style, Transform};
+    use crate::render::{GalleryItem, Renderer, Style, Transform};
     use crate::save::Checkpoint;
     use std::cell::RefCell;
     use std::future::Future;
@@ -561,6 +594,7 @@ mod tests {
         Say(String, String),
         Pause,
         Overlay,
+        Gallery(Vec<GalleryItem>),
         Scene {
             image: String,
             variant: Option<String>,
@@ -606,6 +640,11 @@ mod tests {
         }
         async fn overlay(&mut self) {
             self.events.borrow_mut().push(Event::Overlay);
+        }
+        async fn gallery(&mut self, items: &[GalleryItem]) {
+            self.events
+                .borrow_mut()
+                .push(Event::Gallery(items.to_vec()));
         }
         async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
             self.events.borrow_mut().push(Event::Scene {
@@ -826,6 +865,60 @@ mod tests {
         block_on(async {
             game.rollback_to(0);
             game.overlay().await;
+        });
+        assert_eq!(*events.borrow(), Vec::new());
+    }
+
+    #[test]
+    fn gallery_lists_every_cg_image_with_its_unlock_state() {
+        // The gallery shows one entry per `cg_`-prefixed image definition
+        // (spec §4.12b): the title drops the prefix and reads underscores as
+        // spaces, plain scene images never appear, and the store is empty in
+        // this directory, so every entry stays locked.
+        let (mut game, events) = record(&[]);
+        game.define_image("cg_street", "assets/scenes/street.png");
+        game.define_image("cg_street_night", "assets/scenes/street_night.png");
+        game.define_image("title", "assets/scenes/title.png");
+        block_on(async {
+            game.gallery().await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![Event::Gallery(vec![
+                GalleryItem {
+                    title: "street".to_string(),
+                    path: "assets/scenes/street.png".to_string(),
+                    unlocked: false,
+                },
+                GalleryItem {
+                    title: "street night".to_string(),
+                    path: "assets/scenes/street_night.png".to_string(),
+                    unlocked: false,
+                },
+            ])]
+        );
+    }
+
+    #[test]
+    fn gallery_without_cg_images_lists_nothing() {
+        // A story with no `cg_` definitions opens an empty gallery rather
+        // than failing (spec §4.12b).
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.gallery().await;
+        });
+        assert_eq!(*events.borrow(), vec![Event::Gallery(vec![])]);
+    }
+
+    #[test]
+    fn gallery_is_skipped_during_a_rewind_replay() {
+        // The gallery is player UI like the overlay: a rewind replay never
+        // re-opens it.
+        let (mut game, events) = record(&[]);
+        game.define_image("cg_street", "art/street.png");
+        block_on(async {
+            game.rollback_to(0);
+            game.gallery().await;
         });
         assert_eq!(*events.borrow(), Vec::new());
     }

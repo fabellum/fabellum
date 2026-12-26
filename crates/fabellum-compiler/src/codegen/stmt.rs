@@ -94,6 +94,7 @@ fn generate_statement(
         | Statement::Say { .. }
         | Statement::Pause { .. }
         | Statement::Overlay
+        | Statement::Gallery
         | Statement::PreloadScene { .. }
         | Statement::PreloadCharacter { .. } => generate_render(out, stmt, &pad, ctx)?,
         Statement::MainMenu { on } => line(out, &format!("{pad}game.set_main_menu({on});")),
@@ -107,9 +108,7 @@ fn generate_statement(
             line(out, &format!("{pad}    return;"));
             line(out, &format!("{pad}}}"));
         }
-        Statement::Return => {
-            line(out, &format!("{pad}return;"));
-        }
+        Statement::Return => line(out, &format!("{pad}return;")),
         Statement::Let { name, value, .. } => {
             line(
                 out,

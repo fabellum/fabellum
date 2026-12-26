@@ -1,14 +1,21 @@
 # examples/demo-vn/story.fbl — a complete little story for the Fabellum demo.
 #
-# Showcases the full v0.1 feature set: a main menu, a CG gallery backed by
-# unlocks, save/load (an auto-checkpoint plus the `overlay` statement, which
-# opens the real save/load overlay in graphics mode and a slot menu in the
-# terminal), scenes with transitions, character expressions, variables, menus,
-# conditionals, music and sound effects, and two endings. The checkpoint
-# carries the music track, so loading resumes the soundtrack.
+# Showcases the full v0.1 feature set: a main menu, a CG gallery (the `gallery`
+# statement over `cg_`-prefixed image definitions, gated on unlocks), save/load
+# (an auto-checkpoint plus the `overlay` statement, which opens the real
+# save/load overlay in graphics mode and a slot menu in the terminal), scenes
+# with transitions, character expressions, variables, menus, conditionals,
+# music and sound effects, and two endings. The checkpoint carries the music
+# track, so loading resumes the soundtrack.
 #
 # Run it with: fabellum run examples/demo-vn --graphics
 # Terminal mode works too: fabellum run examples/demo-vn
+
+# The CG gallery's entries (spec §4.12b): every `cg_` image definition shows
+# up as a tile, locked until the story unlocks its name.
+image cg_street = "assets/scenes/street.png"
+image cg_office = "assets/scenes/office.png"
+image cg_rooftop = "assets/scenes/rooftop.png"
 
 label start:
     # Main-menu mode: Esc asks before quitting instead of opening the
@@ -19,41 +26,18 @@ label start:
         "New Game":
             jump opening
         "Gallery":
-            jump gallery
+            jump cg_gallery
         "Load Game":
             # The overlay opens here: picking a slot loads that checkpoint
             # and jumps straight to it; backing out returns to the menu.
             overlay
             jump start
 
-label gallery:
-    jump gallery_menu
-
-label gallery_menu:
-    menu:
-        "Street at night":
-            if is_unlocked("cg_street"):
-                scene street at night with fade
-                pause
-            else:
-                narrator "You have not seen this scene yet."
-            jump gallery_menu
-        "The office":
-            if is_unlocked("cg_office"):
-                scene office with dissolve
-                pause
-            else:
-                narrator "You have not seen this scene yet."
-            jump gallery_menu
-        "Rooftop at dawn":
-            if is_unlocked("cg_rooftop"):
-                scene rooftop at dawn with fade
-                pause
-            else:
-                narrator "You have not seen this scene yet."
-            jump gallery_menu
-        "Back":
-            jump start
+label cg_gallery:
+    # The built-in gallery (spec §4.12b): the renderer shows every `cg_` image
+    # as a tile, locked ones dimmed, and views the unlocked ones full-screen.
+    gallery
+    jump start
 
 label opening:
     # The story is running: Esc opens the in-game overlay again.

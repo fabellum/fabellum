@@ -53,6 +53,9 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
         Statement::Overlay => {
             line(out, &format!("{pad}game.overlay().await;"));
         }
+        Statement::Gallery => {
+            line(out, &format!("{pad}game.gallery().await;"));
+        }
         Statement::Say { speaker, text } => {
             line(
                 out,

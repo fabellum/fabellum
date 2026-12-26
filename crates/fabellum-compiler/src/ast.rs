@@ -99,6 +99,9 @@ pub enum Statement {
     /// `overlay` — opens the save/load overlay and waits until the player
     /// closes it or requests a load or rollback (spec §4.12).
     Overlay,
+    /// `gallery` — opens the CG gallery and waits until the player is done
+    /// with it (spec §4.12b).
+    Gallery,
     /// `main_menu on` / `main_menu off` — switches between main-menu mode
     /// (Esc asks before quitting) and in-game mode (Esc opens the overlay).
     MainMenu { on: bool },

@@ -63,7 +63,7 @@ character names, and variable names follow this rule.
 Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `table`,
 `language`, `narrator`, `music`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`,
 `call`, `return`, `pause`, `while`, `break`, `continue`, `pass`, `let`, `with`, `at`, `and`, `or`, `not`,
-`true`, `false`, `null`, `save`, `load`, `preload`, `overlay`, `main_menu`.
+`true`, `false`, `null`, `save`, `load`, `preload`, `overlay`, `main_menu`, `gallery`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -508,6 +508,40 @@ like any other state. Loading a checkpoint re-runs its label from the top, so a 
 starts mid-game should re-assert `main_menu off` in the label it can be loaded into. Renderers
 without an overlay (terminal) ignore the switch.
 
+### 4.12b `gallery`
+
+The bare `gallery` statement opens the CG gallery and waits until the player is done with it.
+Its entries are the game's top-level `image cg_...` definitions (§4.3a): each shows up as a
+tile titled after its name (the `cg_` prefix dropped, underscores turned into spaces), locked
+until the story unlocks it with `unlock("cg_...")` (§5) — locked tiles are inert placeholders
+showing the title, with no artwork. Clicking an unlocked tile views the CG full-screen; a
+click on the picture steps back to the tiles, Esc on the picture or on the tiles closes the
+gallery and resumes the story. Tiles paginate when they overflow the screen.
+
+```fbl
+image cg_street = "assets/scenes/street.png"
+
+label start:
+    main_menu on
+    scene title
+    menu:
+        "Gallery":
+            jump cg_gallery
+
+label cg_gallery:
+    gallery
+    jump start
+
+label opening:
+    main_menu off
+    scene street at night with fade
+    $ unlock("cg_street")
+```
+
+Like the overlay (§4.12), the wait is skipped during a rewind replay. The terminal backend
+renders the gallery as a text list — one line per CG, locked entries marked; there is no
+picture to view in a terminal.
+
 ### 4.13 `while`
 
 `while condition:` runs an indented body until the condition becomes false. `break` leaves the
@@ -581,8 +615,8 @@ v0.1 expressions support:
 - **Function calls** to the engine API: `name(arg, ...)`, e.g. `unlock("x")`, `has_save("s1")`.
   The set of built-in functions is an extension point; v0.1 fixes the call syntax. The shipped
   built-ins are `unlock(name)` (records an achievement in `achievements.json` under the game
-  directory — the building block of CG galleries), `is_unlocked(name)`, and `has_save(slot)`
-  (§4.12).
+  directory — the building block of CG galleries, §4.12b), `is_unlocked(name)`, and
+  `has_save(slot)` (§4.12).
 
 Operator precedence (highest → lowest): `not`/`!`, then `*` `/` `%`, then `+` `-`, then
 comparisons, then `and`/`&&`, then `or`/`||`. Parentheses override.
@@ -698,9 +732,9 @@ is reported as a warning (skipped) or an error (with a line number).
 ## 9. Out of scope for v0.1
 
 Deferred to later versions: animated transform properties (tweens), fully custom windows
-(Ren'Py-style screens), `init` blocks, arbitrary code blocks,
-and a built-in gallery component
-(scripts assemble galleries from `unlock` / `is_unlocked`, as `examples/demo-vn` does).
+(Ren'Py-style screens), `init` blocks, and arbitrary code blocks.
+The CG gallery is in v0.1 (§4.12b); scripts can still assemble custom unlockables from
+`unlock` / `is_unlocked` (§5).
 Textbox styling is in v0.1 (§4.3c). The core in §4–§6 is what v0.1 guarantees.
 
 ## 10. Example

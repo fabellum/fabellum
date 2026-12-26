@@ -10,6 +10,7 @@
 //! two cells for the `Next >` / `< Prev` buttons.
 
 use fabellum_runtime::journal::{JournalEntry, JournalKind};
+use fabellum_runtime::render::GalleryItem;
 use fabellum_runtime::save::SlotMeta;
 
 use crate::grid::format_saved_at;
@@ -117,6 +118,30 @@ pub(crate) fn rollback_rows(entries: &[JournalEntry]) -> Vec<Row> {
             entry: Some(index),
             subtitle: None,
             thumbnail: None,
+        })
+        .collect()
+}
+
+/// Gallery screen: one tile per CG entry. Unlocked tiles carry their artwork
+/// path as a thumbnail; locked tiles are inert placeholders showing the title.
+#[must_use]
+pub(crate) fn gallery_rows(items: &[GalleryItem]) -> Vec<Row> {
+    if items.is_empty() {
+        return vec![placeholder("No artwork yet")];
+    }
+    items
+        .iter()
+        .map(|item| Row {
+            text: item.title.clone(),
+            kind: if item.unlocked {
+                RowKind::Item
+            } else {
+                RowKind::Placeholder
+            },
+            slot: None,
+            entry: None,
+            subtitle: None,
+            thumbnail: item.unlocked.then(|| item.path.clone()),
         })
         .collect()
 }

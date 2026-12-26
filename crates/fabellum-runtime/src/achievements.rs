@@ -7,8 +7,9 @@
 //! directory — a JSON array of strings, deduplicated — and announces the
 //! first unlock on stderr; [`is_unlocked`] gates content on the store.
 //! Transpiled code reaches them through the prelude as
-//! `$ unlock("gallery_art")` and `if is_unlocked("gallery_art"):`.
-//! Gallery screens themselves are game-side code over this store.
+//! `$ unlock("gallery_art")` and `if is_unlocked("gallery_art"):`. The
+//! built-in `gallery` statement (spec §4.12b) lists the game's `cg_` image
+//! definitions gated on this store.
 
 use std::fs;
 use std::io;

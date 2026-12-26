@@ -236,7 +236,7 @@ impl Gpu {
             Screen::Main | Screen::Rollback | Screen::ConfirmQuit => {
                 self.draw_overlay_list(overlay);
             }
-            Screen::Save | Screen::Load => self.draw_overlay_grid(overlay),
+            Screen::Save | Screen::Load | Screen::Gallery => self.draw_overlay_grid(overlay),
         }
     }
 
@@ -269,7 +269,7 @@ impl Gpu {
         }
     }
 
-    /// Save / Load screens: a centered grid of cells mirroring the state
+    /// Save / Load / Gallery screens: a centered grid of cells mirroring the state
     /// machine's [`Grid`] hit-testing, so what lights up is what activates.
     fn draw_overlay_grid(&self, overlay: &Overlay) {
         let rows = overlay.rows();
@@ -302,11 +302,12 @@ impl Gpu {
         }
     }
 
-    /// One grid cell: the thumbnail fitted into its area, the slot name and
-    /// save date in the caption band; rows without a slot (the empty-load
-    /// placeholder) render as a single centered label.
+    /// One grid cell: the thumbnail fitted into its area, the slot name (or
+    /// the CG title) and save date in the caption band; rows with neither a
+    /// slot nor a thumbnail (the empty-load placeholder, locked gallery
+    /// tiles) render as a single centered label.
     fn draw_cell(&self, row: &Row, x: f32, y: f32, w: f32, h: f32) {
-        if row.slot.is_none() {
+        if row.slot.is_none() && row.thumbnail.is_none() {
             let (ascent, descent) = metrics(MENU_TEXT_SIZE);
             let baseline = y + (h + ascent - descent) / 2.0;
             self.draw_centered(&row.text, x, w, baseline, MENU_TEXT_SIZE, WHITE);
