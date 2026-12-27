@@ -99,14 +99,10 @@ pub(super) struct Mapper {
     /// Mapped translation tables (`"original" = "translation"` pairs per
     /// language), hoisted to the top like `defines`.
     pub(super) tables: Vec<(String, Vec<(String, String)>)>,
-    /// Indentation of the open `menu` headers; a line at or below the
-    /// innermost one ends that menu, and a bare string inside an open menu
-    /// is its caption (spec §4.5).
-    pub(super) menu_indents: Vec<usize>,
-    /// Whether the innermost open menu already got its caption, stacked with
-    /// `menu_indents`: a menu carries at most one caption, like the say
-    /// menuitem, so a second bare string is dropped with a warning.
-    pub(super) menu_captions: Vec<bool>,
+    /// The open `menu:` headers, innermost last: a line at or below the
+    /// innermost one ends that menu, and bare strings around it are its
+    /// caption or choice-body narration (spec §4.5, AUD-07).
+    pub(super) menus: Vec<OpenMenu>,
     /// Text of a string literal left open at the end of a line: the next
     /// line continues it, and the pair is joined with a space and mapped
     /// as one statement.
@@ -119,6 +115,17 @@ pub(super) struct Mapper {
     /// since the last dialogue line; a dialogue line clears this to `None`,
     /// after which a standalone `with` is a visual no-op (spec §8).
     pub(super) last_display: Option<(usize, bool)>,
+}
+
+/// One open `menu:` header (AUD-07). `indent` is the level at or below which
+/// the menu ends; `caption_taken` records the menu's single caption;
+/// `child_indent` is the level its caption and choices share, fixed by the
+/// first child line — a bare string deeper than that level is narration
+/// inside a choice body, not a caption.
+pub(super) struct OpenMenu {
+    pub(super) indent: usize,
+    pub(super) caption_taken: bool,
+    pub(super) child_indent: Option<usize>,
 }
 
 impl Mapper {
@@ -191,6 +198,14 @@ impl Mapper {
             self.close_translate_block();
         }
         self.close_menus(line);
+        // The first child line of an open menu fixes the level its caption
+        // and choices share; a bare string deeper than that level is
+        // narration inside a choice body (AUD-07).
+        if let Some(top) = self.menus.last_mut()
+            && line.indent > top.indent
+        {
+            top.child_indent.get_or_insert(line.indent);
+        }
         let (keyword, tail) = split_first_word(&line.text);
         match keyword {
             "define" | "default" => self.default_define(line, keyword, tail),
@@ -251,12 +266,11 @@ impl Mapper {
     /// innermost menus close first (spec §4.5).
     fn close_menus(&mut self, line: &Line) {
         while self
-            .menu_indents
+            .menus
             .last()
-            .is_some_and(|&top| line.indent <= top)
+            .is_some_and(|top| line.indent <= top.indent)
         {
-            self.menu_indents.pop();
-            self.menu_captions.pop();
+            self.menus.pop();
         }
     }
 

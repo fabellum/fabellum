@@ -39,15 +39,28 @@ impl Mapper {
         let string = normalize_string(string);
         let after = normalize_strings(line.text[end..].trim());
         if after.is_empty() {
-            if let Some(taken) = self.menu_captions.last_mut() {
-                // A bare string inside a menu is its caption above the
-                // choices (spec §4.5); a menu carries at most one, like the
-                // say menuitem, so a second one is dropped with a warning.
-                if *taken {
+            // A bare string deeper than the innermost menu's child level
+            // sits inside a choice body: there it is narration, not the
+            // caption (AUD-07).
+            if self
+                .menus
+                .last()
+                .is_some_and(|menu| menu.child_indent.is_some_and(|child| line.indent > child))
+            {
+                self.clear_last_display();
+                self.emit(line, &format!("narrator {string}"));
+                return;
+            }
+            if let Some(menu) = self.menus.last_mut() {
+                // A bare string at the menu's child level is its caption
+                // above the choices (spec §4.5); a menu carries at most one,
+                // like the say menuitem, so a second one is dropped with a
+                // warning.
+                if menu.caption_taken {
                     self.warn(line, "extra menu caption dropped; a menu has one caption");
                     return;
                 }
-                *taken = true;
+                menu.caption_taken = true;
                 self.emit(line, &string);
                 return;
             }

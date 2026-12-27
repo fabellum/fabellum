@@ -10,6 +10,7 @@ use crate::text::{delim_balance, is_label_name, normalize_strings, quote_open};
 
 use super::Mapper;
 use super::condition;
+use super::mapper::OpenMenu;
 use super::params;
 use super::screen;
 
@@ -67,8 +68,11 @@ impl Mapper {
             self.error(line, "expected `menu:` or `menu <name>:`");
             return;
         }
-        self.menu_indents.push(line.indent);
-        self.menu_captions.push(false);
+        self.menus.push(OpenMenu {
+            indent: line.indent,
+            caption_taken: false,
+            child_indent: None,
+        });
     }
 
     pub(super) fn branch(&mut self, line: &Line, keyword: &str, tail: &str) {

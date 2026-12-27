@@ -1630,6 +1630,49 @@ label start:
     }
 
     #[test]
+    fn a_bare_string_inside_a_choice_body_is_narration() {
+        // AUD-07: a bare string deeper than the menu's child level sits in
+        // a choice body — it is narration there, not a second caption.
+        let result = imported(
+            "label start:\n    menu:\n        \"Pick one.\"\n        \"go\":\n            \"Inside the choice.\"\n            pass\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"Pick one.\"\n        \"go\":\n            narrator \"Inside the choice.\"\n            pass\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn several_bare_strings_in_one_choice_body_are_all_narration() {
+        // The learntocoderpg shape: a dialogue caption (so the menu never
+        // took a caption), then a choice body with two bare strings — both
+        // are narration, neither is a caption.
+        let result = imported(
+            "label start:\n    menu:\n        e \"How did you hear?\"\n        \"Email\":\n            \"First.\"\n            \"Second.\"\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        e \"How did you hear?\"\n        \"Email\":\n            narrator \"First.\"\n            narrator \"Second.\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_nested_menu_tells_captions_from_choice_narration() {
+        // Depth is tracked per menu: the inner caption stays a caption, and
+        // the string inside the inner choice body is narration.
+        let result = imported(
+            "label start:\n    menu:\n        \"Outer.\"\n        \"go\":\n            menu:\n                \"Inner.\"\n                \"yes\":\n                    \"Inner narration.\"\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"Outer.\"\n        \"go\":\n            menu:\n                \"Inner.\"\n                \"yes\":\n                    narrator \"Inner narration.\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn audio_extras_and_stop_sound_are_skipped() {
         let result = imported(
             "label start:\n    play music \"a.ogg\" fadein 1\n    stop sound\n    queue music \"b.ogg\"\n",
