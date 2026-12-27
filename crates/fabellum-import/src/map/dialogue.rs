@@ -41,6 +41,7 @@ impl Mapper {
                 self.warn(line, "menu caption skipped; not in Fabellum Script");
                 return;
             }
+            self.clear_last_display();
             self.emit(line, &format!("narrator {string}"));
         } else if after == ":" {
             self.emit(line, &format!("{string}:"));
@@ -52,6 +53,7 @@ impl Mapper {
             // the name is not a valid identifier.
             let speaker = &string[1..string.len() - 1]; // Remove quotes
             if is_definition_name(speaker) {
+                self.clear_last_display();
                 self.emit(line, &format!("{speaker} {after}"));
             } else {
                 self.warn(
@@ -69,6 +71,7 @@ impl Mapper {
                 self.emit(line, &format!("{string}:"));
             } else if word == "with" {
                 self.warn(line, "`with` dropped from narration");
+                self.clear_last_display();
                 self.emit(line, &format!("narrator {string}"));
             } else {
                 self.error(line, &format!("unsupported `{after}` after a string"));
@@ -131,6 +134,7 @@ impl Mapper {
         } else if !tail.is_empty() {
             self.warn(line, "`with` dropped from dialogue");
         }
+        self.clear_last_display();
         self.emit(line, &format!("{character} {string}"));
     }
 }

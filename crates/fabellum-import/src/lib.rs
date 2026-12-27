@@ -1054,47 +1054,155 @@ label start:
     }
 
     #[test]
-    fn hide_drops_transition_extras_with_a_warning() {
+    fn hide_keeps_its_inline_transition() {
         let result = imported("label start:\n    hide mei with dissolve\n");
-        assert_eq!(result.script, "label start:\n    hide mei\n");
-        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
-        assert!(
-            result.warnings[0].message.contains("dissolve"),
-            "{:?}",
-            result.warnings
-        );
+        assert_eq!(result.script, "label start:\n    hide mei with dissolve\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]
     fn hide_keeps_reporting_other_extras() {
         let result = imported("label start:\n    hide mei with dissolve behind\n");
-        assert_eq!(result.script, "label start:\n    hide mei\n");
-        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+        assert_eq!(result.script, "label start:\n    hide mei with dissolve\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
         assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.message.contains("dissolve")),
-            "{:?}",
-            result.warnings
-        );
-        assert!(
-            result.warnings.iter().any(|w| w.message.contains("extra")),
+            result.warnings[0].message.contains("extra"),
             "{:?}",
             result.warnings
         );
     }
 
     #[test]
-    fn show_with_transitions_are_dropped_with_a_warning() {
+    fn show_keeps_its_inline_transition() {
         let result = imported("label start:\n    show mei happy with dissolve\n");
-        assert_eq!(result.script, "label start:\n    show mei happy\n");
-        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
-        assert!(
-            result.warnings[0].message.contains("dissolve"),
-            "{:?}",
-            result.warnings
+        assert_eq!(
+            result.script,
+            "label start:\n    show mei happy with dissolve\n"
         );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn an_inline_transition_with_arguments_is_kept_whole() {
+        let result =
+            imported("label start:\n    show mei with Fade(0.5, 0.2, 3.0, color=\"#fff\")\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show mei with Fade(0.5, 0.2, 3.0, color=\"#fff\")\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_standalone_with_after_show_appends_to_the_show() {
+        let result = imported("label start:\n    show mei\n    with dissolve\n");
+        assert_eq!(result.script, "label start:\n    show mei with dissolve\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_standalone_with_after_scene_appends_to_the_scene() {
+        let result = imported("label start:\n    scene bg street\n    with dissolve\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    scene street with dissolve\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_standalone_with_after_hide_appends_to_the_hide() {
+        let result = imported("label start:\n    show mei\n    hide mei\n    with charaexit\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show mei\n    hide mei with charaexit\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_standalone_with_attaches_to_the_last_display() {
+        let result = imported("label start:\n    show mei\n    show kenji\n    with dissolve\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show mei\n    show kenji with dissolve\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_standalone_with_after_dialogue_is_dropped() {
+        // Ren'Py's standalone `with` after a say line is a visual no-op:
+        // the dialogue line already ended the batch of animated changes.
+        let result =
+            imported("label start:\n    scene bg street\n    mei \"Hi.\"\n    with dissolve\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    scene street\n    mei \"Hi.\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn with_none_after_a_display_is_dropped() {
+        // Ren'Py's `with None` is an instant switch: there is no transition
+        // to carry onto the display statement.
+        let result = imported("label start:\n    show mei\n    with None\n");
+        assert_eq!(result.script, "label start:\n    show mei\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_second_standalone_with_is_dropped() {
+        let result = imported("label start:\n    show mei\n    with dissolve\n    with fade\n");
+        assert_eq!(result.script, "label start:\n    show mei with dissolve\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_standalone_with_with_arguments_is_kept_whole() {
+        let result = imported("label start:\n    show mei\n    with Pause(1.5)\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show mei with Pause(1.5)\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_standalone_with_without_a_transition_is_an_error() {
+        let result = import("label start:\n    with\n");
+        assert!(result.is_err());
+        let errors = result.unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("transition"), "{errors:?}");
+    }
+
+    #[test]
+    fn a_dynamic_standalone_with_is_dropped_with_a_warning() {
+        // `with config.game_main_transition` names a transition computed at
+        // runtime; Fabellum transitions are static names, so the display
+        // change happens instantly instead. The batch was still consumed, so
+        // a later `with` stays a no-op.
+        let result = imported(
+            "label start:\n    scene black\n    with config.game_main_transition\n    with dissolve\n",
+        );
+        assert_eq!(result.script, "label start:\n    scene black\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(result.warnings[0].message.contains("dynamic"));
+    }
+
+    #[test]
+    fn a_label_between_a_display_and_its_with_keeps_the_pair() {
+        // Labels, jumps, and assignments do not end the animated batch.
+        let result = imported(
+            "label start:\n    $ trust = 0\n    show mei\n    label later:\n    with dissolve\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    let trust = 0\n    show mei with dissolve\n    label later:\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]

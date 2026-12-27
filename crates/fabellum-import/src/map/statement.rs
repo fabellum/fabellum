@@ -5,9 +5,20 @@
 //! Audio lives in `audio`; dialogue lines live in `dialogue`.
 
 use crate::scan::Line;
-use crate::text::{delim_balance, is_definition_name, is_label_name};
+use crate::text::{delim_balance, is_definition_name, is_label_name, take_transition};
 
 use super::{Mapper, POSITION_WORDS};
+
+/// Lowercases Ren'Py's capitalized `None` instant-switch transition to
+/// Fabellum's standard lowercase `none` name (spec §6); any other
+/// transition name is kept as written.
+fn standard_transition(name: &str) -> String {
+    if name == "None" {
+        "none".to_string()
+    } else {
+        name.to_string()
+    }
+}
 
 impl Mapper {
     pub(super) fn label(&mut self, line: &Line, tail: &str) {
@@ -63,28 +74,46 @@ impl Mapper {
             self.error(line, "`scene` needs an image");
             return;
         };
+        let rest: Vec<&str> = words.collect();
         let mut at = None;
         let mut with = None;
         let mut dropped = false;
-        while let Some(word) = words.next() {
-            match word {
-                "at" => at = words.next(),
-                "with" => with = words.next(),
-                _ => dropped = true,
+        let mut index = 0;
+        while index < rest.len() {
+            match rest[index] {
+                "at" => {
+                    at = rest.get(index + 1).copied();
+                    index += 2;
+                }
+                "with" => {
+                    let after = rest[index + 1..].join(" ");
+                    if let Some(captured) = take_transition(&after) {
+                        // A parameterized transition (`Dissolve(0.1, 0.2)`)
+                        // is kept as one opaque string (spec §6).
+                        with = Some(captured.to_string());
+                        index += 1 + captured.split_whitespace().count();
+                    } else {
+                        self.warn(line, "`with` dropped; unsupported transition expression");
+                        index += 1;
+                    }
+                }
+                _ => {
+                    dropped = true;
+                    index += 1;
+                }
             }
         }
         if dropped {
             self.warn(line, "extra `scene` details dropped");
         }
         let variant = at.map_or_default(|v| format!(" at {v}"));
-        // Ren'Py's instant switch is `with None` (capitalized); Fabellum's
-        // standard name is lowercase `none` and the transition parser is
-        // case-sensitive, so the name is lowercased.
-        let transition = with.map_or_default(|t| {
-            let name = if t == "None" { "none" } else { t };
-            format!(" with {name}")
-        });
-        self.emit(line, &format!("scene {image}{variant}{transition}"));
+        let has_with = with.is_some();
+        let transition = with.map_or_default(|t| format!(" with {}", standard_transition(&t)));
+        self.emit_display(
+            line,
+            &format!("scene {image}{variant}{transition}"),
+            has_with,
+        );
     }
 
     pub(super) fn show(&mut self, line: &Line, tail: &str) {
@@ -126,21 +155,19 @@ impl Mapper {
             return;
         }
         let mut rest: Vec<&str> = words.collect();
-        // A `with` clause on a sprite has no Fabellum equivalent: Script v0.1
-        // carries transitions only on `scene` (spec §4.3a/§6). The clause is
-        // removed up front and reported on its own, naming the transition,
-        // since it is a loss of presentation rather than just an unknown
-        // extra; whatever follows the clause stays a dropped extra.
+        // The `with` clause is kept: Fabellum Script carries transitions on
+        // `show` and `hide` as well (spec §4.3). A parameterized transition
+        // (`Dissolve(0.1, 0.2)`) is captured whole as one opaque string
+        // (spec §6); whatever follows the clause stays a dropped extra.
+        let mut with = None;
         if let Some(index) = rest.iter().position(|word| *word == "with") {
-            let name = rest.get(index + 1).copied();
-            rest.splice(index..index + 2, []);
-            if let Some(name) = name {
-                self.warn(
-                    line,
-                    &format!(
-                        "`with {name}` dropped; sprite transitions are not in Fabellum Script"
-                    ),
-                );
+            let after = rest[index + 1..].join(" ");
+            if let Some(captured) = take_transition(&after) {
+                with = Some(captured.to_string());
+                rest.splice(index..index + 1 + captured.split_whitespace().count(), []);
+            } else {
+                self.warn(line, "`with` dropped; unsupported transition expression");
+                rest.splice(index..=index, []);
             }
         }
         // `at` introduces the placement; everything before it is the sprite
@@ -187,7 +214,13 @@ impl Mapper {
         }
         let expr = expression.map_or_default(|e| format!(" {e}"));
         let placed = transform.map_or_default(|t| format!(" at {t}"));
-        self.emit(line, &format!("show {character}{expr}{placed}"));
+        let has_with = with.is_some();
+        let with_clause = with.map_or_default(|t| format!(" with {}", standard_transition(&t)));
+        self.emit_display(
+            line,
+            &format!("show {character}{expr}{placed}{with_clause}"),
+            has_with,
+        );
     }
 
     pub(super) fn hide(&mut self, line: &Line, tail: &str) {
@@ -204,27 +237,27 @@ impl Mapper {
             return;
         }
         let mut extras: Vec<&str> = words.collect();
-        // A `with` clause on a sprite has no Fabellum equivalent: Script v0.1
-        // carries transitions only on `scene` (spec §4.3a/§6). The clause is
-        // removed up front and reported on its own, naming the transition,
-        // since it is a loss of presentation rather than just an unknown
-        // extra; whatever follows the clause stays a dropped extra.
+        // The `with` clause is kept: Fabellum Script carries transitions on
+        // `show` and `hide` as well (spec §4.3). A parameterized transition
+        // is captured whole as one opaque string (spec §6); whatever follows
+        // the clause stays a dropped extra.
+        let mut with = None;
         if let Some(index) = extras.iter().position(|word| *word == "with") {
-            let name = extras.get(index + 1).copied();
-            extras.splice(index..index + 2, []);
-            if let Some(name) = name {
-                self.warn(
-                    line,
-                    &format!(
-                        "`with {name}` dropped; sprite transitions are not in Fabellum Script"
-                    ),
-                );
+            let after = extras[index + 1..].join(" ");
+            if let Some(captured) = take_transition(&after) {
+                with = Some(captured.to_string());
+                extras.splice(index..index + 1 + captured.split_whitespace().count(), []);
+            } else {
+                self.warn(line, "`with` dropped; unsupported transition expression");
+                extras.splice(index..=index, []);
             }
         }
         if !extras.is_empty() {
             self.warn(line, "extra `hide` details dropped");
         }
-        self.emit(line, &format!("hide {character}"));
+        let has_with = with.is_some();
+        let with_clause = with.map_or_default(|t| format!(" with {}", standard_transition(&t)));
+        self.emit_display(line, &format!("hide {character}{with_clause}"), has_with);
     }
 
     pub(super) fn menu(&mut self, line: &Line, tail: &str) {

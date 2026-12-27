@@ -21,9 +21,10 @@ mod transform;
 mod translate;
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use super::scan::Line;
-use super::text::{delim_balance, quote_open, split_first_word};
+use super::text::{delim_balance, quote_open, split_first_word, take_transition};
 use crate::Diagnostic;
 
 /// Words that introduce a position or transition, never a sprite expression.
@@ -114,6 +115,14 @@ struct Mapper {
     /// line continues it, and the pair is joined with a space and mapped
     /// as one statement.
     multiline_string: Option<String>,
+    /// The last emitted display statement (`scene`, `show`, `hide`) as an
+    /// index into `out` plus a flag saying whether it already carries a
+    /// `with` clause: a standalone `with` line carries its transition onto
+    /// this statement. Ren'Py's standalone `with` animates the visual
+    /// changes made by the display statements
+    /// since the last dialogue line; a dialogue line clears this to `None`,
+    /// after which a standalone `with` is a visual no-op (spec §8).
+    last_display: Option<(usize, bool)>,
 }
 
 impl Mapper {
@@ -207,7 +216,8 @@ impl Mapper {
             "play" => self.play(line, tail),
             "stop" => self.stop(line, tail),
             "voice" => self.voice_(line, tail),
-            "queue" | "with" | "set" | "nvl" => {
+            "with" => self.with_(line, tail),
+            "queue" | "set" | "nvl" => {
                 self.warn(
                     line,
                     &format!("`{keyword}` skipped; not in Fabellum Script"),
@@ -345,6 +355,59 @@ impl Mapper {
 
     fn emit(&mut self, line: &Line, text: &str) {
         self.out.push(format!("{}{text}", " ".repeat(line.indent)));
+    }
+
+    /// Emits a display statement (`scene`, `show`, `hide`) and records it
+    /// as the target a following standalone `with` line carries its
+    /// transition onto.
+    fn emit_display(&mut self, line: &Line, text: &str, has_with: bool) {
+        self.emit(line, text);
+        self.last_display = Some((self.out.len() - 1, has_with));
+    }
+
+    /// Clears the standalone-`with` target: a dialogue line is an
+    /// interaction point, after which Ren'Py's standalone `with` animates
+    /// nothing and is a visual no-op.
+    fn clear_last_display(&mut self) {
+        self.last_display = None;
+    }
+
+    /// Standalone `with <transition>`: Ren'Py animates the visual changes
+    /// made by the display statements since the last dialogue line.
+    /// Fabellum carries the transition on the display statement itself
+    /// (spec §4.3), so it is appended to the last display line emitted.
+    /// `with None` is an instant switch — there is nothing to carry. After
+    /// a dialogue line, or when the statement was already transitioned,
+    /// Ren'Py's `with` is a visual no-op and is dropped silently.
+    fn with_(&mut self, line: &Line, tail: &str) {
+        let tail = tail.trim();
+        if tail.is_empty() {
+            self.error(line, "`with` needs a transition");
+            return;
+        }
+        let Some(transition) = take_transition(tail) else {
+            // A dynamic transition (`with config.game_main_transition`) names
+            // a transition computed at runtime; Fabellum transitions are
+            // static names, so the display change happens instantly instead.
+            // The batch was still consumed, so a later `with` stays a no-op.
+            self.warn(line, "dynamic `with` dropped");
+            self.last_display = None;
+            return;
+        };
+        if !tail[transition.len()..].trim().is_empty() {
+            self.warn(line, "extra `with` details dropped");
+        }
+        // Ren'Py's `with None` is an instant switch: the display change
+        // already happened without a transition, so there is nothing to
+        // carry onto the display statement.
+        if transition == "None" {
+            self.last_display = None;
+            return;
+        }
+        if let Some((index, false)) = self.last_display {
+            let _ = write!(self.out[index], " with {transition}");
+            self.last_display = Some((index, true));
+        }
     }
 
     fn warn(&mut self, line: &Line, message: &str) {

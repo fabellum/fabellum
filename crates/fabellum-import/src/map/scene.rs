@@ -67,7 +67,7 @@ impl Mapper {
         };
         if props.is_empty() {
             // No supported properties found, emit scene without transform
-            self.emit(&line, &format!("scene {image}"));
+            self.emit_display(&line, &format!("scene {image}"), false);
             return;
         }
         // Generate a unique transform name based on the index
@@ -76,6 +76,6 @@ impl Mapper {
         transform_lines.extend(props);
         self.transforms.push(transform_lines.join("\n"));
         // Emit scene with the transform
-        self.emit(&line, &format!("scene {image} at {transform_name}"));
+        self.emit_display(&line, &format!("scene {image} at {transform_name}"), false);
     }
 }

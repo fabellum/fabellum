@@ -150,6 +150,77 @@ fn is_fbl_number(text: &str) -> bool {
     }
 }
 
+/// Characters a Fabellum transition parser accepts inside a parenthesised
+/// argument list: name characters, numbers, separators, grouping, quoted
+/// strings, and the `=`, `+`, `-` operators (spec §6).
+fn is_transition_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'_' | b'.' | b',' | b'(' | b')' | b' ' | b'\t' | b'"' | b'\'' | b'=' | b'+' | b'-'
+        )
+}
+
+/// Captures a Ren'Py transition expression at the start of `text`: a name
+/// (identifier), optionally followed by a balanced parenthesised argument
+/// list such as `Dissolve(0.5, color="#fff")`. The source slice is returned
+/// verbatim, so the caller emits the transition exactly as written.
+///
+/// Returns `None` when `text` does not start with an identifier, when the
+/// argument list never closes, or when it contains something Fabellum
+/// cannot lex (a subscript, a comparison, …); the caller then reports the
+/// clause instead of emitting output Fabellum would reject. Quotes are
+/// tracked, so a parenthesis inside a string literal does not end the list.
+pub(super) fn take_transition(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let first = *bytes.first()?;
+    if !first.is_ascii_alphabetic() && first != b'_' {
+        return None;
+    }
+    let mut end = 1;
+    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end += 1;
+    }
+    if bytes.get(end) != Some(&b'(') {
+        // A bare name: the transition is the identifier itself, and it must
+        // end the text or be followed by whitespace — `Foo[1]` is a dynamic
+        // transition Fabellum cannot represent.
+        if !matches!(bytes.get(end), None | Some(b' ' | b'\t')) {
+            return None;
+        }
+        return Some(&text[..end]);
+    }
+    let mut depth = 1i32;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    end += 1;
+    while end < bytes.len() {
+        let byte = bytes[end];
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' && quote.is_some() {
+            escaped = true;
+        } else if let Some(open) = quote {
+            if byte == open {
+                quote = None;
+            }
+        } else if byte == b'"' || byte == b'\'' {
+            quote = Some(byte);
+        } else if byte == b'(' {
+            depth += 1;
+        } else if byte == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(&text[..=end]);
+            }
+        } else if !is_transition_char(byte) {
+            return None;
+        }
+        end += 1;
+    }
+    None
+}
+
 /// Scans one line of text in a single pass and returns the net balance of
 /// all three delimiter kinds — `()`, `[]`, `{}` — plus whether the line ends
 /// inside a string literal. Each open delimiter adds one to the balance, each
@@ -247,7 +318,7 @@ fn unwrap_wrapper(text: &str) -> Option<&str> {
 mod tests {
     use super::{
         delim_balance, is_character_call, is_definition_name, quote_open, split_image_assign,
-        strip_translation_wrapper,
+        strip_translation_wrapper, take_transition,
     };
 
     #[test]
@@ -370,5 +441,39 @@ mod tests {
     fn an_escaped_quote_does_not_close_the_string() {
         assert!(quote_open("f(\"a\\\""));
         assert!(!quote_open("f(\"a\\\"\")"));
+    }
+
+    #[test]
+    fn transitions_are_a_name_or_a_name_with_a_parenthesised_list() {
+        assert_eq!(take_transition("dissolve"), Some("dissolve"));
+        assert_eq!(take_transition("Dissolve(0.1)"), Some("Dissolve(0.1)"));
+        assert_eq!(
+            take_transition("Fade(0.5, 0.2, 3.0, color=\"#fff\")"),
+            Some("Fade(0.5, 0.2, 3.0, color=\"#fff\")")
+        );
+        assert_eq!(take_transition("Move((1, 2), 3)"), Some("Move((1, 2), 3)"));
+    }
+
+    #[test]
+    fn a_transition_stops_at_the_first_word_after_it() {
+        assert_eq!(take_transition("dissolve behind"), Some("dissolve"));
+        assert_eq!(take_transition("Dissolve(0.1) x"), Some("Dissolve(0.1)"));
+    }
+
+    #[test]
+    fn an_unsupported_or_unterminated_transition_is_rejected() {
+        assert_eq!(take_transition("Foo[1]"), None);
+        assert_eq!(take_transition("Dissolve(0.1"), None);
+        assert_eq!(take_transition("1abc"), None);
+        assert_eq!(take_transition(""), None);
+        assert_eq!(take_transition("\"dissolve\""), None);
+    }
+
+    #[test]
+    fn a_parenthesis_inside_a_string_does_not_end_the_list() {
+        assert_eq!(
+            take_transition("Move(\"a)b\", 2)"),
+            Some("Move(\"a)b\", 2)")
+        );
     }
 }
