@@ -68,11 +68,11 @@ jobs:
       # macroquad's audio backend (quad-alsa-sys) links against ALSA, which
       # is not preinstalled on ubuntu-latest; tests need it to link the
       # binaries, the lint job does not.
-      - name: Install ALSA headers
+      - name: Install ALSA and the virtual graphics environment
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev
+          sudo apt-get install -y libasound2-dev xvfb xauth libgl1-mesa-dri libglx-mesa0
       - name: cargo test
-        # Windowed graphics e2e tests skip themselves when no display server
-        # is available (see graphics_can_launch in crates/fabellum-cli/tests).
-        run: cargo test --workspace
+        run: cargo test --workspace -- --test-threads=2
+      - name: Graphics e2e on Xvfb
+        run: scripts/test-graphics.sh

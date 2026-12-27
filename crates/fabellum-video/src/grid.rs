@@ -188,6 +188,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_visible_cell_maps_back_to_its_item_across_viewports() {
+        for (width, height) in [
+            (320.0, 480.0),
+            (960.0, 600.0),
+            (1280.0, 720.0),
+            (1920.0, 1080.0),
+        ] {
+            for count in 0..=page_capacity(width, height) {
+                let grid = Grid::new(count, width, height);
+                assert_eq!(grid.cell_rect(count), None);
+                for index in 0..count {
+                    let (x, y, w, h) = grid.cell_rect(index).unwrap();
+                    assert!(x >= 0.0 && y >= 0.0 && x + w <= width && y + h <= height);
+                    for fraction in [0.01, 0.5, 0.99] {
+                        assert_eq!(
+                            grid.index_at(x + fraction * w, y + fraction * h),
+                            Some(index),
+                            "{width}x{height}, {count} cells"
+                        );
+                    }
+                    assert_eq!(grid.index_at(x + w + 1.0, y + h / 2.0), None);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn ten_cells_form_four_columns_three_rows_centered() {
         let grid = Grid::new(10, 960.0, 600.0);
         assert_eq!(grid.cols(), 4);

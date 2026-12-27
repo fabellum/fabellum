@@ -92,9 +92,9 @@ once per checkout:
 git config core.hooksPath .githooks
 ```
 
-Note: the windowed graphics e2e tests need a display server. On headless
-machines (like CI runners) they skip themselves; everything else runs
-everywhere.
+Run `scripts/test-graphics.sh` on Linux for the graphics suite. CI runs
+it on a virtual display. See [Testing](docs/testing.md) for the fixture
+format, pixel checks and instructions for running one scenario.
 
 ## Licensing
 

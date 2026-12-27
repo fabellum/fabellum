@@ -1,0 +1,15 @@
+transform middle:
+    xalign 0.5
+    yalign 0.5
+label start:
+    scene studio
+    show front at middle zorder 4
+    show rear at middle zorder -2
+    save "both"
+    hide front
+    save "rear"
+    hide rear
+    narrator "Text on screen"
+    save "dialogue"
+    scene studio
+    save "clear"
