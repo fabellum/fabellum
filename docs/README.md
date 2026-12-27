@@ -1,4 +1,33 @@
-# Documentation
+# Документация Fabellum
 
-Engine documentation lives here. For now, the README at the repository
-root is the starting point.
+Добро пожаловать в документацию движка визуальных новелл Fabellum.
+
+## Для авторов игр
+
+### Начало работы
+- [Создайте первую VN за 15 минут](tutorial/first-story.md) — быстрый старт
+
+### Справочники
+- [Справочник по языку](reference/language.md) — все конструкции Fabellum Script
+- [Спецификация языка](../spec/fbl-0.1.md) — полная техническая документация
+
+### Рецепты
+- [Частые паттерны](cookbook/common-patterns.md) — решения типичных задач
+
+## Примеры
+
+Примеры игр находятся в директории `examples/`:
+- `examples/hello.fbl` — базовая структура
+- `examples/demo.fbl` — демонстрация всех возможностей
+
+## Ресурсы
+
+- [GitHub](https://github.com/fabellum/fabellum) — исходный код
+- [AGPL-3.0 License](../LICENSE) — лицензия
+
+## Получение помощи
+
+Если вы не нашли ответ в документации:
+1. Проверьте [спецификацию](../spec/fbl-0.1.md)
+2. Посмотрите примеры в `examples/`
+3. Изучите исходный код компилятора и runtime
