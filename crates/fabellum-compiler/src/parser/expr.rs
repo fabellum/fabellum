@@ -3,8 +3,11 @@
 
 //! Expression parsing: precedence climbing over the token stream (spec §5).
 //!
-//! Precedence, tightest first: `not`/`!` and unary `-`, `*` `/` `%`,
-//! `+` `-`, comparisons, `and`/`&&`, `or`/`||`.
+//! Precedence, tightest first: unary `-`, `*` `/` `%`, `+` `-`, comparisons,
+//! `not`/`!`, `and`/`&&`, `or`/`||`. `not` sits below comparisons and above
+//! the logical operators, exactly as in Python: `not a == b` is
+//! `not (a == b)` while `not a and b` is `(not a) and b` — imported Ren'Py
+//! expressions rely on this (CMP-01).
 
 use crate::ast::{BinOp, Expr, UnaryOp};
 use crate::lexer::Token;
@@ -62,10 +65,10 @@ impl Parser<'_> {
     }
 
     fn parse_and(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_comparison()?;
+        let mut left = self.parse_not()?;
         while matches!(self.peek(), Some(Token::And)) {
             self.bump();
-            let right = self.parse_comparison()?;
+            let right = self.parse_not()?;
             left = Expr::Binary {
                 op: BinOp::And,
                 left: Box::new(left),
@@ -73,6 +76,22 @@ impl Parser<'_> {
             };
         }
         Ok(left)
+    }
+
+    /// Parses `not expr` at its own precedence level between the logical
+    /// operators and the comparisons (Python parity, CMP-01). The operand
+    /// recurses through this level, so `not not a` stacks; everything
+    /// tighter — comparisons included — falls through to `parse_comparison`.
+    fn parse_not(&mut self) -> Result<Expr, ParseError> {
+        if !matches!(self.peek(), Some(Token::Not)) {
+            return self.parse_comparison();
+        }
+        self.bump();
+        let expr = self.parse_not()?;
+        Ok(Expr::Unary {
+            op: UnaryOp::Not,
+            expr: Box::new(expr),
+        })
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, ParseError> {
@@ -139,7 +158,6 @@ impl Parser<'_> {
 
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
         let op = match self.peek() {
-            Some(Token::Not) => UnaryOp::Not,
             Some(Token::Minus) => UnaryOp::Neg,
             _ => return self.parse_primary(),
         };

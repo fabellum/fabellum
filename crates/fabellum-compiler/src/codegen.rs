@@ -1944,6 +1944,17 @@ label end:
     }
 
     #[test]
+    fn negates_the_whole_comparison_not_just_its_left_operand() {
+        // Ren'Py/Python parity (CMP-01): `not a == b` negates the comparison
+        // as a whole; binding `not` to the left operand only would compare a
+        // truthiness test against a String (E0277 in generated code).
+        let source = generate_source(
+            "let a = \"x\"\nlet b = \"y\"\nlabel start:\n    if not a == b:\n        pass\n",
+        );
+        assert!(source.contains("!(story.a == story.b)"), "{source}");
+    }
+
+    #[test]
     fn gives_a_labeled_menu_a_plain_loop_label_for_reserved_names() {
         let source =
             generate_source("label start:\n    menu gen:\n        \"A\":\n            jump gen\n");

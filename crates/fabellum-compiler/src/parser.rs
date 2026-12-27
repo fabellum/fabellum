@@ -1604,19 +1604,89 @@ mod tests {
     }
 
     #[test]
-    fn parses_not_binds_tighter_than_comparison() {
+    fn parses_not_binds_looser_than_comparison() {
+        // Python/Ren'Py parity (CMP-01): `not a == b` is `not (a == b)` —
+        // the negation wraps the whole comparison, not just its left side.
         assert_eq!(
             ast("let x = not trust > 3"),
             vec![Statement::Let {
                 name: "x".to_owned(),
                 ty: None,
+                value: Expr::Unary {
+                    op: UnaryOp::Not,
+                    expr: Box::new(Expr::Binary {
+                        op: BinOp::Gt,
+                        left: Box::new(Expr::Var("trust".to_owned())),
+                        right: Box::new(Expr::Int(3)),
+                    }),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_not_tighter_than_and_and_or() {
+        // `not a and b` is `(not a) and b`: `not` sits between the logical
+        // operators and the comparisons, exactly as in Python.
+        assert_eq!(
+            ast("let x = not a and b"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
                 value: Expr::Binary {
-                    op: BinOp::Gt,
+                    op: BinOp::And,
                     left: Box::new(Expr::Unary {
                         op: UnaryOp::Not,
-                        expr: Box::new(Expr::Var("trust".to_owned())),
+                        expr: Box::new(Expr::Var("a".to_owned())),
                     }),
-                    right: Box::new(Expr::Int(3)),
+                    right: Box::new(Expr::Var("b".to_owned())),
+                },
+            }]
+        );
+        assert_eq!(
+            ast("let x = not a or b"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Binary {
+                    op: BinOp::Or,
+                    left: Box::new(Expr::Unary {
+                        op: UnaryOp::Not,
+                        expr: Box::new(Expr::Var("a".to_owned())),
+                    }),
+                    right: Box::new(Expr::Var("b".to_owned())),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_doubled_not_and_not_over_unary_minus() {
+        assert_eq!(
+            ast("let x = not not a"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Unary {
+                    op: UnaryOp::Not,
+                    expr: Box::new(Expr::Unary {
+                        op: UnaryOp::Not,
+                        expr: Box::new(Expr::Var("a".to_owned())),
+                    }),
+                },
+            }]
+        );
+        assert_eq!(
+            ast("let x = not -a"),
+            vec![Statement::Let {
+                name: "x".to_owned(),
+                ty: None,
+                value: Expr::Unary {
+                    op: UnaryOp::Not,
+                    expr: Box::new(Expr::Unary {
+                        op: UnaryOp::Neg,
+                        expr: Box::new(Expr::Var("a".to_owned())),
+                    }),
                 },
             }]
         );
