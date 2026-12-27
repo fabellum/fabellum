@@ -126,6 +126,9 @@ pub struct Checkpoint {
     /// order.
     #[serde(default)]
     pub sprites: Vec<(String, Option<String>)>,
+    /// Explicit sprite depths by character. Older saves use the default layer.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub zorders: std::collections::HashMap<String, i32>,
 }
 
 /// Where a loaded story picks up: the utterance to re-render and the menu
@@ -441,6 +444,7 @@ mod tests {
             music: Some("assets/audio/theme.wav".to_string()),
             scene: Some(("street".to_string(), Some("night".to_string()))),
             sprites: vec![("mei".to_string(), Some("happy".to_string()))],
+            zorders: [("mei".to_owned(), -2)].into(),
         };
         write("mid", "unit-checkpoint", &checkpoint, 2, None, |_| {}, None);
         let state = read("unit-checkpoint", |_| {}).expect("checkpoint exists");

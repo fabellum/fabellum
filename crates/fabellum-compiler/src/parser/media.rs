@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Scene, dialogue, sound, and checkpoint statements.
+
+use super::{ParseError, Parser, Statement, Token};
+use std::fmt::Write as _;
+
+impl Parser<'_> {
+    fn expect_int(&mut self) -> Result<i32, ParseError> {
+        let negative = self.peek() == Some(&Token::Minus);
+        if negative {
+            self.bump();
+        }
+        match self.bump() {
+            Some(Token::Int(value)) => {
+                let signed = if negative {
+                    -i128::from(*value)
+                } else {
+                    i128::from(*value)
+                };
+                i32::try_from(signed).map_err(|_| Self::error("integer out of range"))
+            }
+            _ => Err(Self::error("expected an integer")),
+        }
+    }
+
+    pub(super) fn parse_save(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        Ok(Statement::Save {
+            slot: self.parse_slot("save")?,
+        })
+    }
+
+    pub(super) fn parse_load(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        Ok(Statement::Load {
+            slot: self.parse_slot("load")?,
+        })
+    }
+
+    /// Consumes a slot name: a non-empty string, then the statement end.
+    fn parse_slot(&mut self, keyword: &str) -> Result<String, ParseError> {
+        let slot = match self.bump() {
+            Some(Token::Str(text)) if !text.is_empty() => text.clone(),
+            _ => {
+                return Err(Self::error(format!(
+                    "expected a slot name after `{keyword}`"
+                )));
+            }
+        };
+        self.end_statement()?;
+        Ok(slot)
+    }
+
+    /// Parses `preload scene <name> [at <variant>]` and
+    /// `preload character <name> [<expression>]` (spec §4.3d).
+    pub(super) fn parse_preload(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        match self.bump() {
+            Some(Token::Scene) => {
+                let name = self.expect_name()?;
+                let mut variant = None;
+                if self.peek() == Some(&Token::At) {
+                    self.bump();
+                    variant = Some(self.expect_ident()?);
+                }
+                self.end_statement()?;
+                Ok(Statement::PreloadScene { name, variant })
+            }
+            Some(Token::Ident(word)) if word == "character" => {
+                let name = self.expect_name()?;
+                let expression = if self.peek().is_some_and(Token::is_name) {
+                    Some(self.expect_name()?)
+                } else {
+                    None
+                };
+                self.end_statement()?;
+                Ok(Statement::PreloadCharacter { name, expression })
+            }
+            _ => Err(Self::error(
+                "expected `scene` or `character` after `preload`",
+            )),
+        }
+    }
+
+    pub(super) fn parse_scene(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let image = self.expect_name()?;
+        let mut at = None;
+        let mut with = None;
+        while matches!(self.peek(), Some(Token::At | Token::With)) {
+            let is_at = self.bump() == Some(&Token::At);
+            let name = self.parse_opaque_name()?;
+            if is_at {
+                at = Some(name);
+            } else {
+                with = Some(name);
+            }
+        }
+        self.end_statement()?;
+        Ok(Statement::Scene { image, at, with })
+    }
+
+    /// Parses a clause name: an identifier with an optional balanced
+    /// parenthesized argument list, kept as one opaque string
+    /// (`Dissolve(0.1)`, `Fullpan(15)`). Used for `with` transitions and
+    /// `at` placements; the renderer resolves the name, and parameterized
+    /// forms from Ren'Py games pass through unchanged (a transition maps
+    /// to an instant switch, spec §6; a placement shows at the default
+    /// position, spec §4.3b).
+    fn parse_opaque_name(&mut self) -> Result<String, ParseError> {
+        let mut name = self.expect_ident()?;
+        if self.peek() != Some(&Token::LParen) {
+            return Ok(name);
+        }
+        self.bump();
+        let mut args = String::from("(");
+        let mut depth = 1usize;
+        while depth > 0 {
+            match self
+                .bump()
+                .ok_or_else(|| Self::error("unterminated transition arguments"))?
+            {
+                Token::LParen => {
+                    depth += 1;
+                    args.push('(');
+                }
+                Token::RParen => {
+                    depth -= 1;
+                    if depth > 0 {
+                        args.push(')');
+                    }
+                }
+                Token::Comma => args.push_str(", "),
+                Token::Int(value) => {
+                    args.push_str(&value.to_string());
+                }
+                Token::Float(value) => {
+                    args.push_str(&value.to_string());
+                }
+                Token::Ident(word) => args.push_str(word),
+                Token::Str(text) => {
+                    let _ = write!(args, "{text:?}");
+                }
+                // Ren'Py transitions take keyword arguments (`color="#fff"`)
+                // and signed numbers (`Move(-1, 2)`); the whole argument list
+                // stays one opaque string the runtime maps to an instant
+                // switch (spec §6), so the source spelling is kept.
+                Token::Assign => args.push('='),
+                Token::Minus => args.push('-'),
+                Token::Plus => args.push('+'),
+                Token::True => args.push_str("true"),
+                Token::False => args.push_str("false"),
+                Token::Null => args.push_str("null"),
+                _ => return Err(Self::error("unsupported argument")),
+            }
+        }
+        args.push(')');
+        name.push_str(&args);
+        Ok(name)
+    }
+
+    /// Parses `image name [words...] = "path"`. The name words are joined
+    /// with spaces so the definition key matches `show`/`scene` lookup keys.
+    pub(super) fn parse_image(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let mut words = vec![self.expect_name()?];
+        while self.peek().is_some_and(Token::is_name) {
+            words.push(self.expect_name()?);
+        }
+        if self.bump() != Some(&Token::Assign) {
+            return Err(Self::error("expected `=` after the image name"));
+        }
+        let path = self.expect_str()?;
+        self.end_statement()?;
+        Ok(Statement::Image {
+            name: words.join(" "),
+            path,
+        })
+    }
+
+    pub(super) fn parse_show(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let character = self.expect_name()?;
+        let expression = if self.peek().is_some_and(Token::is_name) {
+            Some(self.expect_name()?)
+        } else {
+            None
+        };
+        let mut transform = None;
+        let mut with = None;
+        let mut zorder = None;
+        while matches!(self.peek(), Some(Token::At | Token::With | Token::Zorder)) {
+            match self.bump() {
+                Some(Token::At) => {
+                    let name = self.parse_opaque_name()?;
+                    transform = Some(name);
+                }
+                Some(Token::With) => {
+                    let name = self.parse_opaque_name()?;
+                    with = Some(name);
+                }
+                Some(Token::Zorder) => {
+                    zorder = Some(self.expect_int()?);
+                }
+                _ => unreachable!(),
+            }
+        }
+        self.end_statement()?;
+        Ok(Statement::Show {
+            character,
+            expression,
+            transform,
+            with,
+            zorder,
+        })
+    }
+
+    pub(super) fn parse_hide(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let character = self.expect_name()?;
+        let mut with = None;
+        if self.peek() == Some(&Token::With) {
+            self.bump();
+            with = Some(self.parse_opaque_name()?);
+        }
+        self.end_statement()?;
+        Ok(Statement::Hide { character, with })
+    }
+
+    pub(super) fn parse_narrator(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let text = self.expect_str()?;
+        self.end_statement()?;
+        Ok(Statement::Narrator { text })
+    }
+
+    /// `music "track"` starts looping background music; `music stop` stops it.
+    pub(super) fn parse_music(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let track = match self.bump() {
+            Some(Token::Str(track)) => Some(track.clone()),
+            Some(Token::Ident(word)) if word == "stop" => None,
+            _ => return Err(Self::error("expected a track path or `stop` after `music`")),
+        };
+        self.end_statement()?;
+        Ok(Statement::Music { track })
+    }
+
+    /// `sound "path"` plays a one-shot sound effect.
+    pub(super) fn parse_sound(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let path = self.expect_str()?;
+        self.end_statement()?;
+        Ok(Statement::Sound { path })
+    }
+
+    /// `voice "path"` plays a one-shot voice line.
+    pub(super) fn parse_voice(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let path = self.expect_str()?;
+        self.end_statement()?;
+        Ok(Statement::Voice { path })
+    }
+
+    /// `language "name"` activates the translation table `name` (spec §4.14).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] when the language name is not a string.
+    pub(super) fn parse_language(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let lang = self.expect_str()?;
+        self.end_statement()?;
+        Ok(Statement::Language { lang })
+    }
+}

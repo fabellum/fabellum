@@ -85,7 +85,7 @@ impl Gpu {
         {
             self.scene_texture = Some(texture);
         }
-        self.sprites.clear();
+        self.clear_sprites();
         self.menu.clear();
         self.hover = None;
         self.text.clear();

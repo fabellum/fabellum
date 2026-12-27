@@ -2199,3 +2199,28 @@ label road:
         assert!(!played.contains(excluded), "{played}");
     }
 }
+
+#[test]
+fn imported_sprite_depth_survives_a_costume_change_and_save() {
+    let scratch = Scratch::new("zorder-save");
+    let dir = scratch.path();
+    assert!(run(dir, &["new", "demo"]).status.success());
+    std::fs::write(
+        dir.join("story.rpy"),
+        "label start:\n    show mei zorder -2\n    show ken zorder 100\n    show mei happy\n",
+    )
+    .unwrap();
+    let imported = run(dir, &["import", "story.rpy"]);
+    assert!(imported.status.success(), "{}", stderr_text(&imported));
+    let script = std::fs::read_to_string(dir.join("story.fbl")).unwrap();
+    std::fs::write(
+        dir.join("demo/story.fbl"),
+        format!("{script}    save \"depth\"\n"),
+    )
+    .unwrap();
+    let played = run(dir, &["run", "demo"]);
+    assert!(played.status.success(), "{}", stderr_text(&played));
+    let saved = std::fs::read_to_string(dir.join("demo/saves/depth.json")).unwrap();
+    assert!(saved.contains("\"mei\": -2"), "{saved}");
+    assert!(saved.contains("\"ken\": 100"), "{saved}");
+}

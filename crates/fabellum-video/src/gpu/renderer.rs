@@ -47,13 +47,14 @@ impl Renderer for Gpu {
         expression: Option<&str>,
         transform: Option<&Transform>,
         _transition: Option<&str>,
-        _zorder: Option<i32>,
+        zorder: Option<i32>,
     ) {
         self.place_sprite(
             character,
             &character_candidates(character, expression),
             expression,
             transform,
+            zorder,
         )
         .await;
     }
@@ -70,14 +71,21 @@ impl Renderer for Gpu {
         expression: Option<&str>,
         transform: Option<&Transform>,
         _transition: Option<&str>,
-        _zorder: Option<i32>,
+        zorder: Option<i32>,
     ) {
-        self.place_sprite(character, &[path.to_string()], expression, transform)
-            .await;
+        self.place_sprite(
+            character,
+            &[path.to_string()],
+            expression,
+            transform,
+            zorder,
+        )
+        .await;
     }
 
     async fn hide(&mut self, character: &str, _transition: Option<&str>) {
         self.sprites.retain(|sprite| sprite.name != character);
+        self.paint_order = super::paint_order(&self.sprites);
         self.pump(4).await;
     }
 

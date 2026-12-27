@@ -32,6 +32,7 @@ struct Sprite {
     expression: Option<String>,
     transform: Option<Transform>,
     texture: Option<Texture2D>,
+    zorder: i32,
 }
 
 /// How the run was started: a real player at a window, or a scripted
@@ -56,6 +57,7 @@ pub struct Gpu {
     speaker: String,
     text: String,
     sprites: Vec<Sprite>,
+    paint_order: Vec<(usize, f32)>,
     menu: Vec<String>,
     /// The optional caption above the menu choices (spec §4.5); cleared with
     /// the menu whenever dialogue resumes.
@@ -117,6 +119,7 @@ impl Gpu {
             speaker: String::new(),
             text: String::new(),
             sprites: Vec::new(),
+            paint_order: Vec::new(),
             menu: Vec::new(),
             menu_caption: None,
             hover: None,
@@ -166,7 +169,7 @@ impl Gpu {
     async fn set_scene(&mut self, color: Color, paths: &[String], transition: Option<&str>) {
         self.bg = color;
         let next = self.textures.load(paths).await;
-        self.sprites.clear();
+        self.clear_sprites();
         self.menu.clear();
         self.hover = None;
         // A new scene resets the dialogue frame: the picture is shown without
@@ -186,6 +189,11 @@ impl Gpu {
         }
     }
 
+    fn clear_sprites(&mut self) {
+        self.sprites.clear();
+        self.paint_order.clear();
+    }
+
     /// Puts `character` on stage with the first loadable of `paths`.
     async fn place_sprite(
         &mut self,
@@ -193,6 +201,7 @@ impl Gpu {
         paths: &[String],
         expression: Option<&str>,
         transform: Option<&Transform>,
+        zorder: Option<i32>,
     ) {
         let texture = self.textures.load(paths).await;
         upsert_sprite(
@@ -202,10 +211,26 @@ impl Gpu {
                 expression: expression.map(str::to_string),
                 transform: transform.cloned(),
                 texture,
+                zorder: zorder.unwrap_or_default(),
             },
         );
+        self.paint_order = paint_order(&self.sprites);
         self.pump(8).await;
     }
+}
+
+/// Compute horizontal slots in show order and paint back to front. Stable
+/// sorting keeps equal depths in their original order. Only stage edits
+/// rebuild this list, so drawing a frame needs no allocation or sort.
+fn paint_order(sprites: &[Sprite]) -> Vec<(usize, f32)> {
+    let mut offset = 0.0;
+    let mut slots = Vec::with_capacity(sprites.len());
+    for index in 0..sprites.len() {
+        slots.push((index, offset));
+        offset += crate::layout::SPRITE_SLOT;
+    }
+    slots.sort_by_key(|&(index, _)| sprites[index].zorder);
+    slots
 }
 
 /// Adds `sprite` to the stage, replacing any sprite of the same character in
@@ -217,9 +242,7 @@ fn upsert_sprite(sprites: &mut Vec<Sprite>, sprite: Sprite) {
         .find(|existing| existing.name == sprite.name)
     {
         Some(existing) => {
-            existing.expression = sprite.expression;
-            existing.transform = sprite.transform;
-            existing.texture = sprite.texture;
+            *existing = sprite;
         }
         None => sprites.push(sprite),
     }
@@ -245,7 +268,30 @@ mod tests {
                 ..Transform::default()
             }),
             texture: None,
+            zorder: 0,
         }
+    }
+
+    #[test]
+    fn zorder_changes_paint_order_without_moving_layout_slots() {
+        let mut sprites = Vec::new();
+        for (name, depth) in [("mei", 5), ("ken", -2), ("rin", -2)] {
+            let mut shown = sprite(name, None, None);
+            shown.zorder = depth;
+            upsert_sprite(&mut sprites, shown);
+        }
+        let order = |sprites: &[Sprite]| {
+            super::paint_order(sprites)
+                .into_iter()
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(&sprites), [1, 2, 0]);
+        let mut shown = sprite("mei", Some("happy"), None);
+        shown.zorder = -3;
+        upsert_sprite(&mut sprites, shown);
+        assert_eq!(order(&sprites), [0, 1, 2]);
+        assert_eq!(sprites[0].name, "mei");
     }
 
     #[test]

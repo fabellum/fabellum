@@ -119,10 +119,11 @@ impl Gpu {
 
     pub(super) fn draw_sprites(&self) {
         let total: f32 = self.sprites.iter().map(|_| SPRITE_SLOT).sum();
-        let mut row_x = (screen_width() - total) / 2.0;
-        for sprite in &self.sprites {
+        let row_x = (screen_width() - total) / 2.0;
+        for &(index, offset) in &self.paint_order {
+            let sprite = &self.sprites[index];
             let placed = placement(
-                row_x,
+                row_x + offset,
                 screen_width(),
                 screen_height(),
                 sprite.transform.as_ref(),
@@ -146,7 +147,6 @@ impl Gpu {
                 let tint = Color::new(1.0, 1.0, 1.0, placed.alpha);
                 self.draw_line(&label, placed.x, placed.y - 10.0, 20.0, tint);
             }
-            row_x += SPRITE_SLOT;
         }
     }
 

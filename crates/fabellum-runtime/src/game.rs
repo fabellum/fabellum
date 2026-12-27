@@ -6,6 +6,7 @@
 
 mod checkpoint;
 mod definitions;
+mod stage;
 
 use crate::journal::{Journal, JournalEntry};
 use crate::render::{GalleryItem, Renderer, Style, TerminalRenderer, Transform};
@@ -25,6 +26,7 @@ pub struct Game<R> {
     music: Option<String>,
     scene: Option<(String, Option<String>)>,
     sprites: Vec<(String, Option<String>)>,
+    zorders: HashMap<String, i32>,
     journal: Journal,
     pre_rollback_sprites: Vec<(String, Option<String>)>,
     /// Input statements executed since the current label began, suppressed
@@ -66,6 +68,7 @@ impl<R: Renderer> Game<R> {
             music: None,
             scene: None,
             sprites: Vec::new(),
+            zorders: HashMap::new(),
             journal: Journal::new(),
             pre_rollback_sprites: Vec::new(),
             label_utterances: 0,
@@ -221,6 +224,7 @@ impl<R: Renderer> Game<R> {
 
     /// Takes `character` off stage, optionally through `transition`.
     pub async fn hide(&mut self, character: &str, transition: Option<&str>) {
+        self.zorders.remove(character);
         self.sprites.retain(|(known, _)| known != character);
         if self.replaying() {
             return;
@@ -349,49 +353,6 @@ impl<R: Renderer> Game<R> {
     #[must_use]
     pub fn music(&self) -> Option<&str> {
         self.music.as_deref()
-    }
-
-    async fn commit_scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
-        self.scene = Some((image.to_string(), variant.map(str::to_string)));
-        // A scene empties the stage (Ren'Py semantics): the sprites from the
-        // previous scene are gone. Clear the tracked set here so it stays in
-        // step with the renderer, the save snapshots, and the rollback replay
-        // — which re-runs this during a silent pass.
-        self.sprites.clear();
-        if self.replaying() {
-            return;
-        }
-        if let Some(path) = self.resolve_image(image, variant) {
-            self.renderer.scene_defined(image, &path, transition).await;
-        } else {
-            self.renderer.scene(image, variant, transition).await;
-        }
-    }
-
-    /// Puts `character` on stage through the renderer and tracks them for
-    /// checkpoints; a sprite replaces any earlier one of the same character.
-    async fn present(
-        &mut self,
-        character: &str,
-        expression: Option<&str>,
-        transform: Option<&Transform>,
-        transition: Option<&str>,
-        zorder: Option<i32>,
-    ) {
-        if !self.replaying() {
-            if let Some(path) = self.resolve_image(character, expression) {
-                self.renderer
-                    .show_defined(character, &path, expression, transform, transition, zorder)
-                    .await;
-            } else {
-                self.renderer
-                    .show(character, expression, transform, transition, zorder)
-                    .await;
-            }
-        }
-        self.sprites.retain(|(known, _)| known != character);
-        self.sprites
-            .push((character.to_string(), expression.map(str::to_string)));
     }
 }
 
@@ -1063,6 +1024,53 @@ mod tests {
     }
 
     #[test]
+    fn restoring_a_legacy_stage_rebuilds_saved_slots_and_default_depth() {
+        let (mut game, _) = record(&[]);
+        let legacy: Checkpoint =
+            serde_json::from_str(r#"{"sprites":[["mei",null],["ken",null]]}"#).unwrap();
+        block_on(async {
+            game.show("ken", None, None, None, Some(40)).await;
+            game.show("mei", None, None, None, Some(20)).await;
+            game.restore(legacy.clone()).await;
+        });
+        assert_eq!(game.snapshot(), legacy);
+    }
+
+    #[test]
+    fn rollback_restores_sprite_depth_at_the_replayed_line() {
+        let (mut game, _) = record(&[]);
+        block_on(async {
+            game.scene("street").play().await;
+            game.show("mei", None, None, None, Some(-2)).await;
+            game.narrator("first").await;
+            game.show("mei", None, None, None, Some(5)).await;
+            game.narrator("second").await;
+            game.rollback_to(0);
+            game.scene("street").play().await;
+            game.show("mei", None, None, None, Some(-2)).await;
+            game.narrator("first").await;
+            assert_eq!(game.snapshot().zorders.get("mei"), Some(&-2));
+        });
+    }
+
+    #[test]
+    fn zorder_survives_expression_changes_and_restore_until_hidden() {
+        let (mut game, _) = record(&[]);
+        block_on(async {
+            game.show("mei", None, None, None, Some(-2)).await;
+            game.show("mei", Some("happy"), None, None, None).await;
+            let saved = game.snapshot();
+            assert_eq!(saved.zorders.get("mei"), Some(&-2));
+            game.show("mei", None, None, None, Some(8)).await;
+            game.restore(saved).await;
+            assert_eq!(game.snapshot().zorders.get("mei"), Some(&-2));
+            game.hide("mei", None).await;
+            game.show("mei", None, None, None, None).await;
+            assert_eq!(game.snapshot().zorders.get("mei"), None);
+        });
+    }
+
+    #[test]
     fn snapshot_captures_the_picture_and_soundtrack() {
         let (mut game, _events) = record(&[]);
         block_on(async {
@@ -1093,6 +1101,7 @@ mod tests {
             music: Some("theme.ogg".to_string()),
             scene: Some(("office".to_string(), None)),
             sprites: vec![("mei".to_string(), Some("happy".to_string()))],
+            ..Checkpoint::default()
         };
         block_on(game.restore(checkpoint));
         assert!(

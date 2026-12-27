@@ -24,6 +24,7 @@ impl<R: Renderer> Game<R> {
             music: self.music.clone(),
             scene: self.scene.clone(),
             sprites: self.sprites.clone(),
+            zorders: self.zorders.clone(),
         }
     }
 
@@ -35,18 +36,18 @@ impl<R: Renderer> Game<R> {
         if let Some((image, variant)) = &checkpoint.scene {
             self.commit_scene(image, variant.as_deref(), None).await;
         }
-        let stage: Vec<String> = self.sprites.iter().map(|(name, _)| name.clone()).collect();
-        for name in stage {
-            if checkpoint.sprites.iter().any(|(known, _)| *known == name) {
-                continue;
-            }
-            self.sprites.retain(|(known, _)| *known != name);
-            if !self.replaying() {
+        self.zorders.clear();
+        // A save without a backdrop has no scene command to clear the
+        // old slots. Rebuild them in saved order even for returning actors.
+        let previous = std::mem::take(&mut self.sprites);
+        if !self.replaying() {
+            for (name, _) in previous {
                 self.renderer.hide(&name, None).await;
             }
         }
         for (character, expression) in &checkpoint.sprites {
-            self.present(character, expression.as_deref(), None, None, None)
+            let depth = checkpoint.zorders.get(character).copied();
+            self.present(character, expression.as_deref(), None, None, depth)
                 .await;
         }
     }
@@ -76,7 +77,8 @@ impl<R: Renderer> Game<R> {
     pub fn rollback_to(&mut self, target: usize) {
         self.journal.truncate_to(target);
         self.journal.start_replay(target);
-        self.pre_rollback_sprites = self.sprites.clone();
+        self.pre_rollback_sprites = std::mem::take(&mut self.sprites);
+        self.zorders.clear();
         self.renderer
             .update_journal(self.journal.entries(), self.journal.len());
         eprintln!("fabellum: rolled back to {target}");
@@ -211,6 +213,7 @@ impl<R: Renderer> Game<R> {
         // scene commit empties the stage, so reading the set afterwards would
         // always come up empty and drop the target's own sprites.
         let target = self.sprites.clone();
+        let depths = std::mem::take(&mut self.zorders);
         let scene = self.scene.clone();
         if let Some((image, variant)) = &scene {
             self.commit_scene(image, variant.as_deref(), None).await;
@@ -220,7 +223,8 @@ impl<R: Renderer> Game<R> {
             self.renderer.hide(character, None).await;
         }
         for (character, expression) in &target {
-            self.present(character, expression.as_deref(), None, None, None)
+            let depth = depths.get(character).copied();
+            self.present(character, expression.as_deref(), None, None, depth)
                 .await;
         }
     }

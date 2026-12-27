@@ -186,6 +186,7 @@ impl Mapper {
                 rest.splice(index..=index, []);
             }
         }
+        let depth = self.take_zorder(line, &mut rest);
         // `at` introduces the placement; everything before it is the sprite
         // expression and extra details, everything after it is the placement.
         let at = rest.iter().position(|word| *word == "at");
@@ -224,9 +225,31 @@ impl Mapper {
         let with_clause = with.map_or_default(|t| format!(" with {}", standard_transition(&t)));
         self.emit_display(
             line,
-            &format!("show {character}{expr}{placed}{with_clause}"),
+            &format!("show {character}{expr}{placed}{with_clause}{depth}"),
             has_with,
         );
+    }
+
+    /// Only a complete integer literal can be carried into the script.
+    fn take_zorder(&mut self, line: &Line, words: &mut Vec<&str>) -> String {
+        let Some(index) = words.iter().position(|word| *word == "zorder") else {
+            return String::new();
+        };
+        let end = words[index + 1..]
+            .iter()
+            .position(|word| POSITION_WORDS.contains(word) || *word == "onlayer")
+            .map_or(words.len(), |offset| index + 1 + offset);
+        let value = match &words[index + 1..end] {
+            [literal] => literal.parse::<i32>().ok(),
+            _ => None,
+        };
+        words.drain(index..end);
+        if let Some(depth) = value {
+            format!(" zorder {depth}")
+        } else {
+            self.warn(line, "`zorder` dropped; expected a signed 32-bit integer");
+            String::new()
+        }
     }
 
     /// Resolves the `at` clause starting at `index` in `rest` into a

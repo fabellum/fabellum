@@ -5,11 +5,11 @@
 
 mod block;
 mod expr;
+mod media;
 
 use crate::ast::{AssignOp, Expr, Program, Statement, Type};
 use crate::lexer::Token;
 use std::fmt;
-use std::fmt::Write as _;
 
 /// A syntax error found while parsing.
 #[derive(Debug, Clone, PartialEq)]
@@ -117,15 +117,6 @@ impl Parser<'_> {
     }
 
     /// Consumes an integer literal and returns its value.
-    fn expect_int(&mut self) -> Result<i32, ParseError> {
-        match self.bump() {
-            Some(Token::Int(value)) => {
-                i32::try_from(*value).map_err(|_| Self::error("integer out of range"))
-            }
-            _ => Err(Self::error("expected an integer")),
-        }
-    }
-
     /// Consumes the statement terminator: a newline, a block end (`Dedent`),
     /// or end of input. Only the newline is consumed; `Dedent` belongs to the
     /// enclosing block and must stay for it.
@@ -176,257 +167,6 @@ impl Parser<'_> {
             Some(Token::Ident(_)) => self.parse_ident_statement(),
             _ => Err(Self::error("expected a statement")),
         }
-    }
-
-    fn parse_save(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        Ok(Statement::Save {
-            slot: self.parse_slot("save")?,
-        })
-    }
-
-    fn parse_load(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        Ok(Statement::Load {
-            slot: self.parse_slot("load")?,
-        })
-    }
-
-    /// Consumes a slot name: a non-empty string, then the statement end.
-    fn parse_slot(&mut self, keyword: &str) -> Result<String, ParseError> {
-        let slot = match self.bump() {
-            Some(Token::Str(text)) if !text.is_empty() => text.clone(),
-            _ => {
-                return Err(Self::error(format!(
-                    "expected a slot name after `{keyword}`"
-                )));
-            }
-        };
-        self.end_statement()?;
-        Ok(slot)
-    }
-
-    /// Parses `preload scene <name> [at <variant>]` and
-    /// `preload character <name> [<expression>]` (spec §4.3d).
-    fn parse_preload(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        match self.bump() {
-            Some(Token::Scene) => {
-                let name = self.expect_name()?;
-                let mut variant = None;
-                if self.peek() == Some(&Token::At) {
-                    self.bump();
-                    variant = Some(self.expect_ident()?);
-                }
-                self.end_statement()?;
-                Ok(Statement::PreloadScene { name, variant })
-            }
-            Some(Token::Ident(word)) if word == "character" => {
-                let name = self.expect_name()?;
-                let expression = if self.peek().is_some_and(Token::is_name) {
-                    Some(self.expect_name()?)
-                } else {
-                    None
-                };
-                self.end_statement()?;
-                Ok(Statement::PreloadCharacter { name, expression })
-            }
-            _ => Err(Self::error(
-                "expected `scene` or `character` after `preload`",
-            )),
-        }
-    }
-
-    fn parse_scene(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let image = self.expect_name()?;
-        let mut at = None;
-        let mut with = None;
-        while matches!(self.peek(), Some(Token::At | Token::With)) {
-            let is_at = self.bump() == Some(&Token::At);
-            let name = self.parse_opaque_name()?;
-            if is_at {
-                at = Some(name);
-            } else {
-                with = Some(name);
-            }
-        }
-        self.end_statement()?;
-        Ok(Statement::Scene { image, at, with })
-    }
-
-    /// Parses a clause name: an identifier with an optional balanced
-    /// parenthesized argument list, kept as one opaque string
-    /// (`Dissolve(0.1)`, `Fullpan(15)`). Used for `with` transitions and
-    /// `at` placements; the renderer resolves the name, and parameterized
-    /// forms from Ren'Py games pass through unchanged (a transition maps
-    /// to an instant switch, spec §6; a placement shows at the default
-    /// position, spec §4.3b).
-    fn parse_opaque_name(&mut self) -> Result<String, ParseError> {
-        let mut name = self.expect_ident()?;
-        if self.peek() != Some(&Token::LParen) {
-            return Ok(name);
-        }
-        self.bump();
-        let mut args = String::from("(");
-        let mut depth = 1usize;
-        while depth > 0 {
-            match self
-                .bump()
-                .ok_or_else(|| Self::error("unterminated transition arguments"))?
-            {
-                Token::LParen => {
-                    depth += 1;
-                    args.push('(');
-                }
-                Token::RParen => {
-                    depth -= 1;
-                    if depth > 0 {
-                        args.push(')');
-                    }
-                }
-                Token::Comma => args.push_str(", "),
-                Token::Int(value) => {
-                    args.push_str(&value.to_string());
-                }
-                Token::Float(value) => {
-                    args.push_str(&value.to_string());
-                }
-                Token::Ident(word) => args.push_str(word),
-                Token::Str(text) => {
-                    let _ = write!(args, "{text:?}");
-                }
-                // Ren'Py transitions take keyword arguments (`color="#fff"`)
-                // and signed numbers (`Move(-1, 2)`); the whole argument list
-                // stays one opaque string the runtime maps to an instant
-                // switch (spec §6), so the source spelling is kept.
-                Token::Assign => args.push('='),
-                Token::Minus => args.push('-'),
-                Token::Plus => args.push('+'),
-                Token::True => args.push_str("true"),
-                Token::False => args.push_str("false"),
-                Token::Null => args.push_str("null"),
-                _ => return Err(Self::error("unsupported argument")),
-            }
-        }
-        args.push(')');
-        name.push_str(&args);
-        Ok(name)
-    }
-
-    /// Parses `image name [words...] = "path"`. The name words are joined
-    /// with spaces so the definition key matches `show`/`scene` lookup keys.
-    fn parse_image(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let mut words = vec![self.expect_name()?];
-        while self.peek().is_some_and(Token::is_name) {
-            words.push(self.expect_name()?);
-        }
-        if self.bump() != Some(&Token::Assign) {
-            return Err(Self::error("expected `=` after the image name"));
-        }
-        let path = self.expect_str()?;
-        self.end_statement()?;
-        Ok(Statement::Image {
-            name: words.join(" "),
-            path,
-        })
-    }
-
-    fn parse_show(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let character = self.expect_name()?;
-        let expression = if self.peek().is_some_and(Token::is_name) {
-            Some(self.expect_name()?)
-        } else {
-            None
-        };
-        let mut transform = None;
-        let mut with = None;
-        let mut zorder = None;
-        while matches!(self.peek(), Some(Token::At | Token::With | Token::Zorder)) {
-            match self.bump() {
-                Some(Token::At) => {
-                    let name = self.parse_opaque_name()?;
-                    transform = Some(name);
-                }
-                Some(Token::With) => {
-                    let name = self.parse_opaque_name()?;
-                    with = Some(name);
-                }
-                Some(Token::Zorder) => {
-                    zorder = Some(self.expect_int()?);
-                }
-                _ => unreachable!(),
-            }
-        }
-        self.end_statement()?;
-        Ok(Statement::Show {
-            character,
-            expression,
-            transform,
-            with,
-            zorder,
-        })
-    }
-
-    fn parse_hide(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let character = self.expect_name()?;
-        let mut with = None;
-        if self.peek() == Some(&Token::With) {
-            self.bump();
-            with = Some(self.parse_opaque_name()?);
-        }
-        self.end_statement()?;
-        Ok(Statement::Hide { character, with })
-    }
-
-    fn parse_narrator(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let text = self.expect_str()?;
-        self.end_statement()?;
-        Ok(Statement::Narrator { text })
-    }
-
-    /// `music "track"` starts looping background music; `music stop` stops it.
-    fn parse_music(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let track = match self.bump() {
-            Some(Token::Str(track)) => Some(track.clone()),
-            Some(Token::Ident(word)) if word == "stop" => None,
-            _ => return Err(Self::error("expected a track path or `stop` after `music`")),
-        };
-        self.end_statement()?;
-        Ok(Statement::Music { track })
-    }
-
-    /// `sound "path"` plays a one-shot sound effect.
-    fn parse_sound(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let path = self.expect_str()?;
-        self.end_statement()?;
-        Ok(Statement::Sound { path })
-    }
-
-    /// `voice "path"` plays a one-shot voice line.
-    fn parse_voice(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let path = self.expect_str()?;
-        self.end_statement()?;
-        Ok(Statement::Voice { path })
-    }
-
-    /// `language "name"` activates the translation table `name` (spec §4.14).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ParseError`] when the language name is not a string.
-    fn parse_language(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let lang = self.expect_str()?;
-        self.end_statement()?;
-        Ok(Statement::Language { lang })
     }
 
     fn parse_jump(&mut self) -> Result<Statement, ParseError> {
@@ -618,6 +358,19 @@ mod tests {
     fn error(input: &str) -> String {
         let tokens = tokenize(input).expect("unexpected lex error");
         parse(&tokens).expect_err("expected a parse error").message
+    }
+
+    #[test]
+    fn signed_zorder_accepts_the_full_i32_range() {
+        for value in [i32::MIN, -1, 0, i32::MAX] {
+            let program = ast(&format!("show mei zorder {value}"));
+            assert!(
+                matches!(program.as_slice(), [Statement::Show { zorder: Some(z), .. }] if *z == value)
+            );
+        }
+        for value in ["-2147483649", "2147483648"] {
+            assert!(error(&format!("show mei zorder {value}")).contains("range"));
+        }
     }
 
     #[test]
