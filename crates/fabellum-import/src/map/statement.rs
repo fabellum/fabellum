@@ -10,6 +10,7 @@ use crate::text::{delim_balance, is_label_name, normalize_strings, quote_open};
 
 use super::Mapper;
 use super::condition;
+use super::params;
 use super::screen;
 
 impl Mapper {
@@ -19,7 +20,8 @@ impl Mapper {
             return;
         };
         // Ren'Py labels can declare default parameters (`label x(v=1):`);
-        // Fabellum labels take none, so a parameter list is dropped.
+        // the params pre-pass kept the lists every call site can carry, and
+        // a kept list maps as-is — a dropped one warns.
         let (name, parameterized) = match name.split_once('(') {
             Some((bare, _)) => (bare.trim(), true),
             None => (name.trim(), false),
@@ -28,13 +30,19 @@ impl Mapper {
             self.error(line, "`label` needs a name");
             return;
         }
-        if parameterized {
-            self.warn(
-                line,
-                "label parameters dropped; Fabellum labels take no parameters",
-            );
-        }
-        self.emit(line, &format!("label {name}:"));
+        let kept = self.label_params.get(name).cloned();
+        let header = match (parameterized, kept) {
+            (true, Some(specs)) => format!("label {name}({}):", specs.join(", ")),
+            (true, None) => {
+                self.warn(
+                    line,
+                    "label parameters dropped; a default is not a Fabellum literal or a call cannot carry the arguments",
+                );
+                format!("label {name}:")
+            }
+            (false, _) => format!("label {name}:"),
+        };
+        self.emit(line, &header);
         // A flat label with an empty region: Ren'Py falls through into the
         // next label, so the body is that jump — or `pass` at end of input,
         // where falling through ends the story anyway (spec §4.10).
@@ -124,27 +132,38 @@ impl Mapper {
                 name = words[..pos].join(" ");
                 self.warn(line, "`from` tag dropped; Fabellum calls return implicitly");
             }
-            // `call NAME(args)` passes arguments to a label; Fabellum calls
-            // take none, so the name maps and the arguments are dropped.
+            // `call NAME(args)` passes arguments to a label. The params
+            // pre-pass retained the argument list when every call of NAME
+            // can carry its arguments as Fabellum literals; otherwise the
+            // name maps and the arguments drop.
             if let Some((base, _)) = name.split_once('(') {
                 let base = base.trim();
                 if !base.is_empty() && is_label_name(base) {
-                    self.warn(
-                        line,
-                        "call arguments dropped; Fabellum calls take no arguments",
-                    );
-                    self.record_missing(line, keyword, base);
-                    self.emit(line, &format!("call {base}"));
-                    let balance = delim_balance(&line.text);
-                    if balance > 0 {
-                        self.skip_delims = Some(balance);
+                    let args = self
+                        .label_params
+                        .get(base)
+                        .and_then(|specs| params::callable_args(line, specs));
+                    if let Some(args) = args {
+                        self.record_missing(line, keyword, base);
+                        self.emit(line, &format!("call {base}({args})"));
+                        return;
                     }
+                    self.drop_arguments(line, keyword, base);
                     return;
                 }
                 self.warn(
                     line,
                     "`call` skipped; a dynamic target is not a static label name",
                 );
+                return;
+            }
+        }
+        // `jump NAME(args)` — Fabellum jumps take no arguments, but the
+        // transfer itself is control flow: it maps, the arguments drop.
+        if let Some((base, _)) = name.split_once('(') {
+            let base = base.trim();
+            if !base.is_empty() && is_label_name(base) {
+                self.drop_arguments(line, keyword, base);
                 return;
             }
         }
@@ -157,6 +176,22 @@ impl Mapper {
         }
         self.record_missing(line, keyword, &name);
         self.emit(line, &format!("{keyword} {name}"));
+    }
+
+    /// Emits a transfer whose argument list drops: the target maps, the
+    /// arguments warn, and a list spanning lines is skipped until its
+    /// delimiters balance.
+    fn drop_arguments(&mut self, line: &Line, keyword: &str, base: &str) {
+        self.warn(
+            line,
+            &format!("`{keyword}` arguments dropped; Fabellum transfers take none"),
+        );
+        self.record_missing(line, keyword, base);
+        self.emit(line, &format!("{keyword} {base}"));
+        let balance = delim_balance(&line.text);
+        if balance > 0 {
+            self.skip_delims = Some(balance);
+        }
     }
 
     /// Records a transfer target no script defines: the statement still

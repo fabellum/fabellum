@@ -45,6 +45,10 @@ pub(crate) struct Mapped {
     /// was seeded with plus whatever `define`/`default`/`$ x = …`
     /// introduced here.
     pub declared: HashSet<String>,
+    /// Names the retained label parameters declare: a phantom `let` for one
+    /// would collide with the parameter on type — the parameter is the
+    /// declaration.
+    pub param_names: HashSet<String>,
     pub warnings: Vec<Diagnostic>,
     pub errors: Vec<Diagnostic>,
 }

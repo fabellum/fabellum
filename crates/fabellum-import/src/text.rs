@@ -112,7 +112,7 @@ pub(super) fn is_fbl_string(text: &str) -> bool {
 /// True when the whole text is a number Fabellum lexes: an optional `-`,
 /// digits with `_` separators, an optional fraction and `e`/`E` exponent,
 /// and a value in the literal's range.
-fn is_fbl_number(text: &str) -> bool {
+pub(super) fn is_fbl_number(text: &str) -> bool {
     let digits = text.strip_prefix('-').unwrap_or(text);
     let int_part = digits
         .bytes()

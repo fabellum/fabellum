@@ -57,6 +57,10 @@ pub(super) struct Mapper {
     /// rest get an empty stub (decompiled sources can reference labels
     /// they never define).
     pub(super) labels: HashSet<String>,
+    /// The label parameter lists the pre-pass retained (`label NAME(...)`,
+    /// decided in `params`): a `label` header emits its list from here, a
+    /// `call` its arguments.
+    pub(super) label_params: HashMap<String, Vec<String>>,
     /// Transfer targets no script defines, in first-jump order: the import
     /// declares a stub label for each (deduplicated when declared).
     pub(super) missing_labels: Vec<String>,

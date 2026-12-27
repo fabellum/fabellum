@@ -24,6 +24,7 @@ mod flat;
 mod labels;
 mod mapped;
 mod mapper;
+mod params;
 mod scene;
 mod screen;
 mod statement;
@@ -38,6 +39,7 @@ use mapper::Mapper;
 
 pub(crate) use labels::label_names;
 pub(crate) use mapped::Mapped;
+pub(crate) use params::{call_sites, candidates, retained};
 pub(crate) use translate::merge_pairs;
 
 /// Words that introduce a position or transition, never a sprite expression.
@@ -47,7 +49,14 @@ const POSITION_WORDS: [&str; 4] = ["at", "with", "behind", "zorder"];
 /// this script's own and no labels beyond the ones this script defines.
 pub(super) fn map(lines: &[Line]) -> Mapped {
     let labels = labels::label_names(lines);
-    map_with(lines, &mut HashSet::new(), &mut HashMap::new(), &labels)
+    let params = params::retained(params::candidates(lines), &params::call_sites(lines));
+    map_with(
+        lines,
+        &mut HashSet::new(),
+        &mut HashMap::new(),
+        &labels,
+        &params,
+    )
 }
 
 /// Maps scanned Ren'Py lines, additionally knowing the names the rest of
@@ -60,11 +69,15 @@ pub(super) fn map(lines: &[Line]) -> Mapped {
 /// gives a condition comparing two names in another the pair's kind.
 /// `labels` is the project-wide set of label names every script defines;
 /// a transfer outside it gets a stub (see [`declare_stub_labels`]).
+/// `params` carries the label parameter lists the pre-pass retained
+/// (see [`params`]): a `label` header emits its list, a `call` its
+/// arguments, and a condition reading a parameter name gets no phantom.
 pub(super) fn map_with(
     lines: &[Line],
     known: &mut HashSet<String>,
     kinds: &mut HashMap<String, condition::ReadKind>,
     labels: &HashSet<String>,
+    params: &HashMap<String, Vec<String>>,
 ) -> Mapped {
     // Which transforms `show ... at …` may reference is decided before the
     // mapping starts, so a reference is never left dangling when its block
@@ -77,6 +90,7 @@ pub(super) fn map_with(
         declared: std::mem::take(known),
         kinds: std::mem::take(kinds),
         labels: labels.clone(),
+        label_params: params.clone(),
         ..Mapper::default()
     };
     for (index, line) in lines.iter().enumerate() {
@@ -104,6 +118,7 @@ pub(super) fn map_with(
         reads: std::mem::take(&mut mapper.reads),
         missing_labels: std::mem::take(&mut mapper.missing_labels),
         declared: known.clone(),
+        param_names: params::declared_names(params),
         warnings: mapper.warnings,
         errors: mapper.errors,
     }
@@ -134,6 +149,11 @@ pub(crate) fn declare_stub_labels(mapped: &mut Mapped) {
 pub(crate) fn declare_phantoms(mapped: &mut Mapped, declared: &HashSet<String>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for (name, value) in condition::phantoms(&mapped.reads, declared) {
+        // A retained label parameter declares the name itself; a phantom
+        // `let` would collide with the parameter on type.
+        if mapped.param_names.contains(&name) {
+            continue;
+        }
         mapped.phantom_lets.push(format!("let {name} = {value}"));
         out.push(Diagnostic {
             file: None,

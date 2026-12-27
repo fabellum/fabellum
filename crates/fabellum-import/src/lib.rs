@@ -2141,6 +2141,146 @@ label start:
     }
 
     #[test]
+    fn label_parameters_and_call_arguments_map() {
+        let result = imported(
+            "label start:\n    call endgame(2.5)\n    \"done\"\n\
+             label endgame(pause_length = 4.0):\n    pass\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    call endgame(2.5)\n    narrator \"done\"\n\
+             label endgame(pause_length=4.0):\n    pass\n"
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .all(|w| !w.message.contains("dropped")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn python_booleans_in_parameters_and_arguments_map() {
+        let result =
+            imported("label start:\n    call poem(False)\nlabel poem(goto=False):\n    pass\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    call poem(false)\nlabel poem(goto=false):\n    pass\n"
+        );
+    }
+
+    #[test]
+    fn a_required_parameter_maps_when_the_call_passes_it() {
+        let result =
+            imported("label start:\n    call greet(\"mei\")\nlabel greet(name):\n    pass\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    call greet(\"mei\")\nlabel greet(name):\n    pass\n"
+        );
+    }
+
+    #[test]
+    fn an_unmappable_argument_drops_the_whole_parameter_list() {
+        let result =
+            imported("label start:\n    call greet(user_input)\nlabel greet(name):\n    pass\n");
+        // A call that cannot carry its argument would leave the required
+        // parameter unfilled, so the label drops its parameter list too.
+        assert_eq!(
+            result.script,
+            "label start:\n    call greet\nlabel greet:\n    pass\n"
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("dropped")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_mixed_type_argument_drops_the_parameter_list() {
+        let result = imported(
+            "label start:\n    call f(1)\n    call f(\"two\")\n\
+             label f(value):\n    pass\n",
+        );
+        // The two calls disagree on the parameter's type; Fabellum's label
+        // function takes one type, so neither the parameter nor the
+        // arguments survive.
+        assert_eq!(
+            result.script,
+            "label start:\n    call f\n    call f\nlabel f:\n    pass\n"
+        );
+    }
+
+    #[test]
+    fn a_parameter_name_is_not_fabricated_as_a_phantom_let() {
+        let result = imported(
+            "label start:\n    call tag(\"x\")\n\
+             label tag(text = \"y\"):\n    if text:\n        \"tagged\"\n    pass\n",
+        );
+        // The parameter declares `text`; a phantom `let text = false` would
+        // collide with it on type.
+        assert!(!result.script.contains("let text"), "{}", result.script);
+    }
+
+    #[test]
+    fn keyword_call_arguments_are_dropped_but_the_parameters_stay() {
+        let result = imported(
+            "label start:\n    call run(mode=\"fast\")\n\
+             label run(mode=\"slow\"):\n    pass\n",
+        );
+        // Fabellum calls are positional; a keyword argument drops this
+        // call's arguments, and the defaulted parameter list survives.
+        assert_eq!(
+            result.script,
+            "label start:\n    call run\nlabel run(mode=\"slow\"):\n    pass\n"
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("arguments")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_multiline_call_drops_arguments_and_skips_the_continuation() {
+        let result = imported(
+            "label start:\n    call run(1,\n        2)\n\
+             label run(a=1, b=2):\n    pass\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    call run\nlabel run(a=1, b=2):\n    pass\n"
+        );
+    }
+
+    #[test]
+    fn a_jump_with_arguments_keeps_the_target_and_drops_them() {
+        let result = imported("label start:\n    jump route(1)\nlabel route:\n    pass\n");
+        // The transfer itself is the control flow that matters: it maps,
+        // the arguments drop with a warning.
+        assert_eq!(
+            result.script,
+            "label start:\n    jump route\nlabel route:\n    pass\n"
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("arguments")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
     fn a_dynamic_transfer_target_is_skipped_with_a_warning() {
         let result = imported(
             "label start:\n    jump expression persistent.autoload\n    call expression menu_choice\n    \"done\"\n",
@@ -2159,17 +2299,15 @@ label start:
     }
 
     #[test]
-    fn a_parameterized_label_drops_its_parameters() {
+    fn a_defaulted_parameter_list_maps_without_a_call() {
         let result = imported("label endgame(pause_length=4.0):\n    \"done\"\n");
-        assert_eq!(result.script, "label endgame:\n    narrator \"done\"\n");
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.message.contains("parameter")),
-            "{:?}",
-            result.warnings
+        // A defaulted list needs no call site: Fabellum passes the default
+        // at dispatch, and the default gives the parameter its type.
+        assert_eq!(
+            result.script,
+            "label endgame(pause_length=4.0):\n    narrator \"done\"\n"
         );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]

@@ -17,7 +17,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::map::merge_pairs;
-use crate::map::{Mapped, declare_phantoms, declare_stub_labels, label_names, map_with};
+use crate::map::{
+    Mapped, call_sites, candidates, declare_phantoms, declare_stub_labels, label_names, map_with,
+    retained,
+};
 use crate::scan;
 use crate::{Diagnostic, Import};
 
@@ -42,6 +45,16 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // outside the set gets a stub label (decompiled sources can reference
     // labels they never define).
     let labels: HashSet<String> = scans.iter().flat_map(|lines| label_names(lines)).collect();
+    // The label parameter lists and call sites of the whole project: a
+    // parameter list survives only if every call of its label can carry its
+    // arguments, so the decision is project-wide, like the label set.
+    let mut param_candidates = HashMap::new();
+    let mut sites = Vec::new();
+    for lines in &scans {
+        param_candidates.extend(candidates(lines));
+        sites.extend(call_sites(lines));
+    }
+    let params = retained(param_candidates, &sites);
     // Pass 1: the names the whole project introduces with `define`/`default`
     // — every script maps knowing them, so a `$ x += 1` in one script sees
     // the `default x` of another.
@@ -51,7 +64,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // kind takes that kind, so a phantom gets the value that compiles.
     let mut kinds = HashMap::new();
     for lines in &scans {
-        defined.extend(map_with(lines, &mut HashSet::new(), &mut kinds, &labels).defined);
+        defined.extend(map_with(lines, &mut HashSet::new(), &mut kinds, &labels, &params).defined);
     }
     // Pass 2: map each script with the project-wide declarations, carrying
     // the names the scripts themselves introduce (`$ x = …`) from script to
@@ -62,7 +75,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     let mut merged = Mapped::default();
     let mut errors = Vec::new();
     for (file, lines) in files.iter().zip(&scans) {
-        let mapped = map_with(lines, &mut known, &mut kinds, &labels);
+        let mapped = map_with(lines, &mut known, &mut kinds, &labels, &params);
         for mut warning in mapped.warnings {
             warning.file = Some(file.name.clone());
             merged.warnings.push(warning);
@@ -78,6 +91,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
         merged.statements.extend(mapped.statements);
         merged.reads.extend(mapped.reads);
         merged.missing_labels.extend(mapped.missing_labels);
+        merged.param_names.extend(mapped.param_names);
         merge_tables(&mut merged.tables, mapped.tables);
     }
     if !errors.is_empty() {
@@ -358,6 +372,23 @@ mod tests {
             "{}",
             result.script
         );
+    }
+
+    #[test]
+    fn label_parameters_and_call_arguments_cross_files() {
+        let files = [
+            file("a.rpy", "label start:\n    call endgame(2.5)\n"),
+            file("b.rpy", "label endgame(pause_length = 4.0):\n    pass\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // The label of one file carries its parameter into the call of
+        // another: the decision is project-wide, like the label set.
+        assert_eq!(
+            result.script,
+            "label start:\n    call endgame(2.5)\n\
+             label endgame(pause_length=4.0):\n    pass\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]
