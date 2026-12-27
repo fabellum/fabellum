@@ -24,7 +24,7 @@ use crate::layout::{
 };
 use crate::menu::{ROW_HEIGHT, band_top, baseline_in_row, caption_baseline, row_index_at};
 use crate::overlay::{Overlay, Row, Screen, footer};
-use crate::textbox::wrap_text;
+use crate::textbox::{char_capacity, wrap_text};
 
 use super::Gpu;
 
@@ -208,15 +208,11 @@ impl Gpu {
             let baseline = speaker_baseline(top, ascent, scale);
             self.draw_line(&self.speaker, 40.0, baseline, text_size, tint);
         }
-        // How many characters fit: walk the usable width in whole character
-        // slots (std has no float→integer conversion to divide by instead).
+        // How many characters fit across the usable width; the helper guards a
+        // degenerate slot width and caps the count, so a bad `style size`
+        // cannot spin the walk (AUD-06).
         let usable = screen_width() - 80.0;
-        let mut max_chars = 0usize;
-        let mut used = 0.0;
-        while used + char_width <= usable {
-            used += char_width;
-            max_chars += 1;
-        }
+        let max_chars = char_capacity(usable, char_width);
         let lines = wrap_text(&self.text, max_chars);
         let mut base = first_line_baseline(top, has_speaker, ascent, scale);
         let tint = self
