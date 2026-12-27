@@ -36,6 +36,17 @@ impl RustType {
             RustType::Str => "\"\".to_string()",
         }
     }
+
+    /// The `.fbl` type name used in diagnostics (spec §5 vocabulary:
+    /// int, float, bool, string).
+    pub(super) fn fbl_name(self) -> &'static str {
+        match self {
+            RustType::Int => "int",
+            RustType::Float => "float",
+            RustType::Bool => "bool",
+            RustType::Str => "string",
+        }
+    }
 }
 
 /// Infers the type of every `let` and label parameter in declaration order,

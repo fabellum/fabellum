@@ -125,16 +125,19 @@ fn promote_int(expr: &Expr, vars: &[(String, ty::RustType)]) -> Result<String, C
 /// a `String` field gets `.to_string()` (Rust has no implicit `&str` →
 /// `String` conversion, E0308); a read of another `String` field gets
 /// `.clone()` — the field sits behind `&mut Story` and cannot be moved out
-/// (E0507).
+/// (E0507). A value whose type can never land in the field is rejected by
+/// [`check_write_type`] before any of that.
 ///
 /// # Errors
 ///
-/// Propagates [`rust_expr`] errors (e.g. `null`).
+/// Propagates [`rust_expr`] errors (e.g. `null`) and [`check_write_type`]
+/// type mismatches.
 pub(super) fn rust_write(
     vars: &[(String, ty::RustType)],
     name: &str,
     value: &Expr,
 ) -> Result<String, CodegenError> {
+    check_write_type(vars, name, value)?;
     let rendered = rust_standalone(value, vars)?;
     if ty::var_type(vars, name) == Some(ty::RustType::Str) {
         if matches!(value, Expr::Str(_)) {
@@ -151,6 +154,30 @@ pub(super) fn rust_write(
         Some(ty::RustType::Float) => Ok(rendered),
         _ => promote_int(value, vars),
     }
+}
+
+/// Rejects a value whose type can never land in the declared field
+/// (spec §5): int widens into float, and any other mismatch is E0308 in
+/// generated Rust. Reporting it here names the variable and both types
+/// before cargo runs (AUD-09). An unknown type on either side passes
+/// through and lets rustc judge.
+fn check_write_type(
+    vars: &[(String, ty::RustType)],
+    name: &str,
+    value: &Expr,
+) -> Result<(), CodegenError> {
+    let (Some(declared), Some(found)) = (ty::var_type(vars, name), ty::infer_expr(value, vars))
+    else {
+        return Ok(());
+    };
+    if declared == found || (declared == ty::RustType::Float && found == ty::RustType::Int) {
+        return Ok(());
+    }
+    Err(error(format!(
+        "type mismatch: `{name}` is {}, assigned {}",
+        declared.fbl_name(),
+        found.fbl_name()
+    )))
 }
 
 /// Renders the value passed for one label parameter: the call-site argument
@@ -211,7 +238,19 @@ pub(super) fn rust_string(text: &str) -> String {
     out
 }
 
+/// Renders a float literal. Non-finite values (an overflowing literal such
+/// as `1e999`) have no Rust literal form — `format!` gives `inf`, and
+/// appending `.0` would yield `inf.0`, an unknown identifier (E0425) — so
+/// they emit as the runtime constants. NaN is unreachable from source: the
+/// lexer has no nan/inf keywords and only digit strings reach this function.
 pub(super) fn rust_float(value: f64) -> String {
+    if value.is_infinite() {
+        return if value.is_sign_negative() {
+            "f64::NEG_INFINITY".to_string()
+        } else {
+            "f64::INFINITY".to_string()
+        };
+    }
     let rendered = format!("{value}");
     if rendered.contains('.') || rendered.contains('e') {
         rendered

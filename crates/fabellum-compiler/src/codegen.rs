@@ -1955,6 +1955,52 @@ label end:
     }
 
     #[test]
+    fn rejects_a_string_written_into_an_int_variable() {
+        // AUD-09: `x = "s"` over an int field is E0308 in generated Rust;
+        // the write check must name the variable and both types before
+        // cargo runs.
+        let err = generate_error("label start:\n    let x = 1\n    x = \"s\"\n");
+        assert_eq!(err, "type mismatch: `x` is int, assigned string");
+    }
+
+    #[test]
+    fn rejects_an_argument_of_the_wrong_type_for_a_parameter() {
+        let err =
+            generate_error("label start:\n    call greet(\"s\")\nlabel greet(a = 0):\n    pass\n");
+        assert_eq!(err, "type mismatch: `a` is int, assigned string");
+    }
+
+    #[test]
+    fn accepts_an_int_written_into_a_float_variable() {
+        // Spec §5 promotion: int widens into float on every write.
+        let source = generate_source("label start:\n    let x = 1.5\n    x = 2\n");
+        assert!(source.contains("story.x = 2.0;"), "{source}");
+    }
+
+    #[test]
+    fn emits_rust_infinity_for_an_overflowing_float_literal() {
+        // AUD-09: `1e999` overflows to infinity, and `inf.0` is not a Rust
+        // literal (E0425); non-finite values emit as the runtime constants.
+        let source = generate_source("label start:\n    let x = 1e999\n");
+        assert!(source.contains("story.x = f64::INFINITY;"), "{source}");
+    }
+
+    #[test]
+    fn emits_negated_infinity_for_a_negative_overflowing_float() {
+        let source = generate_source("label start:\n    let x = -1e999\n");
+        assert!(source.contains("story.x = -f64::INFINITY;"), "{source}");
+    }
+
+    #[test]
+    fn renders_non_finite_floats_as_rust_constants() {
+        use super::expr::rust_float;
+        assert_eq!(rust_float(f64::INFINITY), "f64::INFINITY");
+        assert_eq!(rust_float(f64::NEG_INFINITY), "f64::NEG_INFINITY");
+        assert_eq!(rust_float(2.5), "2.5");
+        assert_eq!(rust_float(3.0), "3.0");
+    }
+
+    #[test]
     fn gives_a_labeled_menu_a_plain_loop_label_for_reserved_names() {
         let source =
             generate_source("label start:\n    menu gen:\n        \"A\":\n            jump gen\n");

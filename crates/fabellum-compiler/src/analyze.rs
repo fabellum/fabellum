@@ -75,10 +75,17 @@ fn collect(stmts: &[Statement], scope: &mut Scope) -> Result<(), AnalyzeError> {
                 if !scope.labels.insert(name.clone()) {
                     return Err(error(format!("duplicate label `{name}`")));
                 }
-                scope.label_params.insert(name.clone(), params.clone());
+                let mut seen_params = HashSet::new();
                 for param in params {
+                    if !seen_params.insert(param.name.as_str()) {
+                        return Err(error(format!(
+                            "duplicate parameter `{}` in label `{name}`",
+                            param.name
+                        )));
+                    }
                     scope.vars.insert(param.name.clone());
                 }
+                scope.label_params.insert(name.clone(), params.clone());
                 collect(body, scope)?;
             }
             Statement::Let { name, ty, value } => {
@@ -448,6 +455,47 @@ mod tests {
     fn rejects_duplicate_variable() {
         let source = concat!("label start:\n", "    let x = 0\n", "    let x = 1\n",);
         assert_eq!(error(source), "duplicate variable `x`");
+    }
+
+    #[test]
+    fn rejects_duplicate_parameter_in_a_label() {
+        // AUD-09: two parameters with one name generate a Rust signature
+        // that binds `a` twice (E0415); the definition must be rejected up
+        // front, before codegen or cargo.
+        let source = concat!(
+            "label test(a, a):\n",
+            "    pass\n",
+            "label start:\n",
+            "    call test(1, 2)\n",
+        );
+        assert_eq!(error(source), "duplicate parameter `a` in label `test`");
+    }
+
+    #[test]
+    fn rejects_duplicate_parameter_in_a_nested_label() {
+        let source = concat!(
+            "label start:\n",
+            "    while true:\n",
+            "        label inner(a = 0, a = 1):\n",
+            "            pass\n",
+        );
+        assert_eq!(error(source), "duplicate parameter `a` in label `inner`");
+    }
+
+    #[test]
+    fn accepts_the_same_parameter_name_in_two_labels() {
+        // Ren'Py parity (spec §4.1): two labels may share a parameter name;
+        // the duplicate check is per label definition, not project-wide.
+        let source = concat!(
+            "label greet(a = 1):\n",
+            "    pass\n",
+            "label farewell(a = 2):\n",
+            "    pass\n",
+            "label start:\n",
+            "    call greet\n",
+            "    call farewell\n",
+        );
+        assert!(analyze_source(source).is_ok());
     }
 
     #[test]
