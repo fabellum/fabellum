@@ -44,6 +44,16 @@ impl Mapper {
             );
         }
         self.emit(line, &format!("label {name}:"));
+        // A flat label with an empty region: Ren'Py falls through into the
+        // next label, so the body is that jump — or `pass` at end of input,
+        // where falling through ends the story anyway (spec §4.10).
+        if let Some(target) = self.flat.jumps.get(&line.number) {
+            let pad = " ".repeat(line.indent + self.offset + 4);
+            match target {
+                Some(target) => self.out.push(format!("{pad}jump {target}")),
+                None => self.out.push(format!("{pad}pass")),
+            }
+        }
     }
 
     pub(super) fn scene(&mut self, line: &Line, tail: &str) {

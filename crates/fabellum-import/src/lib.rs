@@ -755,6 +755,68 @@ label start:
     }
 
     #[test]
+    fn flat_label_bodies_move_under_their_label() {
+        // A flat Ren'Py script (Katawa Shoujo style): labels are markers
+        // with empty blocks and the statements fall through in file order.
+        // Fabellum requires every label body to be a non-empty indented
+        // block (spec §4.1), so the importer synthesizes the structure.
+        let result = imported("label a:\nscene black\nlabel b:\nscene white\n");
+        assert_eq!(
+            result.script,
+            "label a:\n    scene black\nlabel b:\n    scene white\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn an_indented_label_body_is_left_alone() {
+        let result = imported("label a:\n    scene black\nlabel b:\n    scene white\n");
+        assert_eq!(
+            result.script,
+            "label a:\n    scene black\nlabel b:\n    scene white\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_menu_inside_a_flat_label_body_shifts_uniformly() {
+        let result =
+            imported("label a:\nmenu:\n    \"Go.\":\n        jump b\nlabel b:\nscene black\n");
+        assert_eq!(
+            result.script,
+            "label a:\n    menu:\n        \"Go.\":\n            jump b\n\
+             label b:\n    scene black\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn an_empty_flat_label_jumps_to_the_next_label() {
+        // Two labels back to back: Ren'Py falls through the empty marker
+        // into the next label's statements; `jump` is the exact equivalent.
+        let result = imported("label a:\nlabel b:\nscene x\n");
+        assert_eq!(
+            result.script,
+            "label a:\n    jump b\nlabel b:\n    scene x\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_flat_label_at_end_of_input_gets_a_pass_body() {
+        let result = imported("label a:\nscene x\nlabel b:\n");
+        assert_eq!(result.script, "label a:\n    scene x\nlabel b:\n    pass\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn statements_before_the_first_label_stay_at_the_top_level() {
+        let result = imported("scene black\nlabel a:\nscene white\n");
+        assert_eq!(result.script, "scene black\nlabel a:\n    scene white\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn a_transform_inside_init_is_hoisted() {
         let result = imported(
             "init:\n    transform center:\n        xalign 0.5\n\

@@ -15,6 +15,7 @@
 mod audio;
 mod define;
 mod dialogue;
+mod flat;
 mod scene;
 mod statement;
 mod transform;
@@ -36,11 +37,14 @@ pub(super) fn map(lines: &[Line]) -> (Vec<String>, Vec<Diagnostic>, Vec<Diagnost
     // mapping starts, so a reference is never left dangling when its block
     // turns out to emit nothing.
     let emitted_transforms = transform::emitted_transform_names(lines);
+    let flat = flat::flat_labels(lines);
     let mut mapper = Mapper {
         emitted_transforms,
+        flat,
         ..Mapper::default()
     };
-    for line in lines {
+    for (index, line) in lines.iter().enumerate() {
+        mapper.offset = mapper.flat.offsets[index];
         mapper.line(line);
     }
     // A block left open at end of input is closed like any other.
@@ -94,6 +98,12 @@ struct Mapper {
     /// Built-in placements (`left`, `truecenter`, …) whose definition this
     /// file has already hoisted, so a repeated reference reuses it.
     placed_builtins: HashSet<String>,
+    /// Structural fix for flat scripts: per-line indent offsets and the
+    /// empty-region jump targets, computed before mapping starts.
+    flat: flat::FlatLabels,
+    /// Indent offset of the line being mapped: a synthesized label body
+    /// shifts its lines one level right (see [`flat`]).
+    offset: usize,
     /// The `transform NAME:` block being collected: header indent, header
     /// line number, name, and the property lines mapped so far.
     transform_block: Option<(usize, usize, String, Vec<String>)>,
@@ -357,7 +367,8 @@ impl Mapper {
     }
 
     fn emit(&mut self, line: &Line, text: &str) {
-        self.out.push(format!("{}{text}", " ".repeat(line.indent)));
+        self.out
+            .push(format!("{}{text}", " ".repeat(line.indent + self.offset)));
     }
 
     /// Emits a display statement (`scene`, `show`, `hide`) and records it
