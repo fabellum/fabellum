@@ -124,7 +124,7 @@ pub(crate) fn callable_args(line: &Line, params: &[String]) -> Option<String> {
 /// or a Ren'Py keyword argument (`name=value`) whose name matches the
 /// parameter — its value carries, since Fabellum calls are positional.
 /// `None` for anything else.
-fn arg_value(arg: &str, param: &str) -> Option<String> {
+pub(crate) fn arg_value(arg: &str, param: &str) -> Option<String> {
     let arg = arg.trim();
     if let Some((name, value)) = keyword_split(arg) {
         let param_name = param.split_once('=').map_or(param, |(name, _)| name).trim();
@@ -353,7 +353,7 @@ fn mappable(text: &str) -> Option<String> {
 /// Positions must not mix them — the label function takes one type. Both
 /// spellings of a boolean count: the Ren'Py form (`True`/`False`) in a call
 /// argument, the Fabellum form (`true`/`false`) in a parameter default.
-fn kind_of(text: &str) -> Option<&'static str> {
+pub(crate) fn kind_of(text: &str) -> Option<&'static str> {
     let text = text.trim();
     if text == "True" || text == "False" || text == "true" || text == "false" {
         return Some("bool");

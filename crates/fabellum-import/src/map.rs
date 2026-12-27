@@ -39,7 +39,7 @@ use mapper::Mapper;
 
 pub(crate) use labels::label_names;
 pub(crate) use mapped::Mapped;
-pub(crate) use params::{call_sites, candidates, retained};
+pub(crate) use params::{arg_value, call_sites, candidates, kind_of, retained};
 pub(crate) use translate::merge_pairs;
 
 /// Words that introduce a position or transition, never a sprite expression.

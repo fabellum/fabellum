@@ -18,8 +18,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::map::merge_pairs;
 use crate::map::{
-    Mapped, call_sites, candidates, declare_phantoms, declare_stub_labels, label_names, map_with,
-    retained,
+    Mapped, arg_value, call_sites, candidates, declare_phantoms, declare_stub_labels, kind_of,
+    label_names, map_with, retained,
 };
 use crate::scan;
 use crate::{Diagnostic, Import};
@@ -97,6 +97,14 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     if !errors.is_empty() {
         return Err(errors);
     }
+    // A label whose required parameters lost every call to a skipped block
+    // would keep a required parameter with no call site to type it from;
+    // give those parameters a default so the header compiles.
+    merged.warnings.extend(default_orphaned_params(
+        &mut merged.statements,
+        &params,
+        &sites,
+    ));
     // Conditions may read Ren'Py globals set in `python:` blocks, which the
     // import skips; whatever no script introduces is declared with a
     // fresh-game value, so the story flow survives.
@@ -121,6 +129,117 @@ fn merge_tables(
             Some((_, existing)) => merge_pairs(existing, entries),
             None => into.push((lang, entries)),
         }
+    }
+}
+
+/// The labels whose required parameters lost every call to a skipped block:
+/// a `call` inside an unmappable condition is dropped by the mapping, so a
+/// label whose only callers were such calls keeps a required parameter with
+/// no surviving call site to infer its type from — and the label header
+/// would not compile. Each such parameter takes a default of the kind its
+/// raw call sites imply, so the story flow survives.
+fn default_orphaned_params(
+    statements: &mut [String],
+    params: &HashMap<String, Vec<String>>,
+    sites: &[(String, Option<Vec<String>>)],
+) -> Vec<Diagnostic> {
+    // The labels with at least one surviving call: a `call NAME` in the
+    // mapped statements (a call inside a skipped block is gone).
+    let surviving: HashSet<String> = statements.iter().filter_map(|s| call_target(s)).collect();
+    let mut warnings = Vec::new();
+    for (label, specs) in params {
+        let orphaned = specs.iter().any(|spec| !spec.contains('=')) && !surviving.contains(label);
+        if !orphaned {
+            continue;
+        }
+        let Some(header) = statements
+            .iter_mut()
+            .find(|s| s.starts_with(&format!("label {label}(")))
+        else {
+            continue;
+        };
+        let Some(defaulted) = defaulted_header(label, specs, sites) else {
+            continue;
+        };
+        *header = defaulted;
+        warnings.push(Diagnostic {
+            file: None,
+            line: 0,
+            message: format!(
+                "label {label}: every call was skipped, so its required \
+                 parameters take defaults"
+            ),
+        });
+    }
+    warnings
+}
+
+/// The label a mapped `call` statement names, or `None` for any other
+/// statement: `call f(1)` and `call f` both name `f`. A call inside a label
+/// is indented, so leading whitespace is skipped.
+fn call_target(statement: &str) -> Option<String> {
+    let mut words = statement.split_whitespace();
+    if words.next()? != "call" {
+        return None;
+    }
+    let name = words.next()?.split('(').next()?;
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
+}
+
+/// The label header with every required parameter given a default of the
+/// kind its raw call sites imply: `label f(a, b=1)` becomes
+/// `label f(a="", b=1)`. A defaulted parameter keeps its default.
+fn defaulted_header(
+    label: &str,
+    specs: &[String],
+    sites: &[(String, Option<Vec<String>>)],
+) -> Option<String> {
+    let mut out = Vec::with_capacity(specs.len());
+    for (index, spec) in specs.iter().enumerate() {
+        if spec.contains('=') {
+            out.push(spec.clone());
+            continue;
+        }
+        let kind = param_kind(label, index, spec, sites)?;
+        out.push(format!("{spec}={}", default_value(kind)));
+    }
+    Some(format!("label {label}({}):", out.join(", ")))
+}
+
+/// The kind a required parameter takes, from the first raw call site that
+/// carries an argument at its position. The parameter list survived the
+/// retention pass, so every site agrees on one kind.
+fn param_kind(
+    label: &str,
+    index: usize,
+    spec: &str,
+    sites: &[(String, Option<Vec<String>>)],
+) -> Option<&'static str> {
+    for (target, args) in sites {
+        if target != label {
+            continue;
+        }
+        let Some(args) = args else { continue };
+        let Some(arg) = args.get(index) else { continue };
+        let Some(value) = arg_value(arg, spec) else {
+            continue;
+        };
+        return kind_of(&value);
+    }
+    None
+}
+
+/// The zero default of a kind: `false` for a bool, `0` for a number, the
+/// empty string for a string.
+fn default_value(kind: &str) -> &'static str {
+    match kind {
+        "bool" => "false",
+        "int" | "float" => "0",
+        _ => "\"\"",
     }
 }
 
@@ -396,5 +515,49 @@ mod tests {
         let result = import_project(&[]).expect("import succeeds");
         assert_eq!(result.script, "");
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_required_parameter_whose_calls_are_all_skipped_takes_a_default() {
+        let files = [
+            file(
+                "a.rpy",
+                "label start:\n    if not renpy.ios:\n        call act_op(\"x.mp4\")\n    return\n",
+            ),
+            file("b.rpy", "label act_op(this_video):\n    return\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // act_op's only call is inside an unmappable condition (`renpy.ios`),
+        // so the mapping skips it. The required parameter would then have no
+        // surviving call site to take its type from, and the label header
+        // would not compile — so it takes a default of the kind its call
+        // sites imply, a string here.
+        assert!(
+            result.script.contains("label act_op(this_video=\"\"):"),
+            "{}",
+            result.script
+        );
+    }
+
+    #[test]
+    fn a_required_parameter_with_a_surviving_call_keeps_its_header() {
+        let files = [
+            file("a.rpy", "label start:\n    call act_op(\"x.mp4\")\n"),
+            file("b.rpy", "label act_op(this_video):\n    return\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // The call survives (it is not inside a skipped block), so its
+        // argument types the parameter: the header keeps the required
+        // parameter and the call carries its argument — no default.
+        assert!(
+            result.script.contains("label act_op(this_video):"),
+            "{}",
+            result.script
+        );
+        assert!(
+            !result.script.contains("this_video=\"\""),
+            "{}",
+            result.script
+        );
     }
 }
