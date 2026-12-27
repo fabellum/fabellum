@@ -47,6 +47,7 @@ impl Renderer for Gpu {
         expression: Option<&str>,
         transform: Option<&Transform>,
         _transition: Option<&str>,
+        _zorder: Option<i32>,
     ) {
         self.place_sprite(
             character,
@@ -69,6 +70,7 @@ impl Renderer for Gpu {
         expression: Option<&str>,
         transform: Option<&Transform>,
         _transition: Option<&str>,
+        _zorder: Option<i32>,
     ) {
         self.place_sprite(character, &[path.to_string()], expression, transform)
             .await;

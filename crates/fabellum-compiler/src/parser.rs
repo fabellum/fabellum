@@ -116,6 +116,16 @@ impl Parser<'_> {
         }
     }
 
+    /// Consumes an integer literal and returns its value.
+    fn expect_int(&mut self) -> Result<i32, ParseError> {
+        match self.bump() {
+            Some(Token::Int(value)) => {
+                i32::try_from(*value).map_err(|_| Self::error("integer out of range"))
+            }
+            _ => Err(Self::error("expected an integer")),
+        }
+    }
+
     /// Consumes the statement terminator: a newline, a block end (`Dedent`),
     /// or end of input. Only the newline is consumed; `Dedent` belongs to the
     /// enclosing block and must stay for it.
@@ -333,13 +343,21 @@ impl Parser<'_> {
         };
         let mut transform = None;
         let mut with = None;
-        while matches!(self.peek(), Some(Token::At | Token::With)) {
-            let is_at = self.bump() == Some(&Token::At);
-            let name = self.parse_opaque_name()?;
-            if is_at {
-                transform = Some(name);
-            } else {
-                with = Some(name);
+        let mut zorder = None;
+        while matches!(self.peek(), Some(Token::At | Token::With | Token::Zorder)) {
+            match self.bump() {
+                Some(Token::At) => {
+                    let name = self.parse_opaque_name()?;
+                    transform = Some(name);
+                }
+                Some(Token::With) => {
+                    let name = self.parse_opaque_name()?;
+                    with = Some(name);
+                }
+                Some(Token::Zorder) => {
+                    zorder = Some(self.expect_int()?);
+                }
+                _ => unreachable!(),
             }
         }
         self.end_statement()?;
@@ -348,6 +366,7 @@ impl Parser<'_> {
             expression,
             transform,
             with,
+            zorder,
         })
     }
 
@@ -889,6 +908,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
+                    zorder: None,
                     character: "menu".to_owned(),
                     expression: None,
                     transform: Some("left".to_owned()),
@@ -906,6 +926,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
+                    zorder: None,
                     character: "mei".to_owned(),
                     expression: Some("menu".to_owned()),
                     transform: None,
@@ -1065,6 +1086,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
+                    zorder: None,
                     character: "kenji".to_owned(),
                     expression: Some("happy".to_owned()),
                     transform: None,
@@ -1082,6 +1104,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
+                    zorder: None,
                     character: "kenji".to_owned(),
                     expression: None,
                     transform: Some("center".to_owned()),
@@ -1116,6 +1139,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
+                    zorder: None,
                     character: "ev".to_owned(),
                     expression: None,
                     transform: Some("n(20, dir=\"up\")".to_owned()),
@@ -1257,6 +1281,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![
                     Statement::Show {
+                        zorder: None,
                         character: "mei".to_owned(),
                         expression: Some("happy".to_owned()),
                         transform: None,
@@ -1279,6 +1304,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
+                    zorder: None,
                     character: "mei".to_owned(),
                     expression: None,
                     transform: None,
@@ -1296,6 +1322,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
+                    zorder: None,
                     character: "mei".to_owned(),
                     expression: Some("happy".to_owned()),
                     transform: Some("center".to_owned()),
@@ -1313,6 +1340,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
+                    zorder: None,
                     character: "mei".to_owned(),
                     expression: None,
                     transform: Some("center".to_owned()),

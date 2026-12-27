@@ -48,6 +48,34 @@ fn hello_example_has_four_labels() {
 }
 
 #[test]
+fn show_with_zorder_parses() {
+    let source = "
+label test:
+    show mei happy zorder 100
+";
+    let tokens = tokenize(source).expect("lex error");
+    let program = parse(&tokens).expect("parse error");
+    let body = label_body(&program, "test");
+    assert_eq!(body.len(), 1);
+    match &body[0] {
+        Statement::Show {
+            character,
+            expression,
+            transform,
+            with,
+            zorder,
+        } => {
+            assert_eq!(character, "mei");
+            assert_eq!(expression.as_deref(), Some("happy"));
+            assert_eq!(transform.as_deref(), None);
+            assert_eq!(with.as_deref(), None);
+            assert_eq!(*zorder, Some(100));
+        }
+        other => panic!("expected Show, got {other:?}"),
+    }
+}
+
+#[test]
 fn hello_start_label_is_complete() {
     let program = parse_example("examples/hello.fbl");
     assert_eq!(
@@ -66,6 +94,7 @@ fn hello_start_label_is_complete() {
                 expression: Some("neutral".into()),
                 transform: None,
                 with: None,
+                zorder: None,
             },
             Statement::Say {
                 speaker: "mei".into(),

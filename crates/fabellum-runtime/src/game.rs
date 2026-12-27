@@ -199,6 +199,7 @@ impl<R: Renderer> Game<R> {
         expression: Option<&str>,
         transform: Option<&str>,
         transition: Option<&str>,
+        zorder: Option<i32>,
     ) {
         let transform = transform
             .and_then(|name| {
@@ -208,8 +209,14 @@ impl<R: Renderer> Game<R> {
                     .find(|known| known.name == name)
             })
             .cloned();
-        self.present(character, expression, transform.as_ref(), transition)
-            .await;
+        self.present(
+            character,
+            expression,
+            transform.as_ref(),
+            transition,
+            zorder,
+        )
+        .await;
     }
 
     /// Takes `character` off stage, optionally through `transition`.
@@ -369,15 +376,16 @@ impl<R: Renderer> Game<R> {
         expression: Option<&str>,
         transform: Option<&Transform>,
         transition: Option<&str>,
+        zorder: Option<i32>,
     ) {
         if !self.replaying() {
             if let Some(path) = self.resolve_image(character, expression) {
                 self.renderer
-                    .show_defined(character, &path, expression, transform, transition)
+                    .show_defined(character, &path, expression, transform, transition, zorder)
                     .await;
             } else {
                 self.renderer
-                    .show(character, expression, transform, transition)
+                    .show(character, expression, transform, transition, zorder)
                     .await;
             }
         }
@@ -515,6 +523,7 @@ mod tests {
             expression: Option<&str>,
             transform: Option<&Transform>,
             transition: Option<&str>,
+            _zorder: Option<i32>,
         ) {
             self.events.borrow_mut().push(Event::Show(
                 character.to_string(),
@@ -537,6 +546,7 @@ mod tests {
             expression: Option<&str>,
             transform: Option<&Transform>,
             transition: Option<&str>,
+            _zorder: Option<i32>,
         ) {
             self.events.borrow_mut().push(Event::ShowDefined(
                 character.to_string(),
@@ -838,7 +848,8 @@ mod tests {
     fn show_and_hide_carry_their_transition() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.show("mei", None, None, Some("charachange")).await;
+            game.show("mei", None, None, Some("charachange"), None)
+                .await;
             game.hide("mei", Some("charaexit")).await;
         });
         assert_eq!(
@@ -859,8 +870,8 @@ mod tests {
     fn show_and_hide_render_events() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.show("mei", Some("neutral"), None, None).await;
-            game.show("mei", None, None, None).await;
+            game.show("mei", Some("neutral"), None, None, None).await;
+            game.show("mei", None, None, None, None).await;
             game.hide("mei", None).await;
         });
         assert_eq!(
@@ -879,8 +890,8 @@ mod tests {
         game.define_image("eileen happy", "art/happy.png");
         game.define_image("street", "art/street.png");
         block_on(async {
-            game.show("eileen", Some("happy"), None, None).await;
-            game.show("eileen", None, None, None).await;
+            game.show("eileen", Some("happy"), None, None, None).await;
+            game.show("eileen", None, None, None, None).await;
             game.scene("street").play().await;
             game.scene("hall").play().await;
         });
@@ -1056,7 +1067,7 @@ mod tests {
         let (mut game, _events) = record(&[]);
         block_on(async {
             game.scene("street").at("night").play().await;
-            game.show("mei", Some("happy"), None, None).await;
+            game.show("mei", Some("happy"), None, None, None).await;
             game.play_music("theme.ogg").await;
         });
         let snapshot = game.snapshot();
@@ -1076,7 +1087,7 @@ mod tests {
         let (mut game, events) = record(&[]);
         block_on(async {
             game.scene("menu").play().await;
-            game.show("rin", None, None, None).await;
+            game.show("rin", None, None, None, None).await;
         });
         let checkpoint = Checkpoint {
             music: Some("theme.ogg".to_string()),
@@ -1114,7 +1125,7 @@ mod tests {
     #[test]
     fn restore_clears_sprites_when_the_save_had_none() {
         let (mut game, events) = record(&[]);
-        block_on(game.show("rin", None, None, None));
+        block_on(game.show("rin", None, None, None, None));
         block_on(game.restore(Checkpoint::default()));
         assert!(
             events
@@ -1138,10 +1149,11 @@ mod tests {
             ..Transform::default()
         });
         block_on(async {
-            game.show("mei", None, Some("center"), None).await;
-            game.show("mei", Some("happy"), Some("big"), None).await;
-            game.show("mei", None, Some("nowhere"), None).await;
-            game.show("mei", None, None, None).await;
+            game.show("mei", None, Some("center"), None, None).await;
+            game.show("mei", Some("happy"), Some("big"), None, None)
+                .await;
+            game.show("mei", None, Some("nowhere"), None, None).await;
+            game.show("mei", None, None, None, None).await;
         });
         assert_eq!(
             *events.borrow(),
@@ -1422,7 +1434,7 @@ mod tests {
     fn rollback_replays_silently_and_syncs_at_the_target() {
         let (mut game, events) = record(&[]);
         block_on(game.scene("room").play());
-        block_on(game.show("mei", Some("happy"), None, None));
+        block_on(game.show("mei", Some("happy"), None, None, None));
         block_on(game.narrator("One."));
         block_on(game.say("mei", "Two."));
         block_on(game.narrator("Three."));
@@ -1430,7 +1442,7 @@ mod tests {
         game.rollback_to(1);
         events.borrow_mut().clear();
         block_on(game.scene("room").play());
-        block_on(game.show("mei", Some("happy"), None, None));
+        block_on(game.show("mei", Some("happy"), None, None, None));
         block_on(game.narrator("One."));
         block_on(game.say("mei", "Two."));
         block_on(game.narrator("Three."));
@@ -1494,7 +1506,7 @@ mod tests {
         game.rollback_to(0);
         events.borrow_mut().clear();
         block_on(game.scene("room").play());
-        block_on(game.show("mei", None, None, None));
+        block_on(game.show("mei", None, None, None, None));
         block_on(game.hide("rin", None));
         block_on(game.narrator("Two."));
         assert_eq!(
@@ -1552,7 +1564,7 @@ mod tests {
         // it feeds) must not keep a character the new scene removed.
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.show("mei", None, None, None).await;
+            game.show("mei", None, None, None, None).await;
             game.scene("office").play().await;
         });
         assert_eq!(
@@ -1580,7 +1592,7 @@ mod tests {
         block_on(async {
             game.scene("street").play().await;
             game.narrator("intro").await; // entry 0
-            game.show("mei", None, None, None).await;
+            game.show("mei", None, None, None, None).await;
             game.narrator("with mei").await; // entry 1
         });
         game.rollback_to(0);
@@ -1594,7 +1606,7 @@ mod tests {
         );
         // Past the target the story shows mei again, live.
         block_on(async {
-            game.show("mei", None, None, None).await;
+            game.show("mei", None, None, None, None).await;
             game.narrator("with mei").await;
         });
         assert_eq!(

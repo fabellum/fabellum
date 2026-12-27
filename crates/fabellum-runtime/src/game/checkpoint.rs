@@ -46,7 +46,7 @@ impl<R: Renderer> Game<R> {
             }
         }
         for (character, expression) in &checkpoint.sprites {
-            self.present(character, expression.as_deref(), None, None)
+            self.present(character, expression.as_deref(), None, None, None)
                 .await;
         }
     }
@@ -220,7 +220,7 @@ impl<R: Renderer> Game<R> {
             self.renderer.hide(character, None).await;
         }
         for (character, expression) in &target {
-            self.present(character, expression.as_deref(), None, None)
+            self.present(character, expression.as_deref(), None, None, None)
                 .await;
         }
     }

@@ -646,7 +646,7 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     if fabellum_runtime::save::handle_overlay(game, "start", &mut ()).await {
         return;
     }
-    game.show("mei", Some("neutral"), None, None).await;
+    game.show("mei", Some("neutral"), None, None, None).await;
     game.say("mei", "Hello.").await;
     if fabellum_runtime::save::handle_overlay(game, "start", &mut ()).await {
         return;
@@ -992,7 +992,7 @@ fn main() {
     fn emits_bare_scene_and_show_without_expression() {
         let source = generate_source("label start:\n    scene room\n    show mei\n");
         assert!(source.contains(r#"game.scene("room").play().await;"#));
-        assert!(source.contains(r#"game.show("mei", None, None, None).await;"#));
+        assert!(source.contains(r#"game.show("mei", None, None, None, None).await;"#));
     }
 
     #[test]
@@ -1006,7 +1006,7 @@ fn main() {
             "{source}"
         );
         assert!(
-            source.contains(r#"game.show("pause", Some("happy"), None, None).await;"#),
+            source.contains(r#"game.show("pause", Some("happy"), None, None, None).await;"#),
             "{source}"
         );
         assert!(
@@ -1779,7 +1779,8 @@ label end:
             "{source}"
         );
         assert!(
-            source.contains(r#"game.show("mei", Some("happy"), Some("center"), None).await;"#),
+            source
+                .contains(r#"game.show("mei", Some("happy"), Some("center"), None, None).await;"#),
             "{source}"
         );
     }
@@ -1826,7 +1827,9 @@ label end:
             "{source}"
         );
         assert!(
-            source.contains(r#"game.show("mei", None, Some("n(20, dir=\"up\")"), None).await;"#),
+            source.contains(
+                r#"game.show("mei", None, Some("n(20, dir=\"up\")"), None, None).await;"#
+            ),
             "{source}"
         );
     }

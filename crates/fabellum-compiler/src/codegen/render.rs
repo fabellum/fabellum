@@ -125,6 +125,7 @@ fn generate_show(out: &mut String, stmt: &Statement, pad: &str) {
         expression,
         transform,
         with,
+        zorder,
     } = stmt
     else {
         return;
@@ -132,10 +133,14 @@ fn generate_show(out: &mut String, stmt: &Statement, pad: &str) {
     let expr = option_literal(expression.as_deref());
     let placed = option_literal(transform.as_deref());
     let transition = option_literal(with.as_deref());
+    let zorder_lit = match zorder {
+        Some(z) => format!("Some({z})"),
+        None => "None".to_string(),
+    };
     line(
         out,
         &format!(
-            "{pad}game.show({}, {expr}, {placed}, {transition}).await;",
+            "{pad}game.show({}, {expr}, {placed}, {transition}, {zorder_lit}).await;",
             rust_string(character)
         ),
     );

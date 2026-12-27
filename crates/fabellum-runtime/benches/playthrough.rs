@@ -33,6 +33,7 @@ impl Renderer for Noop {
         _expression: Option<&str>,
         _transform: Option<&Transform>,
         _transition: Option<&str>,
+        _zorder: Option<i32>,
     ) {
     }
 
@@ -64,7 +65,7 @@ async fn alpha<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
     game.scene("street").at("night").with("fade").play().await;
     game.play_music("assets/audio/theme.wav").await;
     game.narrator("The city hums after midnight.").await;
-    game.show("mei", Some("neutral"), None, None).await;
+    game.show("mei", Some("neutral"), None, None, None).await;
     game.say("mei", "There you are.").await;
     bench.visits += 1;
     game.jump("beta");

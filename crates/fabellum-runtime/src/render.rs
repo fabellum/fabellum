@@ -92,14 +92,15 @@ pub trait Renderer {
         variant: Option<&str>,
         transition: Option<&str>,
     ) -> impl Future<Output = ()>;
-    /// Puts `character` on stage with an optional expression, transform, and
-    /// transition.
+    /// Puts `character` on stage with an optional expression, transform, transition,
+    /// and z-order (layering depth). Higher z-order values appear on top.
     fn show(
         &mut self,
         character: &str,
         expression: Option<&str>,
         transform: Option<&Transform>,
         transition: Option<&str>,
+        zorder: Option<i32>,
     ) -> impl Future<Output = ()>;
     /// Shows the scene registered under `name` by `image NAME = "path"`;
     /// `path` overrides the conventional asset lookup. The default ignores
@@ -122,8 +123,9 @@ pub trait Renderer {
         expression: Option<&str>,
         transform: Option<&Transform>,
         transition: Option<&str>,
+        zorder: Option<i32>,
     ) -> impl Future<Output = ()> {
-        self.show(character, expression, transform, transition)
+        self.show(character, expression, transform, transition, zorder)
     }
     /// Takes `character` off stage, optionally through `transition`.
     fn hide(&mut self, character: &str, transition: Option<&str>) -> impl Future<Output = ()>;

@@ -81,6 +81,7 @@ impl Renderer for TerminalRenderer {
         expression: Option<&str>,
         transform: Option<&Transform>,
         transition: Option<&str>,
+        _zorder: Option<i32>,
     ) {
         let mut line = format!("[show {character}");
         show_details(&mut line, expression, transform, transition);
@@ -103,6 +104,7 @@ impl Renderer for TerminalRenderer {
         expression: Option<&str>,
         transform: Option<&Transform>,
         transition: Option<&str>,
+        _zorder: Option<i32>,
     ) {
         let mut line = format!("[show {character} = {path}");
         show_details(&mut line, expression, transform, transition);

@@ -22,12 +22,13 @@ pub enum Statement {
         at: Option<String>,
         with: Option<String>,
     },
-    /// `show character [expression] [at transform] [with transition]`.
+    /// `show character [expression] [at transform] [with transition] [zorder n]`.
     Show {
         character: String,
         expression: Option<String>,
         transform: Option<String>,
         with: Option<String>,
+        zorder: Option<i32>,
     },
     /// `hide character [with transition]`.
     Hide {
