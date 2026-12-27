@@ -60,7 +60,13 @@ impl Mapper {
             self.warn(line, "extra `scene` details dropped");
         }
         let variant = at.map_or_default(|v| format!(" at {v}"));
-        let transition = with.map_or_default(|t| format!(" with {t}"));
+        // Ren'Py's instant switch is `with None` (capitalized); Fabellum's
+        // standard name is lowercase `none` and the transition parser is
+        // case-sensitive, so the name is lowercased.
+        let transition = with.map_or_default(|t| {
+            let name = if t == "None" { "none" } else { t };
+            format!(" with {name}")
+        });
         self.emit(line, &format!("scene {image}{variant}{transition}"));
     }
 
@@ -87,7 +93,24 @@ impl Mapper {
             );
             return;
         }
-        let rest: Vec<&str> = words.collect();
+        let mut rest: Vec<&str> = words.collect();
+        // A `with` clause on a sprite has no Fabellum equivalent: Script v0.1
+        // carries transitions only on `scene` (spec §4.3a/§6). The clause is
+        // removed up front and reported on its own, naming the transition,
+        // since it is a loss of presentation rather than just an unknown
+        // extra; whatever follows the clause stays a dropped extra.
+        if let Some(index) = rest.iter().position(|word| *word == "with") {
+            let name = rest.get(index + 1).copied();
+            rest.splice(index..index + 2, []);
+            if let Some(name) = name {
+                self.warn(
+                    line,
+                    &format!(
+                        "`with {name}` dropped; sprite transitions are not in Fabellum Script"
+                    ),
+                );
+            }
+        }
         // `at` introduces the placement; everything before it is the sprite
         // expression and extra details, everything after it is the placement.
         let at = rest.iter().position(|word| *word == "at");
@@ -134,7 +157,24 @@ impl Mapper {
             );
             return;
         }
-        let extras: Vec<&str> = words.collect();
+        let mut extras: Vec<&str> = words.collect();
+        // A `with` clause on a sprite has no Fabellum equivalent: Script v0.1
+        // carries transitions only on `scene` (spec §4.3a/§6). The clause is
+        // removed up front and reported on its own, naming the transition,
+        // since it is a loss of presentation rather than just an unknown
+        // extra; whatever follows the clause stays a dropped extra.
+        if let Some(index) = extras.iter().position(|word| *word == "with") {
+            let name = extras.get(index + 1).copied();
+            extras.splice(index..index + 2, []);
+            if let Some(name) = name {
+                self.warn(
+                    line,
+                    &format!(
+                        "`with {name}` dropped; sprite transitions are not in Fabellum Script"
+                    ),
+                );
+            }
+        }
         if !extras.is_empty() {
             self.warn(line, "extra `hide` details dropped");
         }

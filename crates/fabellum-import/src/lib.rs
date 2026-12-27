@@ -842,9 +842,56 @@ label start:
 
     #[test]
     fn hide_drops_transition_extras_with_a_warning() {
-        let result = imported("label start:\n    hide mei dissolve\n");
+        let result = imported("label start:\n    hide mei with dissolve\n");
         assert_eq!(result.script, "label start:\n    hide mei\n");
-        assert!(!result.warnings.is_empty(), "{:?}", result.warnings);
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("dissolve"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn hide_keeps_reporting_other_extras() {
+        let result = imported("label start:\n    hide mei with dissolve behind\n");
+        assert_eq!(result.script, "label start:\n    hide mei\n");
+        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("dissolve")),
+            "{:?}",
+            result.warnings
+        );
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("extra")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn show_with_transitions_are_dropped_with_a_warning() {
+        let result = imported("label start:\n    show mei happy with dissolve\n");
+        assert_eq!(result.script, "label start:\n    show mei happy\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("dissolve"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_scene_with_none_maps_to_the_standard_name() {
+        // Ren'Py's `with None` is an instant switch; Fabellum's standard
+        // name is lowercase `none`, and the transition parser is
+        // case-sensitive, so the name must be lowercased.
+        let result = imported("label start:\n    scene black with None\n");
+        assert_eq!(result.script, "label start:\n    scene black with none\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]
