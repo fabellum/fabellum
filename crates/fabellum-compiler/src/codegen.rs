@@ -1590,6 +1590,25 @@ label end:
     }
 
     #[test]
+    fn a_string_read_written_to_a_string_field_is_cloned() {
+        // A `String` field behind `&mut story` cannot be moved out (E0507):
+        // every write that reads another String field clones it instead.
+        let source = generate_source(
+            r#"label start:
+    let title = "Chess"
+    let copy = title
+    let other = "x"
+    other = title
+    copy += title
+    narrator "done"
+"#,
+        );
+        assert!(source.contains("story.copy = story.title.clone();"));
+        assert!(source.contains("story.other = story.title.clone();"));
+        assert!(source.contains("story.copy += story.title.clone();"));
+    }
+
+    #[test]
     fn escapes_non_raw_keywords_with_suffix() {
         let source =
             generate_source("label self:\n    narrator \"x\"\nlabel start:\n    jump self\n");

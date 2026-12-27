@@ -94,7 +94,9 @@ fn promote_int(expr: &Expr, vars: &[(String, ty::RustType)]) -> Result<String, C
 /// variable's declared type (spec §5): an `int` written into an `f64` field
 /// becomes a float literal or an `as f64` cast; a `&str` literal written into
 /// a `String` field gets `.to_string()` (Rust has no implicit `&str` →
-/// `String` conversion, E0308).
+/// `String` conversion, E0308); a read of another `String` field gets
+/// `.clone()` — the field sits behind `&mut Story` and cannot be moved out
+/// (E0507).
 ///
 /// # Errors
 ///
@@ -105,8 +107,13 @@ pub(super) fn rust_write(
     value: &Expr,
 ) -> Result<String, CodegenError> {
     let rendered = rust_standalone(value, vars)?;
-    if ty::var_type(vars, name) == Some(ty::RustType::Str) && matches!(value, Expr::Str(_)) {
-        return Ok(format!("{rendered}.to_string()"));
+    if ty::var_type(vars, name) == Some(ty::RustType::Str) {
+        if matches!(value, Expr::Str(_)) {
+            return Ok(format!("{rendered}.to_string()"));
+        }
+        if matches!(value, Expr::Var(_)) && ty::infer_expr(value, vars) == Some(ty::RustType::Str) {
+            return Ok(format!("{rendered}.clone()"));
+        }
     }
     if ty::var_type(vars, name) != Some(ty::RustType::Float) {
         return Ok(rendered);
