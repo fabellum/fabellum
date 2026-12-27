@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
 //! Row construction for the overlay: which rows each screen shows, how new
-//! save slots are numbered, and how overflowing grids split into pages.
+//! save slots are numbered, and how overflowing screens split into pages.
 //!
 //! Save screens show filled slots plus a `+` cell that saves to the first
-//! free number; load screens show only what exists. When a grid overflows
-//! the viewport, pages of at most `page_capacity` cells are built, reserving
-//! two cells for the `Next >` / `< Prev` buttons.
+//! free number; load screens show only what exists. Grid screens (save,
+//! load, gallery) page at full capacity — every tile stays clickable — and
+//! paginate through the footer bar below the tiles. The rollback list
+//! reserves two cells per page for its in-list `Next >` / `< Prev` buttons.
 
 use fabellum_runtime::journal::{JournalEntry, JournalKind};
 use fabellum_runtime::render::GalleryItem;
@@ -46,7 +47,7 @@ pub(crate) struct Row {
     pub(crate) thumbnail: Option<String>,
 }
 
-/// Cells reserved for page navigation on every multi-page grid.
+/// Cells reserved for in-list page navigation on every multi-page list.
 const NAV_CELLS: usize = 2;
 
 /// Main-screen rows: fixed, always the same four.
@@ -203,15 +204,15 @@ pub(crate) fn next_free_slot(slots: &[SlotMeta]) -> String {
     }
 }
 
-/// Slot cells per page once navigation buttons reserve their cells; never
-/// zero, so tiny viewports still page through one slot at a time.
+/// Slot cells per list page once in-list navigation buttons reserve their
+/// cells; never zero, so tiny viewports still page through one slot at a time.
 #[must_use]
 pub(crate) fn effective_capacity(capacity: usize) -> usize {
     capacity.saturating_sub(NAV_CELLS).max(1)
 }
 
 /// Number of pages `len` rows need at `capacity` cells per page; always at
-/// least one.
+/// least one. List pages reserve their navigation cells.
 #[must_use]
 pub(crate) fn page_count(len: usize, capacity: usize) -> usize {
     if len <= capacity {
@@ -220,8 +221,8 @@ pub(crate) fn page_count(len: usize, capacity: usize) -> usize {
     len.div_ceil(effective_capacity(capacity))
 }
 
-/// The rows of one page: its slice of `all`, plus the `Next >` / `< Prev`
-/// buttons when the grid spans multiple pages.
+/// The rows of one list page: its slice of `all`, plus the `Next >` /
+/// `< Prev` buttons when the list spans multiple pages.
 #[must_use]
 pub(crate) fn page_rows(all: &[Row], page: usize, capacity: usize) -> Vec<Row> {
     let total = page_count(all.len(), capacity);
@@ -239,6 +240,30 @@ pub(crate) fn page_rows(all: &[Row], page: usize, capacity: usize) -> Vec<Row> {
         rows.push(nav_row("Next >", RowKind::PageNext));
     }
     rows
+}
+
+/// Number of pages `len` cells need on a grid screen; always at least one.
+/// Grid pages hold full capacity — the footer bar below the tiles carries
+/// the pagination, so no cell is reserved for it.
+#[must_use]
+pub(crate) fn grid_page_count(len: usize, capacity: usize) -> usize {
+    if len <= capacity {
+        return 1;
+    }
+    len.div_ceil(capacity.max(1))
+}
+
+/// The cells of one grid page: a full-capacity slice of `all`, clamped to
+/// the final page.
+#[must_use]
+pub(crate) fn grid_page_rows(all: &[Row], page: usize, capacity: usize) -> Vec<Row> {
+    let total = grid_page_count(all.len(), capacity);
+    if total == 1 {
+        return all.to_vec();
+    }
+    let page = page.min(total - 1);
+    let start = page * capacity;
+    all[start..start.saturating_add(capacity).min(all.len())].to_vec()
 }
 
 fn nav_row(text: &str, kind: RowKind) -> Row {

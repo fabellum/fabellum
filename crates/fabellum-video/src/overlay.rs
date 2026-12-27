@@ -7,11 +7,15 @@
 //! Save (filled slots plus a new-slot cell), Load (existing slots only),
 //! Rollback (journal list), `ConfirmQuit` (the main menu's quit dialog),
 //! Gallery (the CG tiles of the `gallery` statement) — and
-//! turns player input into [`Action`]s the GPU backend applies. Paginated screens — the slot grids, the rollback
-//! list, and the gallery — overflow into `Next >` / `< Prev` pages with a page counter.
+//! turns player input into [`Action`]s the GPU backend applies.
+//! Paginated screens — the slot grids, the rollback list, and the gallery —
+//! overflow into pages with a page counter: grid screens page at full
+//! capacity and navigate through the footer bar below the tiles; the
+//! rollback list reserves in-list `Next >` / `< Prev` cells.
 //! Keeping the machine pure lets the whole flow be tested without a
 //! graphics context.
 
+pub(crate) mod footer;
 mod rows;
 
 use fabellum_runtime::journal::JournalEntry;
@@ -22,8 +26,8 @@ use crate::grid::{Grid, page_capacity};
 use crate::menu::{list_capacity, row_index_at};
 use rows::RowKind;
 use rows::{
-    confirm_rows, gallery_rows, load_rows, main_rows, next_free_slot, page_count, page_rows,
-    rollback_rows, save_rows,
+    confirm_rows, gallery_rows, grid_page_count, grid_page_rows, load_rows, main_rows,
+    next_free_slot, page_count, page_rows, rollback_rows, save_rows,
 };
 
 pub(crate) use rows::Row;
@@ -189,7 +193,10 @@ impl Overlay {
         ) {
             return None;
         }
-        let total = page_count(self.full.len(), self.capacity);
+        let total = match self.screen {
+            Screen::Rollback => page_count(self.full.len(), self.capacity),
+            _ => grid_page_count(self.full.len(), self.capacity),
+        };
         if total == 1 {
             return None;
         }
@@ -236,8 +243,16 @@ impl Overlay {
     }
 
     /// Save / Load screens: a grid of cells. Up/Down step by a column,
-    /// Left/Right by one cell; selection wraps in reading order.
+    /// Left/Right by one cell; selection wraps in reading order. A click
+    /// on the footer bar below the tiles pages instead of selecting.
     fn step_grid(&mut self, input: &Input, count: usize) -> Action {
+        if input.click {
+            let layout = self.footer_layout(input.screen_w, input.screen_h);
+            if let Some(button) = footer::button_at(&layout, input.mouse_x, input.mouse_y) {
+                self.goto_footer(button);
+                return Action::None;
+            }
+        }
         let grid = Grid::new(count, input.screen_w, input.screen_h);
         let column_step = grid.cols().min(count);
         match input.nav {
@@ -337,9 +352,10 @@ impl Overlay {
     }
 
     /// Switches to `screen`, filling its rows and resetting pagination and
-    /// selection. Save, Load, and Rollback open on the last page: the newest
-    /// entries are the ones a player looks for, and they must never sit
-    /// off-screen.
+    /// selection. Save, Load, and Rollback open on the newest page: the
+    /// newest entries are the ones a player looks for, and they must never
+    /// sit off-screen. A grid opens on the page holding the newest cell —
+    /// never on a page the overflow cell alone pushed there.
     fn show(&mut self, screen: Screen) {
         self.screen = screen;
         self.page = 0;
@@ -351,12 +367,12 @@ impl Overlay {
             Screen::Save => {
                 self.full = save_rows(&self.slots);
                 self.capacity = page_capacity(self.screen_w, self.screen_h);
-                self.page = page_count(self.full.len(), self.capacity).saturating_sub(1);
+                self.page = self.newest_page();
             }
             Screen::Load => {
                 self.full = load_rows(&self.slots);
                 self.capacity = page_capacity(self.screen_w, self.screen_h);
-                self.page = page_count(self.full.len(), self.capacity).saturating_sub(1);
+                self.page = self.newest_page();
             }
             Screen::Rollback => {
                 self.full = rollback_rows(&self.entries);
@@ -376,17 +392,39 @@ impl Overlay {
         self.rebuild();
     }
 
+    /// The page holding the newest *save* — the cell a player looks for.
+    /// The `+` cell of the save screen rides past the boundary: twelve
+    /// saves fill page one exactly, so the screen opens there, and the
+    /// new-slot cell alone overflows to page two.
+    fn newest_page(&self) -> usize {
+        let saves = self
+            .full
+            .iter()
+            .filter(|row| row.kind == RowKind::Item)
+            .count();
+        saves.saturating_sub(1) / self.capacity.max(1)
+    }
+
     fn goto_page(&mut self, page: usize) {
         self.page = page;
         self.rebuild();
         self.selected = None;
     }
 
+    /// Jumps to the page a footer-bar button targets, clamped to the
+    /// screen's page count.
+    fn goto_footer(&mut self, button: footer::FooterButton) {
+        let total = grid_page_count(self.full.len(), self.capacity);
+        let page = self.page.min(total.saturating_sub(1));
+        self.goto_page(button.target(page, total));
+    }
+
     fn rebuild(&mut self) {
         self.rows = match self.screen {
-            Screen::Save | Screen::Load | Screen::Rollback | Screen::Gallery => {
-                page_rows(&self.full, self.page, self.capacity)
+            Screen::Save | Screen::Load | Screen::Gallery => {
+                grid_page_rows(&self.full, self.page, self.capacity)
             }
+            Screen::Rollback => page_rows(&self.full, self.page, self.capacity),
             Screen::Main | Screen::ConfirmQuit => self.full.clone(),
         };
     }
@@ -461,14 +499,6 @@ mod tests {
 
     fn texts(rows: &[super::Row]) -> Vec<String> {
         rows.iter().map(|row| row.text.clone()).collect()
-    }
-
-    /// The page's slot cells, navigation buttons filtered out.
-    fn slot_texts(overlay: &Overlay) -> Vec<String> {
-        texts(overlay.rows())
-            .into_iter()
-            .filter(|text| text != "Next >" && text != "< Prev")
-            .collect()
     }
 
     #[test]
@@ -642,8 +672,9 @@ mod tests {
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(220.0));
         // The newest saves live on the last page, so that is where it opens.
+        // Pages hold full capacity (12): slots 13 and the "+" cell sit on it.
         assert_eq!(overlay.page_info(), Some((2, 2)));
-        assert_eq!(texts(overlay.rows())[0], "11");
+        assert_eq!(texts(overlay.rows()), ["13", "+"]);
     }
 
     #[test]
@@ -652,7 +683,28 @@ mod tests {
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(280.0));
         assert_eq!(overlay.page_info(), Some((2, 2)));
-        assert_eq!(texts(overlay.rows())[0], "11");
+        assert_eq!(texts(overlay.rows()), ["13"]);
+    }
+
+    #[test]
+    fn twelve_saves_fit_on_the_first_page() {
+        // The reported bug: twelve saves plus the new-slot cell overflowed
+        // the page and save 11 hid on a second page. Grid pages now hold
+        // full capacity, so page 1 keeps all twelve saves; the footer bar
+        // below the tiles carries the pagination.
+        let slots = numbered_slots(12);
+        let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
+        overlay.step(&click(220.0));
+        assert_eq!(overlay.page_info(), Some((1, 2)));
+        let rows = texts(overlay.rows());
+        assert_eq!(rows.len(), 12);
+        assert_eq!(rows[10], "11");
+        assert_eq!(rows[11], "12");
+        // Next sits right of the centered counter: the second page holds
+        // the new-slot cell alone.
+        assert_eq!(overlay.step(&click_xy(548.0, 575.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((2, 2)));
+        assert_eq!(texts(overlay.rows()), ["+"]);
     }
 
     #[test]
@@ -675,22 +727,19 @@ mod tests {
         let slots = numbered_slots(13);
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(220.0));
-        // 14 rows (13 slots plus the new-slot cell) span two pages once the
-        // navigation buttons reserve their cells — and the screen opens on
-        // the last one, where the newest slots live.
+        // 14 cells (13 slots plus the new-slot cell) span two full pages
+        // of twelve — and the screen opens on the last one, where the
+        // newest slots live.
         assert_eq!(overlay.page_info(), Some((2, 2)));
-        let last = texts(overlay.rows());
-        assert_eq!(last.len(), 5);
-        assert_eq!(last[0], "11");
-        assert_eq!(last[4], "< Prev");
-        // The Prev cell (row 1, column 0 of the 5-cell grid) centers at
-        // (156, 373) and returns to the first page.
-        assert_eq!(overlay.step(&click_xy(156.0, 373.0)), Action::None);
+        assert_eq!(texts(overlay.rows()), ["13", "+"]);
+        // The footer's Prev button sits left of the centered page counter
+        // and returns to the first page.
+        assert_eq!(overlay.step(&click_xy(412.0, 575.0)), Action::None);
         assert_eq!(overlay.page_info(), Some((1, 2)));
         let first = texts(overlay.rows());
-        assert_eq!(first.len(), 11);
+        assert_eq!(first.len(), 12);
         assert_eq!(first[0], "1");
-        assert_eq!(first[10], "Next >");
+        assert_eq!(first[11], "12");
     }
 
     #[test]
@@ -698,22 +747,20 @@ mod tests {
         let slots = numbered_slots(21);
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(220.0));
-        assert_eq!(overlay.page_info(), Some((3, 3)));
-        // The last page holds slot 21 and the new-slot cell; its Prev cell
-        // (the middle of a centered 3-cell row) centers at (696, 300).
-        let mut seen = slot_texts(&overlay);
-        overlay.step(&click_xy(696.0, 300.0));
-        assert_eq!(overlay.page_info(), Some((2, 3)));
-        seen.extend(slot_texts(&overlay));
-        // The middle page is full: 10 slots plus both nav buttons, so its
-        // Prev cell sits in the last column at (588, 446).
-        overlay.step(&click_xy(588.0, 446.0));
-        assert_eq!(overlay.page_info(), Some((1, 3)));
-        seen.extend(slot_texts(&overlay));
-        let expected: Vec<String> = std::iter::once("21".to_string())
+        // 22 cells span two full pages of twelve; the screen opens on the
+        // page holding the newest save.
+        assert_eq!(overlay.page_info(), Some((2, 2)));
+        let mut seen = texts(overlay.rows());
+        assert_eq!(seen.len(), 10);
+        // The footer's Prev button returns to the first page, and every
+        // slot is reachable exactly once across the pages.
+        assert_eq!(overlay.step(&click_xy(412.0, 575.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((1, 2)));
+        seen.extend(texts(overlay.rows()));
+        let expected: Vec<String> = (13..=21)
+            .map(|number| number.to_string())
             .chain(std::iter::once("+".to_string()))
-            .chain((11..=20).map(|number| number.to_string()))
-            .chain((1..=10).map(|number| number.to_string()))
+            .chain((1..=12).map(|number| number.to_string()))
             .collect();
         assert_eq!(seen, expected);
     }
@@ -768,21 +815,16 @@ mod tests {
         let slots = numbered_slots(13);
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);
         overlay.step(&click(280.0));
-        // 13 slots span two pages once the navigation buttons reserve their
-        // cells — and the screen opens on the last one.
+        // 13 slots span two full pages of twelve — and the screen opens on
+        // the last one.
         assert_eq!(overlay.page_info(), Some((2, 2)));
-        let last = texts(overlay.rows());
-        assert_eq!(last.len(), 4);
-        assert_eq!(last[0], "11");
-        assert_eq!(last[3], "< Prev");
-        // The Prev cell (row 0, column 3 of the 4-cell grid) centers at
-        // (804, 300) and returns to the first page.
-        assert_eq!(overlay.step(&click_xy(804.0, 300.0)), Action::None);
+        assert_eq!(texts(overlay.rows()), ["13"]);
+        // The footer's Prev button returns to the first page.
+        assert_eq!(overlay.step(&click_xy(412.0, 575.0)), Action::None);
         assert_eq!(overlay.page_info(), Some((1, 2)));
         let first = texts(overlay.rows());
-        assert_eq!(first.len(), 11);
-        assert_eq!(first[9], "10");
-        assert_eq!(first[10], "Next >");
+        assert_eq!(first.len(), 12);
+        assert_eq!(first[11], "12");
     }
 
     #[test]
@@ -792,6 +834,108 @@ mod tests {
         overlay.step(&click(280.0));
         assert_eq!(texts(overlay.rows()), ["1", "2", "3"]);
         assert_eq!(overlay.page_info(), None);
+        // No pages, no footer bar either.
+        assert!(
+            overlay.footer_buttons().is_empty(),
+            "the footer bar must stay hidden"
+        );
+    }
+
+    // --- Footer navigation bar (grids page below their tiles) ---
+
+    #[test]
+    fn the_footer_lists_only_the_jumps_that_move() {
+        // 60 cells (59 slots plus "+") span five pages; the screen opens
+        // on the newest one. From page 5 the bar offers First, the
+        // midpoint to the first page, and Prev — the midpoint never
+        // repeats an endpoint it would land on anyway.
+        let mut overlay = Overlay::new(&numbered_slots(59), &[], 960.0, 600.0);
+        overlay.step(&click(220.0));
+        assert_eq!(overlay.page_info(), Some((5, 5)));
+        assert_eq!(
+            overlay.footer_buttons(),
+            [
+                super::footer::FooterButton::First,
+                super::footer::FooterButton::MidToFirst,
+                super::footer::FooterButton::Prev
+            ]
+        );
+        // MidToFirst halves the distance: page 3 of 5, whose bar drops the
+        // redundant midpoints and keeps First, Prev, Next, Last.
+        assert_eq!(overlay.step(&click_xy(348.0, 575.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((3, 5)));
+        assert_eq!(
+            overlay.footer_buttons(),
+            [
+                super::footer::FooterButton::First,
+                super::footer::FooterButton::Prev,
+                super::footer::FooterButton::Next,
+                super::footer::FooterButton::Last
+            ]
+        );
+        // First jumps to page 1, whose bar offers Next, MidToLast, Last.
+        assert_eq!(overlay.step(&click_xy(284.0, 575.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((1, 5)));
+        assert_eq!(
+            overlay.footer_buttons(),
+            [
+                super::footer::FooterButton::Next,
+                super::footer::FooterButton::MidToLast,
+                super::footer::FooterButton::Last
+            ]
+        );
+        // MidToLast halves toward the last page: page 3 again…
+        assert_eq!(overlay.step(&click_xy(612.0, 575.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((3, 5)));
+        // …and Last jumps straight to page 5.
+        assert_eq!(overlay.step(&click_xy(676.0, 575.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((5, 5)));
+        // From page 3, First reaches page 1 — not the far end.
+        assert_eq!(overlay.step(&click_xy(284.0, 575.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((1, 5)));
+        // Next walks one page at a time: page 2 of 5.
+        assert_eq!(overlay.step(&click_xy(548.0, 575.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((2, 5)));
+        // On an even page the midpoint is redundant (it would repeat
+        // Prev's neighbor), so page 2's bar is just First, Prev, Next,
+        // Last — and Prev walks back to page 1.
+        assert_eq!(
+            overlay.footer_buttons(),
+            [
+                super::footer::FooterButton::First,
+                super::footer::FooterButton::Prev,
+                super::footer::FooterButton::Next,
+                super::footer::FooterButton::Last
+            ]
+        );
+        assert_eq!(overlay.step(&click_xy(412.0, 575.0)), Action::None);
+        assert_eq!(overlay.page_info(), Some((1, 5)));
+    }
+
+    #[test]
+    fn the_footer_only_serves_grid_screens() {
+        // The rollback list pages inside its rows — its nav buttons live
+        // in the list itself, not in a footer bar.
+        let entries: Vec<JournalEntry> = (0..15)
+            .map(|index| JournalEntry::narrator(&format!("Line {index}.")))
+            .collect();
+        let mut overlay = Overlay::new(&[], &entries, 960.0, 600.0);
+        overlay.step(&click(320.0));
+        assert!(
+            overlay.footer_buttons().is_empty(),
+            "the footer bar must stay hidden"
+        );
+        // So does the main screen, and a grid that fits one page.
+        let mut overlay = Overlay::new(&numbered_slots(3), &[], 960.0, 600.0);
+        assert!(
+            overlay.footer_buttons().is_empty(),
+            "the footer bar must stay hidden"
+        );
+        overlay.step(&click(220.0));
+        assert!(
+            overlay.footer_buttons().is_empty(),
+            "the footer bar must stay hidden"
+        );
     }
 
     // --- Opening directly on a screen (the `overlay` statement) ---
@@ -1133,13 +1277,15 @@ mod tests {
             .map(|index| gallery_item(&format!("cg {index}"), &format!("art/{index}.png"), true))
             .collect();
         let mut overlay = Overlay::new_gallery(&items, 960.0, 600.0);
-        // Thirteen tiles span two pages once the nav cells reserve theirs.
+        // Thirteen tiles span two full pages of twelve; the gallery opens
+        // on the first.
         assert_eq!(overlay.page_info(), Some((1, 2)));
-        assert_eq!(texts(overlay.rows()).len(), 11);
-        // The Next cell sits where the slot grids put it: (588, 446).
-        assert_eq!(overlay.step(&click_xy(588.0, 446.0)), Action::None);
+        assert_eq!(texts(overlay.rows()).len(), 12);
+        // The footer's Next button — right of the centered counter —
+        // reaches the overflow tile.
+        assert_eq!(overlay.step(&click_xy(548.0, 575.0)), Action::None);
         assert_eq!(overlay.page_info(), Some((2, 2)));
-        assert_eq!(texts(overlay.rows()), ["cg 10", "cg 11", "cg 12", "< Prev"]);
+        assert_eq!(texts(overlay.rows()), ["cg 12"]);
     }
 
     #[test]

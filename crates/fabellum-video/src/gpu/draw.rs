@@ -23,7 +23,7 @@ use crate::layout::{
     textbox_top, textbox_visible,
 };
 use crate::menu::{ROW_HEIGHT, band_top, baseline_in_row, row_index_at};
-use crate::overlay::{Overlay, Row, Screen};
+use crate::overlay::{Overlay, Row, Screen, footer};
 use crate::textbox::wrap_text;
 
 use super::Gpu;
@@ -270,7 +270,9 @@ impl Gpu {
     }
 
     /// Save / Load / Gallery screens: a centered grid of cells mirroring the state
-    /// machine's [`Grid`] hit-testing, so what lights up is what activates.
+    /// machine's [`Grid`] hit-testing, so what lights up is what activates,
+    /// with the footer navigation bar below the tiles when the grid spans
+    /// several pages.
     fn draw_overlay_grid(&self, overlay: &Overlay) {
         let rows = overlay.rows();
         let grid = Grid::new(rows.len(), screen_width(), screen_height());
@@ -286,16 +288,42 @@ impl Gpu {
             draw_rectangle(x + 3.0, y + 3.0, w - 6.0, h - 6.0, CELL_FILL);
             self.draw_cell(row, x, y, w, h);
         }
-        if let Some((page, total)) = overlay.page_info()
-            && let Some(last) = rows.len().checked_sub(1)
-            && let Some((_, y, _, h)) = grid.cell_rect(last)
-        {
+        self.draw_footer(overlay, mouse_x, mouse_y);
+    }
+
+    /// The footer navigation bar: page buttons in fixed slots around the
+    /// centered page counter, lit on hover. Hidden when the screen fits
+    /// one page.
+    fn draw_footer(&self, overlay: &Overlay, mouse_x: f32, mouse_y: f32) {
+        let layout = overlay.footer_layout(screen_width(), screen_height());
+        if layout.buttons.is_empty() {
+            return;
+        }
+        let hovered = footer::button_at(&layout, mouse_x, mouse_y);
+        let (ascent, descent) = metrics(PAGE_COUNTER_SIZE);
+        for (button, x, y, w, h) in &layout.buttons {
+            let lit = hovered == Some(*button);
+            let border = if lit { YELLOW } else { GRAY };
+            draw_rectangle(*x, *y, *w, *h, border);
+            draw_rectangle(*x + 2.0, *y + 2.0, *w - 4.0, *h - 4.0, CELL_FILL);
+            let baseline = *y + (*h + ascent - descent) / 2.0;
+            self.draw_centered(
+                &button.to_string(),
+                *x,
+                *w,
+                baseline,
+                PAGE_COUNTER_SIZE,
+                WHITE,
+            );
+        }
+        if let Some((page, total)) = overlay.page_info() {
             let counter = format!("{page}/{total}");
+            let (cx, cy) = layout.counter;
             self.draw_centered(
                 &counter,
-                0.0,
-                screen_width(),
-                y + h + 26.0,
+                cx - 60.0,
+                120.0,
+                cy + 6.0,
                 PAGE_COUNTER_SIZE,
                 GRAY,
             );
