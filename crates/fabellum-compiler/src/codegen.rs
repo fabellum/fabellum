@@ -7,6 +7,7 @@ mod dispatch;
 mod expr;
 mod labels;
 mod menu;
+mod pace;
 mod render;
 mod save;
 mod stmt;
@@ -15,6 +16,7 @@ mod ty;
 mod usage;
 
 use crate::ast::{Program, Statement, StyleValue};
+use std::cell::RefCell;
 use std::fmt::{self, Write};
 
 /// A code generation error (e.g. an uninferable variable type).
@@ -132,11 +134,21 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
     // a nested label is hoisted, and its flat-variable body sees the same
     // state as if it were written at the top level.
     let labels = labels::collect(program);
+    // Long pace runs are hoisted into top-level `static` arrays while the
+    // labels generate; the arrays are emitted after all label functions.
+    let hoisted = RefCell::new(pace::Hoisted::default());
     for label in &labels {
         if label.name == RESET_STORY {
             return Err(error("the label name `fbl_reset_story` is reserved"));
         }
-        stmt::generate_label(&mut out, label, &vars, &transform_names, &labels)?;
+        stmt::generate_label(&mut out, label, &vars, &transform_names, &labels, &hoisted)?;
+        line(&mut out, "");
+    }
+    let defs = hoisted.borrow();
+    if !defs.is_empty() {
+        for def in defs.defs() {
+            line(&mut out, def);
+        }
         line(&mut out, "");
     }
     // Rollback (spec §4.15) rewinds the story variables to their top-level
@@ -320,6 +332,7 @@ mod tests {
     use super::{Flavor, generate, generate_with};
     use crate::lexer::tokenize;
     use crate::parser::parse;
+    use std::fmt::Write as _;
 
     fn generate_source(input: &str) -> String {
         let tokens = tokenize(input).expect("valid source");
@@ -854,6 +867,70 @@ fn main() {
             source.contains(
                 "    game.pause_for(2.5).await;\n    if fabellum_runtime::save::handle_overlay(game, \"start\", &mut ()).await {"
             ),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn emits_a_script_run_for_a_mixed_narrator_pause_pair() {
+        let source = generate_source("label start:\n    narrator \"Question.\"\n    pause 0.1\n");
+        assert!(
+            source.contains("fabellum_runtime::script::run(game, \"start\", &mut (), &["),
+            "{source}"
+        );
+        assert!(
+            source.contains("        Step::Narrator(\"Question.\"),"),
+            "{source}"
+        );
+        assert!(
+            source.contains("        Step::Pause(Some(0.1)),\n    ]).await {"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn a_script_run_stops_the_label_when_a_load_arrives() {
+        let source = generate_source("label start:\n    narrator \"a\"\n    pause\n");
+        assert!(
+            source.contains("]).await {\n        return;\n    }"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn hoists_a_long_dialogue_run_into_a_static_array() {
+        let mut story = String::from("label start:\n");
+        for index in 0..40 {
+            // `write!` to a `String` never fails; the result is dropped here.
+            let _ = writeln!(story, "    narrator \"Line {index}.\"");
+        }
+        let source = generate_source(&story);
+        assert!(
+            source.contains("static FBL_LINES_0: &[(Option<&str>, &str)] = &["),
+            "{source}"
+        );
+        assert!(source.contains("(None, \"Line 39.\"),\n];"), "{source}");
+        assert!(
+            source.contains("dialogue::play(game, \"start\", &mut (), FBL_LINES_0).await"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn hoists_a_long_script_run_into_a_static_array() {
+        let mut story = String::from("label start:\n");
+        for index in 0..40 {
+            // `write!` to a `String` never fails; the result is dropped here.
+            let _ = writeln!(story, "    narrator \"Line {index}.\"\n    pause 0.1");
+        }
+        let source = generate_source(&story);
+        assert!(
+            source.contains("static FBL_SCRIPT_0: &[Step] = &["),
+            "{source}"
+        );
+        assert!(source.contains("Step::Pause(Some(0.1)),\n];"), "{source}");
+        assert!(
+            source.contains("script::run(game, \"start\", &mut (), FBL_SCRIPT_0).await"),
             "{source}"
         );
     }

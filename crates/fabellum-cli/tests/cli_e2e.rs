@@ -125,6 +125,33 @@ fn a_long_dialogue_plays_in_order_and_reaches_the_next_scene() {
 }
 
 #[test]
+fn paced_narration_runs_inline_when_short_and_hoisted_when_long() {
+    let scratch = Scratch::new("paced-pairs");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    let mut story = String::from(
+        "label start:\n    narrator \"Inline a.\"\n    pause 0.05\n    narrator \"Inline b.\"\n    pause 0.05\n    jump bulk\nlabel bulk:\n",
+    );
+    for _ in 0..64 {
+        story.push_str("    narrator \"Question.\"\n    pause 0.05\n");
+    }
+    story.push_str("    narrator \"Finished.\"\n");
+    std::fs::write(scratch.path().join("demo/story.fbl"), story).expect("write story");
+
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    let lines: Vec<&str> = played.lines().collect();
+    assert_eq!(lines.first().copied(), Some("Inline a."));
+    assert_eq!(lines[1], "Inline b.");
+    assert_eq!(
+        lines.iter().filter(|line| **line == "Question.").count(),
+        64,
+        "{played}"
+    );
+    assert_eq!(lines.last().copied(), Some("Finished."));
+}
+
+#[test]
 fn recursive_scene_calls_return_to_the_caller() {
     let scratch = Scratch::new("recursive-calls");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

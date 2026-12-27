@@ -7,8 +7,9 @@ use super::expr::{rust_bool, rust_standalone, rust_string, rust_write};
 use super::labels::LabelRef;
 use super::usage::block_usage;
 use super::{CodegenError, error, line, rust_ident, save, transfer, ty};
-use super::{menu, render};
+use super::{menu, pace, render};
 use crate::ast::{AssignOp, Branch, Statement};
+use std::cell::RefCell;
 use std::fmt::Write;
 
 /// What every statement emission needs beyond the statement itself.
@@ -29,6 +30,9 @@ pub(super) struct Ctx<'a> {
     /// The nested label this statement sits in, if any; a `jump` to it
     /// becomes `continue` so its loop re-enters (spec §4.1).
     pub(super) nested_label: Option<&'a str>,
+    /// Long pace runs collect their hoisted `static` arrays here; the
+    /// caller emits them after all label functions.
+    pub(super) hoisted: &'a RefCell<pace::Hoisted>,
 }
 
 /// Emits one label as a top-level function: its parameters become Rust
@@ -40,6 +44,7 @@ pub(super) fn generate_label(
     vars: &[(String, ty::RustType)],
     transforms: &[&str],
     all_labels: &[LabelRef<'_>],
+    hoisted: &RefCell<pace::Hoisted>,
 ) -> Result<(), CodegenError> {
     let mut usage = block_usage(label.body, !vars.is_empty());
     // The parameter copy lines at the function top write the story fields.
@@ -84,6 +89,7 @@ pub(super) fn generate_label(
         labels: all_labels,
         menu_label: None,
         nested_label: None,
+        hoisted,
     };
     generate_block(out, label.body, 1, &ctx)?;
     line(out, "}");
@@ -96,12 +102,14 @@ pub(super) fn generate_block(
     depth: usize,
     ctx: &Ctx,
 ) -> Result<(), CodegenError> {
-    for run in stmts.chunk_by(|left, right| render::is_dialogue(left) && render::is_dialogue(right))
-    {
-        if let [stmt] = run {
-            generate_statement(out, stmt, depth, ctx)?;
-        } else {
-            render::generate_dialogue(out, run, &"    ".repeat(depth), ctx);
+    // Maximal runs of pace statements (narration, dialogue, pauses) become
+    // one playback call; a lone statement stays inline with its overlay
+    // guard (spec §4.4b).
+    let pad = "    ".repeat(depth);
+    for run in stmts.chunk_by(|left, right| pace::is_pace(left) && pace::is_pace(right)) {
+        match run {
+            [stmt] => generate_statement(out, stmt, depth, ctx)?,
+            run => pace::generate_run(out, run, &pad, ctx),
         }
     }
     Ok(())

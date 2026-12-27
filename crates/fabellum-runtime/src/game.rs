@@ -1376,6 +1376,56 @@ mod tests {
     }
 
     #[test]
+    fn script_runs_narration_say_and_pauses_in_order() {
+        let (mut game, events) = record(&[]);
+        let done = block_on(crate::script::run(
+            &mut game,
+            "start",
+            &mut (),
+            &[
+                crate::script::Step::Narrator("One."),
+                crate::script::Step::Say("mei", "Two."),
+                crate::script::Step::Pause(None),
+                crate::script::Step::Pause(Some(2.5)),
+            ],
+        ));
+        assert!(!done);
+        assert_eq!(
+            *events.borrow(),
+            [
+                Event::Narrate("One.".to_string()),
+                Event::Say("mei".to_string(), "Two.".to_string()),
+                Event::Pause,
+                Event::Pause,
+            ]
+        );
+        assert_eq!(game.journal().len(), 4);
+    }
+
+    #[test]
+    fn script_stops_playing_when_a_rollback_arrives() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let mut game = Game::with_renderer(Recorder {
+            events: Rc::clone(&events),
+            rollback_requests: [0].into(),
+            ..Recorder::default()
+        });
+
+        let rewound = block_on(crate::script::run(
+            &mut game,
+            "scene",
+            &mut (),
+            &[
+                crate::script::Step::Narrator("First."),
+                crate::script::Step::Narrator("Second."),
+            ],
+        ));
+
+        assert!(rewound);
+        assert_eq!(*events.borrow(), [Event::Narrate("First.".to_string())]);
+    }
+
+    #[test]
     fn long_history_sends_only_changed_entries_to_the_renderer() {
         let journal = Rc::new(RefCell::new(Vec::new()));
         let copied_entries = Rc::new(Cell::new(0));

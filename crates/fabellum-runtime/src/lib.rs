@@ -17,6 +17,7 @@ pub mod game;
 pub mod journal;
 pub mod render;
 pub mod save;
+pub mod script;
 
 pub use crate::exec::block_on;
 
@@ -26,4 +27,5 @@ pub mod prelude {
     pub use crate::game::Game;
     pub use crate::render::{Renderer, Style, Transform};
     pub use crate::save::has as has_save;
+    pub use crate::script::Step;
 }
