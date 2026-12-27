@@ -93,17 +93,25 @@ impl Mapper {
         while index < rest.len() {
             match rest[index] {
                 "at" => {
-                    at = rest.get(index + 1).copied();
-                    // A built-in placement (`scene bg at left`) resolves
+                    // A placement is a name or a parameterized call
+                    // (`Fullpan(15.0)`); the call is captured whole as one
+                    // opaque string, like a parameterized transition. A
+                    // built-in placement (`scene bg at left`) resolves
                     // like on `show`: hoist its static definition. A
                     // project-defined transform is already hoisted by its
-                    // own block, so it must not be replaced here.
-                    if let Some(word) = at
-                        && !self.emitted_transforms.contains(word)
-                    {
-                        self.place_builtin(word);
+                    // own block, so it must not be replaced here; a
+                    // parameterized call names neither and passes through.
+                    let after = rest[index + 1..].join(" ");
+                    if let Some(captured) = take_transition(&after) {
+                        at = Some(captured.to_string());
+                        if !captured.contains('(') && !self.emitted_transforms.contains(captured) {
+                            self.place_builtin(captured);
+                        }
+                        index += 1 + captured.split_whitespace().count();
+                    } else {
+                        self.warn(line, "`at` dropped; unsupported placement expression");
+                        index += 1;
                     }
-                    index += 2;
                 }
                 "with" => {
                     let after = rest[index + 1..].join(" ");
@@ -193,9 +201,9 @@ impl Mapper {
         // `at` introduces the placement; everything before it is the sprite
         // expression and extra details, everything after it is the placement.
         let at = rest.iter().position(|word| *word == "at");
-        let (head, after_at): (&[&str], &[&str]) = match at {
-            Some(index) => (&rest[..index], &rest[index + 1..]),
-            None => (rest.as_slice(), &[]),
+        let head: &[&str] = match at {
+            Some(index) => &rest[..index],
+            None => rest.as_slice(),
         };
         // The expression is the first word before `at`, but only when it is a
         // plain name: Ren'Py also allows digit-leading tags (`4p`), string
@@ -218,21 +226,37 @@ impl Mapper {
         let mut dropped: Vec<&str> = head.iter().copied().skip(1).collect();
         let mut transform = None;
         if let Some(index) = at {
-            // A user-defined transform maps when its block emitted at least
-            // one property; Ren'Py's built-in placements (`left`,
-            // `truecenter`, …) map by hoisting their static equivalent.
-            // Placement expressions (`Move(1, 2)`) have no equivalent, and a
-            // block whose properties were all skipped must not be referenced.
-            match after_at {
-                [only] if is_definition_name(only) && self.emitted_transforms.contains(*only) => {
-                    transform = Some(only);
+            // A placement is a name or a parameterized call
+            // (`Fullpan(15.0)`); the call is captured whole as one opaque
+            // string, like a parameterized transition (spec §6).
+            let after = rest[index + 1..].join(" ");
+            let mut extra_from = index;
+            match take_transition(&after) {
+                // A parameterized call has no static equivalent: it passes
+                // through as one opaque string and the runtime shows the
+                // sprite at the default placement.
+                Some(captured) if captured.contains('(') => {
+                    transform = Some(captured.to_string());
+                    extra_from = index + 1 + captured.split_whitespace().count();
                 }
-                [only] if is_definition_name(only) && is_builtin_placement(only) => {
-                    self.place_builtin(only);
-                    transform = Some(only);
+                // A user-defined transform maps when its block emitted at
+                // least one property; Ren'Py's built-in placements (`left`,
+                // `truecenter`, …) map by hoisting their static equivalent.
+                Some(captured) if self.emitted_transforms.contains(captured) => {
+                    transform = Some(captured.to_string());
+                    extra_from = index + 2;
                 }
-                _ => dropped.extend_from_slice(&rest[index..]),
+                Some(captured) if is_builtin_placement(captured) => {
+                    self.place_builtin(captured);
+                    transform = Some(captured.to_string());
+                    extra_from = index + 2;
+                }
+                // A dynamic placement (`foo[1]`) or the name of a skipped
+                // block has no equivalent — the compiler rejects a dangling
+                // bare name — so the whole clause is a dropped extra.
+                _ => {}
             }
+            dropped.extend_from_slice(&rest[extra_from..]);
         }
         if !dropped.is_empty() {
             self.warn(line, "extra `show` details dropped");

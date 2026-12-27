@@ -193,10 +193,15 @@ fn generate_render(
     pad: &str,
     ctx: &Ctx,
 ) -> Result<(), CodegenError> {
+    // A bare transform name must match a top-level `transform` definition;
+    // a parameterized one (`Fullpan(15)`) is a Ren'Py call the story never
+    // defines, so it passes through as an opaque string and the runtime
+    // shows the sprite at its default placement.
     if let Statement::Show {
         transform: Some(name),
         ..
     } = stmt
+        && !name.contains('(')
         && !ctx.transforms.contains(&name.as_str())
     {
         return Err(error(format!("unknown transform `{name}`")));

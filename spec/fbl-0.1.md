@@ -127,6 +127,11 @@ hide <character> [with <transition>]
 transition while the sprite appears or leaves (§6). Sprites and expressions are
 resolved by the runtime; the spec fixes the syntax.
 
+The `at` clause may also carry a parameterized placement — `at Fullpan(15.0)` — naming a
+Ren'Py transform the story never defines. Like a parameterized transition (§6) it is kept
+as one opaque string and passed to the renderer unchanged; an unknown name shows the sprite
+at the renderer's default placement.
+
 ### 4.3a `image`
 
 Defines an image: binds a name to an asset path. Definitions live at the top level of a file
@@ -706,7 +711,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `image bg x = "..."`  | `image x = "..."`          | `bg`/`cg` stripped; definitions hoisted to the top (§4.3a) |
 | `transform x:` block  | `transform x:`             | static properties only (xalign, yalign, zoom, rotate, alpha); hoisted (§4.3b) |
 | `style x:` block      | — (skipped)                | Ren'Py style classes don't map to Fabellum's positional `style` (§4.3c) |
-| `show mei at x`       | `show mei at x`            | user-defined transforms only; built-in placements are dropped with a warning |
+| `show mei at x`       | `show mei at x`            | user-defined transforms map; built-in placements hoist a static block; parameterized calls (`Move(1, 2)`) pass through as opaque strings (§4.3b, §6) |
 | `jump label`          | `jump label`               | identical                               |
 | `call label` / `return` | `call label` / `return`  | identical                               |
 | `if cond:`            | `if cond:`                 | identical                               |

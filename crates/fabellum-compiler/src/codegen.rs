@@ -1744,6 +1744,28 @@ label end:
     }
 
     #[test]
+    fn emits_parameterized_placements_unchanged() {
+        // A parameterized placement (`at Fullpan(15.0)`) names a Ren'Py
+        // transform the story never defines; like a parameterized
+        // transition it passes through as one opaque string, and the
+        // runtime shows the sprite at its default placement. The float
+        // spelling is the lexer's rendering (`15.0` becomes `15`).
+        let source = generate_source(
+            "label start:\n    scene sky at Fullpan(15.0) with locationchange\n    show mei at n(20.0, dir=\"up\")\n",
+        );
+        assert!(
+            source.contains(
+                r#"game.scene("sky").at("Fullpan(15)").with("locationchange").play().await;"#
+            ),
+            "{source}"
+        );
+        assert!(
+            source.contains(r#"game.show("mei", None, Some("n(20, dir=\"up\")"), None).await;"#),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn emits_set_style_calls() {
         let source = generate_source(
             "label start:\n    style dark:\n        size 28\n        color \"#ff0000\"\n    narrator \"hi\"\n",

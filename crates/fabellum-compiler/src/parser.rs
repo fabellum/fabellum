@@ -233,21 +233,26 @@ impl Parser<'_> {
         let mut at = None;
         let mut with = None;
         while matches!(self.peek(), Some(Token::At | Token::With)) {
-            if self.bump() == Some(&Token::At) {
-                at = Some(self.expect_ident()?);
+            let is_at = self.bump() == Some(&Token::At);
+            let name = self.parse_opaque_name()?;
+            if is_at {
+                at = Some(name);
             } else {
-                with = Some(self.parse_transition()?);
+                with = Some(name);
             }
         }
         self.end_statement()?;
         Ok(Statement::Scene { image, at, with })
     }
 
-    /// Parses a transition clause: a name with an optional balanced
+    /// Parses a clause name: an identifier with an optional balanced
     /// parenthesized argument list, kept as one opaque string
-    /// (`Dissolve(0.1)`). The renderer resolves the name; parameterized
-    /// transitions from Ren'Py games pass through unchanged.
-    fn parse_transition(&mut self) -> Result<String, ParseError> {
+    /// (`Dissolve(0.1)`, `Fullpan(15)`). Used for `with` transitions and
+    /// `at` placements; the renderer resolves the name, and parameterized
+    /// forms from Ren'Py games pass through unchanged (a transition maps
+    /// to an instant switch, spec §6; a placement shows at the default
+    /// position, spec §4.3b).
+    fn parse_opaque_name(&mut self) -> Result<String, ParseError> {
         let mut name = self.expect_ident()?;
         if self.peek() != Some(&Token::LParen) {
             return Ok(name);
@@ -291,7 +296,7 @@ impl Parser<'_> {
                 Token::True => args.push_str("true"),
                 Token::False => args.push_str("false"),
                 Token::Null => args.push_str("null"),
-                _ => return Err(Self::error("unsupported transition argument")),
+                _ => return Err(Self::error("unsupported argument")),
             }
         }
         args.push(')');
@@ -329,10 +334,12 @@ impl Parser<'_> {
         let mut transform = None;
         let mut with = None;
         while matches!(self.peek(), Some(Token::At | Token::With)) {
-            if self.bump() == Some(&Token::At) {
-                transform = Some(self.expect_ident()?);
+            let is_at = self.bump() == Some(&Token::At);
+            let name = self.parse_opaque_name()?;
+            if is_at {
+                transform = Some(name);
             } else {
-                with = Some(self.parse_transition()?);
+                with = Some(name);
             }
         }
         self.end_statement()?;
@@ -350,7 +357,7 @@ impl Parser<'_> {
         let mut with = None;
         if self.peek() == Some(&Token::With) {
             self.bump();
-            with = Some(self.parse_transition()?);
+            with = Some(self.parse_opaque_name()?);
         }
         self.end_statement()?;
         Ok(Statement::Hide { character, with })
@@ -902,6 +909,38 @@ mod tests {
                     expression: None,
                     transform: Some("center".to_owned()),
                     with: Some("fade".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_parameterized_placements_as_opaque_names() {
+        // Ren'Py games place sprites with parameterized transforms
+        // (`scene sky at Fullpan(15.0)`, `show ev at n(20.0, dir="up")`);
+        // like parameterized transitions, the call is kept as one opaque
+        // string. The float spelling is the lexer's `f64` rendering, not
+        // the source's (`15.0` becomes `15`).
+        assert_eq!(
+            ast("label start:\n    scene sky at Fullpan(15.0) with locationchange\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Scene {
+                    image: "sky".to_owned(),
+                    at: Some("Fullpan(15)".to_owned()),
+                    with: Some("locationchange".to_owned()),
+                }],
+            }]
+        );
+        assert_eq!(
+            ast("label start:\n    show ev at n(20.0, dir=\"up\")\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Show {
+                    character: "ev".to_owned(),
+                    expression: None,
+                    transform: Some("n(20, dir=\"up\")".to_owned()),
+                    with: None,
                 }],
             }]
         );

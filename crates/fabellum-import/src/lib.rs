@@ -688,11 +688,11 @@ label start:
         assert_eq!(
             result.script,
             "transform left:\n    xalign 0\n    yalign 0.5\n\
-             label start:\n    show mei at left\n    show mei\n"
+             label start:\n    show mei at left\n    show mei at Move(1, 2)\n"
         );
-        // A placement expression still has no equivalent: only `Move(1, 2)`
-        // is dropped.
-        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        // A parameterized placement passes through as one opaque string;
+        // the builtin name is hoisted. Neither produces a warning.
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]
@@ -752,6 +752,59 @@ label start:
              label start:\n    scene street at left with dissolve\n"
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_parameterized_scene_placement_passes_through() {
+        // Ren'Py games place scenes with parameterized transforms
+        // (`scene bg sky at Fullpan(15.0)`); the call has no static
+        // equivalent, so it is kept as one opaque string — the runtime
+        // shows the scene at its default placement.
+        let result = imported("label start:\n    scene bg sky at Fullpan(15.0) with dissolve\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    scene sky at Fullpan(15.0) with dissolve\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_multi_word_parameterized_placement_is_captured_whole() {
+        // The argument list may contain spaces; the whole call is one
+        // placement, not a dropped extra.
+        let result = imported("label start:\n    show ev rin at n(20.0, dir=\"up\")\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show ev rin at n(20.0, dir=\"up\")\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn words_after_a_parameterized_placement_are_dropped_extras() {
+        let result = imported("label start:\n    show mei at n(20.0) behind rain\n");
+        assert_eq!(result.script, "label start:\n    show mei at n(20.0)\n");
+        assert!(
+            result.warnings[0]
+                .message
+                .contains("extra `show` details dropped"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_dynamic_scene_placement_is_dropped_with_a_warning() {
+        // `at foo[1]` computes the placement at runtime; Fabellum Script
+        // carries names only, so the clause is dropped — emitting it would
+        // produce output the compiler rejects.
+        let result = imported("label start:\n    scene sky at foo[1]\n");
+        assert_eq!(result.script, "label start:\n    scene sky\n");
+        assert!(
+            result.warnings[0].message.contains("`at` dropped"),
+            "{:?}",
+            result.warnings
+        );
     }
 
     #[test]
