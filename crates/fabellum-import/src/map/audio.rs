@@ -4,7 +4,7 @@
 //! Audio and timing statements: `play`, `voice`, `stop`, and `pause`.
 
 use crate::scan::Line;
-use crate::text::find_string_span;
+use crate::text::{find_string_span, normalize_string};
 
 use super::Mapper;
 
@@ -31,7 +31,7 @@ impl Mapper {
         if !before.is_empty() || !after.is_empty() {
             self.warn(line, "extra `play` details dropped");
         }
-        self.emit(line, &format!("{kind} {string}"));
+        self.emit(line, &format!("{kind} {}", normalize_string(string)));
     }
 
     pub(super) fn voice_(&mut self, line: &Line, tail: &str) {
@@ -44,7 +44,7 @@ impl Mapper {
         if !before.is_empty() || !after.is_empty() {
             self.warn(line, "extra `voice` details dropped");
         }
-        self.emit(line, &format!("voice {string}"));
+        self.emit(line, &format!("voice {}", normalize_string(string)));
     }
 
     pub(super) fn stop(&mut self, line: &Line, tail: &str) {

@@ -474,6 +474,12 @@ mod tests {
     }
 
     #[test]
+    fn lexes_tab_and_carriage_return_escapes() {
+        let tokens = lex("\"a\\tb\\rc\"");
+        assert_eq!(tokens, vec![Token::Str("a\tb\rc".to_owned()), Token::Eof]);
+    }
+
+    #[test]
     fn lexes_escaped_quote_in_single_quoted_string() {
         let tokens = lex("'it\\'s'");
         assert_eq!(tokens, vec![Token::Str("it's".to_owned()), Token::Eof]);

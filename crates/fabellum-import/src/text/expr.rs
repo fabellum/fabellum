@@ -215,6 +215,10 @@ mod tests {
         assert_eq!(map_expression("x if y else 1", &declared), None);
         assert_eq!(map_expression("\"\"\"a\"\"\"", &declared), None);
         assert_eq!(map_expression("\"a\" \"b\"", &declared), None);
-        assert_eq!(map_expression("\"tab\\there\"", &declared), None);
+        assert_eq!(map_expression("\"tab\\qhere\"", &declared), None);
+        assert_eq!(
+            map_expression("\"a\\tb\"", &declared).as_deref(),
+            Some("\"a\\tb\"")
+        );
     }
 }

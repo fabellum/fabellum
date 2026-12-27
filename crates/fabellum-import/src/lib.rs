@@ -247,6 +247,46 @@ label start:
     }
 
     #[test]
+    fn a_python_unknown_escape_in_dialogue_becomes_an_escaped_backslash() {
+        // Python keeps the backslash for an unknown escape (`\%` is a literal
+        // backslash plus `%`); Fabellum needs `\\%` to say the same thing.
+        let result = imported("label start:\n    player \"It's not 100\\% perfect.\"\n");
+        assert!(
+            result
+                .script
+                .contains("player \"It's not 100\\\\% perfect.\""),
+            "{}",
+            result.script
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_python_unknown_escape_in_a_condition_is_normalized() {
+        let result = imported(
+            "define tag = \"x\"\n\
+             label start:\n    \
+             if tag == \"100\\%\":\n        narrator \"a\"\n",
+        );
+        assert!(
+            result.script.contains("if tag == \"100\\\\%\":"),
+            "{}",
+            result.script
+        );
+    }
+
+    #[test]
+    fn a_python_unknown_escape_in_a_translation_pair_is_normalized() {
+        let result = imported(
+            "language english\n\
+             translate english strings:\n    \
+             old \"100\\%\"\n    \
+             new \"100 percent\"\n",
+        );
+        assert!(result.script.contains("100\\\\%"), "{}", result.script);
+    }
+
+    #[test]
     fn a_menu_choice_with_pass_keeps_its_body() {
         let result = imported("label start:\n    menu:\n        \"quiet\":\n            pass\n");
         assert_eq!(
@@ -1848,7 +1888,7 @@ label start:
     #[test]
     fn a_string_with_an_escape_fbl_does_not_know_is_skipped() {
         let result =
-            imported("define greeting = \"tab\\there\"\nlabel start:\n    narrator \"done\"\n");
+            imported("define greeting = \"tab\\qhere\"\nlabel start:\n    narrator \"done\"\n");
         assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
         assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
         assert!(

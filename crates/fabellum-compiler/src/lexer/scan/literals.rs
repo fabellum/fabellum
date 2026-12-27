@@ -22,7 +22,7 @@ impl Scan<'_> {
     }
 
     /// Consumes a quoted string literal, including both quotes, and pushes `Str`.
-    /// Decodes the escapes `\n`, `\"`, `\'`, `\\`.
+    /// Decodes the escapes `\n`, `\t`, `\r`, `\"`, `\'`, `\\`.
     ///
     /// # Errors
     ///
@@ -48,6 +48,8 @@ impl Scan<'_> {
             };
             match escaped {
                 'n' => text.push('\n'),
+                't' => text.push('\t'),
+                'r' => text.push('\r'),
                 '"' => text.push('"'),
                 '\'' => text.push('\''),
                 '\\' => text.push('\\'),

@@ -4,9 +4,11 @@
 //! Small pure helpers for splitting and inspecting Ren'Py source lines.
 
 mod define;
+mod escape;
 mod expr;
 
 pub(super) use define::{AssignOp, map_literal_value, simple_assign, split_assign, strip_priority};
+pub(super) use escape::{escapes_known, normalize_string, normalize_strings};
 pub(super) use expr::map_expression;
 
 /// Splits a line into its first word (without a trailing colon) and the rest.
@@ -93,18 +95,6 @@ pub(super) fn is_fbl_string(text: &str) -> bool {
         return false;
     };
     start == 0 && end == text.len() && escapes_known(span)
-}
-
-/// True when every `\X` in a closed string literal is one of `\n`, `\"`,
-/// `\'`, `\\` — the escapes the Fabellum lexer decodes.
-fn escapes_known(literal: &str) -> bool {
-    let mut chars = literal.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' && !matches!(chars.next(), Some('n' | '"' | '\'' | '\\')) {
-            return false;
-        }
-    }
-    true
 }
 
 /// True when the whole text is a number Fabellum lexes: an optional `-`,

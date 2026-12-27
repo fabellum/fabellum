@@ -6,7 +6,7 @@
 //! `hide`) live in `display`; audio in `audio`; dialogue in `dialogue`.
 
 use crate::scan::Line;
-use crate::text::{delim_balance, is_label_name};
+use crate::text::{delim_balance, is_label_name, normalize_strings};
 
 use super::Mapper;
 use super::condition;
@@ -75,10 +75,13 @@ impl Mapper {
             self.skip_from = Some(line.indent);
             return;
         }
+        // A string in the condition may carry a Ren'Py escape Fabellum
+        // cannot lex raw; rewrite it before emitting.
+        let condition = normalize_strings(condition);
         self.emit(line, &format!("{keyword} {condition}:"));
         // The condition may read a Python-side global the import skips; the
         // project import declares what nothing introduces.
-        self.note_reads(condition);
+        self.note_reads(&condition);
     }
 
     pub(super) fn else_(&mut self, line: &Line, tail: &str) {
@@ -103,8 +106,9 @@ impl Mapper {
             self.skip_from = Some(line.indent);
             return;
         }
+        let condition = normalize_strings(condition);
         self.emit(line, &format!("while {condition}:"));
-        self.note_reads(condition);
+        self.note_reads(&condition);
     }
 
     pub(super) fn transfer(&mut self, line: &Line, keyword: &str, tail: &str) {

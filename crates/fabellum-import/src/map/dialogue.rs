@@ -6,7 +6,8 @@
 
 use crate::scan::Line;
 use crate::text::{
-    find_string_span, is_definition_name, is_ident_start, quote_open, split_first_word,
+    find_string_span, is_definition_name, is_ident_start, normalize_string, normalize_strings,
+    quote_open, split_first_word,
 };
 
 use super::Mapper;
@@ -33,7 +34,10 @@ impl Mapper {
             self.error(line, "expected a string");
             return;
         };
-        let after = line.text[end..].trim();
+        // Ren'Py escapes that Fabellum cannot lex raw (`\%` and friends) are
+        // rewritten to their Fabellum form before the string is emitted.
+        let string = normalize_string(string);
+        let after = normalize_strings(line.text[end..].trim());
         if after.is_empty() {
             if !self.menu_indents.is_empty() {
                 // A bare string inside a menu is a caption above the choices;
@@ -62,7 +66,7 @@ impl Mapper {
                 );
             }
         } else {
-            let (word, rest) = split_first_word(after);
+            let (word, rest) = split_first_word(&after);
             if word == "if" && rest.ends_with(':') {
                 self.warn(
                     line,
@@ -93,6 +97,9 @@ impl Mapper {
         // token's length) keeps multi-line continuations such as
         // `yes_action=ShowMenu('save')` — whose first token runs past the
         // opening quote — from panicking on an inverted byte range.
+        // Ren'Py escapes that Fabellum cannot lex raw are rewritten before
+        // the string is emitted (see [`normalize_string`]).
+        let string = normalize_string(string);
         let before = &line.text[..start];
         let mut words = before.split_whitespace();
         let Some(character) = words.next() else {

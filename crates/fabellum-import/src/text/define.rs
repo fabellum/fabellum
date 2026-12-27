@@ -118,8 +118,8 @@ pub(crate) fn strip_priority(tail: &str) -> &str {
 /// `True`/`False` become `true`/`false`, and number and string literals
 /// pass through when Fabellum can lex them — the same number grammar
 /// (`_` digit separators, fraction, `e`/`E` exponent) and string escapes
-/// limited to `\n`, `\"`, `\'`, `\\`. Returns `None` for values a `let`
-/// cannot carry — lists, dicts, calls, `None`, variable references,
+/// limited to `\n`, `\t`, `\r`, `\"`, `\'`, `\\`. Returns `None` for values
+/// a `let` cannot carry — lists, dicts, calls, `None`, variable references,
 /// arithmetic — which the importer skips with a warning rather than emits
 /// verbatim (the output would not compile).
 pub(crate) fn map_literal_value(rhs: &str) -> Option<String> {
@@ -180,7 +180,9 @@ mod tests {
         assert_eq!(map_literal_value("\"\\\"\"").as_deref(), Some("\"\\\"\""));
         assert_eq!(map_literal_value("\"\\\\\"").as_deref(), Some("\"\\\\\""));
         assert_eq!(map_literal_value("'\\''").as_deref(), Some("'\\''"));
-        assert_eq!(map_literal_value("\"a\\tb\""), None);
+        assert_eq!(map_literal_value("\"a\\tb\"").as_deref(), Some("\"a\\tb\""));
+        assert_eq!(map_literal_value("\"a\\rb\"").as_deref(), Some("\"a\\rb\""));
+        assert_eq!(map_literal_value("\"a\\qb\""), None);
         assert_eq!(map_literal_value("\"\\u0436\""), None);
     }
 
