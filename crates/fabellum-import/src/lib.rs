@@ -1988,4 +1988,64 @@ label start:
         assert_eq!(result.script, "label start:\n    sayori \"Hi!\"\n");
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
+
+    #[test]
+    fn skips_an_if_whose_condition_is_not_a_fabellum_expression() {
+        // A Ren'Py condition the compiler cannot parse (member access here)
+        // is skipped with a warning, along with its whole `elif`/`else`
+        // chain: no branch of an unmappable condition can run.
+        let source = "\
+label start:
+    if renpy.ios:
+        narrator \"mobile\"
+    elif persistent.hdisabled:
+        narrator \"disabled\"
+    else:
+        narrator \"desktop\"
+    return
+";
+        let result = imported(source);
+        assert_eq!(result.script, "label start:\n    return\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0]
+                .message
+                .contains("not a Fabellum expression"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn skips_a_while_whose_condition_is_not_a_fabellum_expression() {
+        // The same rule covers `while`: a call condition has no Fabellum
+        // equivalent and is skipped with its body.
+        let source = "\
+label start:
+    while renpy.loadable(\"extra.rpy\"):
+        narrator \"tick\"
+    return
+";
+        let result = imported(source);
+        assert_eq!(result.script, "label start:\n    return\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn keeps_a_condition_whose_special_characters_are_inside_string_literals() {
+        // Only characters outside string literals matter: `a.b` inside a
+        // quoted comparison is a plain string value and maps unchanged.
+        let source = "\
+label start:
+    if choice == \"a.b\":
+        narrator \"matched\"
+    return
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "label start:\n    if choice == \"a.b\":\n        narrator \"matched\"\n    return\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
 }

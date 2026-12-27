@@ -8,14 +8,18 @@
 //! with a Fabellum equivalent are rewritten (spec §8); project configuration
 //! is skipped with a warning; anything else is an error. The statement
 //! handlers live in `define` (definition-introducing statements),
-//! `statement` (in-label statements), `audio` (audio and timing), `dialogue`
-//! (dialogue lines), `scene` (scene blocks with transform properties), and
-//! `transform` (reusable placements).
+//! `statement` (labels, menus, and control flow), `display` (`scene`,
+//! `show`, `hide`), `audio` (audio and timing), `dialogue` (dialogue
+//! lines), `scene` (scene blocks with transform properties), and
+//! `transform` (reusable placements). `condition` validates branch and
+//! loop conditions.
 
 mod audio;
 mod backfill;
+mod condition;
 mod define;
 mod dialogue;
+mod display;
 mod flat;
 mod mapped;
 mod mapper;

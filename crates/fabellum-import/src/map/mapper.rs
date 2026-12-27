@@ -127,6 +127,14 @@ impl Mapper {
         if self.skip_body(line) {
             return;
         }
+        // The `elif`/`else` chain of a skipped `if` is skipped with it: with
+        // an unmappable condition, no branch can run. The chain ends at the
+        // first line indented less than the header.
+        if self.skip_from.is_some_and(|header| line.indent == header)
+            && matches!(split_first_word(&line.text).0, "elif" | "else")
+        {
+            return;
+        }
         self.skip_from = None;
         self.skip_init = false;
         if self.in_translate_body(line) {
