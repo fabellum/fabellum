@@ -3,6 +3,12 @@
 
 //! Small pure helpers for splitting and inspecting Ren'Py source lines.
 
+mod define;
+mod expr;
+
+pub(super) use define::{AssignOp, map_literal_value, simple_assign, split_assign, strip_priority};
+pub(super) use expr::map_expression;
+
 /// Splits a line into its first word (without a trailing colon) and the rest.
 pub(super) fn split_first_word(text: &str) -> (&str, &str) {
     let (head, tail) = match text.find(char::is_whitespace) {
@@ -80,77 +86,9 @@ pub(super) fn is_character_call(rhs: &str) -> bool {
         .is_some_and(|rest| rest.trim_start().starts_with('('))
 }
 
-/// If `text` (everything after a `$`) is a plain `name = rhs` assignment — not
-/// a comparison (`==`) or a compound operator (`+=`, `-=`, …) — returns the
-/// variable name and the right-hand side.
-pub(super) fn simple_assign(text: &str) -> Option<(String, String)> {
-    let mut chars = text.char_indices().peekable();
-    let (start, first) = chars.next()?;
-    if !first.is_alphabetic() && first != '_' {
-        return None;
-    }
-    let mut end = start + first.len_utf8();
-    while let Some(&(index, c)) = chars.peek() {
-        if c.is_alphanumeric() || c == '_' {
-            end = index + c.len_utf8();
-            chars.next();
-        } else {
-            break;
-        }
-    }
-    let name = &text[..end];
-    let rest = text[end..].trim_start();
-    if !rest.starts_with('=') || rest.starts_with("==") || rest.starts_with("=>") {
-        return None;
-    }
-    let rhs = rest[1..].trim();
-    if rhs.is_empty() {
-        return None;
-    }
-    Some((name.to_string(), rhs.to_string()))
-}
-
-/// Drops a Ren'Py init priority (`-2`, `100`) from the start of a
-/// `define`/`default` tail. Fabellum Script has no init priorities — `let`s
-/// run in source order — and only literal values map, so the priority only
-/// loses ordering and the definition still maps.
-pub(super) fn strip_priority(tail: &str) -> &str {
-    let mut rest = tail.trim_start();
-    if let Some(after_sign) = rest.strip_prefix('-') {
-        rest = after_sign;
-    }
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 {
-        return tail;
-    }
-    let after = &rest[digits..];
-    match after.chars().next() {
-        Some(c) if c.is_whitespace() => after.trim_start(),
-        _ => tail,
-    }
-}
-
-/// Normalizes a `define`/`default` value to a Fabellum Script literal:
-/// `True`/`False` become `true`/`false`, and number and string literals
-/// pass through when Fabellum can lex them — the same number grammar
-/// (`_` digit separators, fraction, `e`/`E` exponent) and string escapes
-/// limited to `\n`, `\"`, `\'`, `\\`. Returns `None` for values a `let`
-/// cannot carry — lists, dicts, calls, `None`, variable references,
-/// arithmetic — which the importer skips with a warning rather than emits
-/// verbatim (the output would not compile).
-pub(super) fn map_literal_value(rhs: &str) -> Option<String> {
-    let rhs = rhs.trim();
-    match rhs {
-        "True" => return Some("true".to_string()),
-        "False" => return Some("false".to_string()),
-        _ => {}
-    }
-    (is_fbl_string(rhs) || is_fbl_number(rhs)).then(|| rhs.to_string())
-}
-
 /// True when the whole text is one string literal whose escapes Fabellum
 /// knows.
-fn is_fbl_string(text: &str) -> bool {
+pub(super) fn is_fbl_string(text: &str) -> bool {
     let Some((span, start, end)) = find_string_span(text) else {
         return false;
     };
@@ -308,56 +246,9 @@ fn unwrap_wrapper(text: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        delim_balance, is_character_call, is_definition_name, map_literal_value, quote_open,
-        split_image_assign, strip_priority, strip_translation_wrapper,
+        delim_balance, is_character_call, is_definition_name, quote_open, split_image_assign,
+        strip_translation_wrapper,
     };
-
-    #[test]
-    fn priorities_are_dropped_from_the_front_of_a_tail() {
-        assert_eq!(strip_priority("-2 x = 1"), "x = 1");
-        assert_eq!(strip_priority("100 x = 1"), "x = 1");
-        assert_eq!(strip_priority("x = 1"), "x = 1");
-        assert_eq!(strip_priority("-2x = 1"), "-2x = 1");
-        assert_eq!(strip_priority("-"), "-");
-    }
-
-    #[test]
-    fn literal_values_map_to_themselves_and_booleans_lower_case() {
-        assert_eq!(map_literal_value("42").as_deref(), Some("42"));
-        assert_eq!(map_literal_value("-3.5").as_deref(), Some("-3.5"));
-        assert_eq!(map_literal_value("1e5").as_deref(), Some("1e5"));
-        assert_eq!(map_literal_value("1_000").as_deref(), Some("1_000"));
-        assert_eq!(map_literal_value("\"a\"").as_deref(), Some("\"a\""));
-        assert_eq!(map_literal_value("'a'").as_deref(), Some("'a'"));
-        assert_eq!(map_literal_value("True").as_deref(), Some("true"));
-        assert_eq!(map_literal_value("False").as_deref(), Some("false"));
-    }
-
-    #[test]
-    fn values_a_let_cannot_carry_do_not_map() {
-        assert_eq!(map_literal_value("[1, 2]"), None);
-        assert_eq!(map_literal_value("{\"a\": 1}"), None);
-        assert_eq!(map_literal_value("fn(1)"), None);
-        assert_eq!(map_literal_value("None"), None);
-        assert_eq!(map_literal_value("other"), None);
-        assert_eq!(map_literal_value(".5"), None);
-        assert_eq!(map_literal_value("0x10"), None);
-        assert_eq!(map_literal_value("1."), None);
-        assert_eq!(map_literal_value("1e"), None);
-        assert_eq!(map_literal_value("+5"), None);
-        assert_eq!(map_literal_value("99999999999999999999"), None);
-    }
-
-    #[test]
-    fn only_the_escapes_fbl_decodes_pass_the_string_check() {
-        assert_eq!(map_literal_value("\"a\\nb\"").as_deref(), Some("\"a\\nb\""));
-        assert_eq!(
-            map_literal_value("\"a\\\"b\\\\c\\'d\"").as_deref(),
-            Some("\"a\\\"b\\\\c\\'d\"")
-        );
-        assert_eq!(map_literal_value("\"tab\\there\""), None);
-        assert_eq!(map_literal_value("\"uni\\u0436\""), None);
-    }
 
     #[test]
     fn definition_names_are_plain_identifiers() {

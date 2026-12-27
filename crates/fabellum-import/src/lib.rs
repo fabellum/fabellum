@@ -78,6 +78,7 @@ label start:
     play music \"theme.ogg\"
     stop music
     play sound \"click.ogg\"
+    $ trust = 0
     $ trust += 1
     if trust > 3:
         mei \"I trust you.\"
@@ -103,7 +104,8 @@ label start:
     music \"theme.ogg\"
     music stop
     sound \"click.ogg\"
-    $ trust += 1
+    let trust = 0
+    trust = trust + 1
     if trust > 3:
         mei \"I trust you.\"
     menu:
@@ -142,7 +144,7 @@ label start:
     let trust = 0
     while trust < 3:
         narrator \"tick\"
-        $ trust += 1
+        trust = trust + 1
     while true:
         narrator \"loop\"
         continue
@@ -697,8 +699,8 @@ label start:
             "\
 let trust = 0
 label start:
-    $ trust = 5
-    $ trust += 1
+    trust = 5
+    trust = trust + 1
 "
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
@@ -856,18 +858,153 @@ label start:
         let result = imported("label start:\n    $ trust = 0\n    $ trust = 5\n    $ trust += 1\n");
         assert_eq!(
             result.script,
-            "label start:\n    let trust = 0\n    $ trust = 5\n    $ trust += 1\n"
+            "label start:\n    let trust = 0\n    trust = 5\n    trust = trust + 1\n"
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]
-    fn dollar_calls_stay_verbatim_and_expression_assignments_declare() {
-        let result = imported("label start:\n    $ random()\n    $ score = base + 1\n");
+    fn dollar_calls_and_undeclared_expressions_are_skipped_with_warnings() {
+        let result = imported(
+            "label start:\n    $ random()\n    $ score = base + 1\n    narrator \"done\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+        assert!(
+            result.warnings.iter().all(|w| w.message.starts_with('`')),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn dollar_booleans_map_to_fbl_literals() {
+        let result = imported(
+            "label start:\n    $ flag = True\n    $ other = False\n    narrator \"done\"\n",
+        );
         assert_eq!(
             result.script,
-            "label start:\n    $ random()\n    let score = base + 1\n"
+            "label start:\n    let flag = true\n    let other = false\n    narrator \"done\"\n"
         );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn dollar_expressions_over_declared_variables_map() {
+        let source = "\
+default base = 1
+label start:
+    $ score = base + 1
+    $ doubled = score * 2
+    narrator \"done\"
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+let base = 1
+label start:
+    let score = base + 1
+    let doubled = score * 2
+    narrator \"done\"
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn dollar_compound_operators_desugar_to_full_assignments() {
+        let source = "\
+default n = 0
+label start:
+    $ n += 1
+    $ n -= 2
+    $ n *= 3
+    $ n /= 2
+    narrator \"done\"
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+let n = 0
+label start:
+    n = n + 1
+    n = n - 2
+    n = n * 3
+    n = n / 2
+    narrator \"done\"
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn dollar_compound_on_an_undeclared_variable_is_skipped() {
+        let result = imported("label start:\n    $ n += 1\n    narrator \"done\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn dollar_dotted_names_are_skipped_with_a_warning() {
+        let result =
+            imported("label start:\n    $ persistent.seen = True\n    narrator \"done\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn dollar_list_values_are_skipped_with_a_warning() {
+        let result = imported("label start:\n    $ items = [1, 2]\n    narrator \"done\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn dollar_boolean_and_parenthesized_expressions_map() {
+        let source = "\
+default ready = true
+default power = 1
+label start:
+    $ go = ready and (power > 0)
+    $ stop = not go
+    narrator \"done\"
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+let ready = true
+let power = 1
+label start:
+    let go = ready and (power > 0)
+    let stop = not go
+    narrator \"done\"
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn dollar_booleans_inside_expressions_lowercase() {
+        let source = "\
+default ready = true
+label start:
+    $ go = ready and True
+    narrator \"done\"
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+let ready = true
+label start:
+    let go = ready and true
+    narrator \"done\"
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]

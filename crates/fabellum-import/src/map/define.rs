@@ -6,8 +6,9 @@
 
 use crate::scan::Line;
 use crate::text::{
-    delim_balance, find_string_span, is_character_call, is_label_name, map_literal_value,
-    simple_assign, split_image_assign, strip_priority, strip_translation_wrapper,
+    AssignOp, delim_balance, find_string_span, is_character_call, is_label_name, map_expression,
+    map_literal_value, simple_assign, split_assign, split_image_assign, strip_priority,
+    strip_translation_wrapper,
 };
 
 use super::Mapper;
@@ -137,11 +138,15 @@ impl Mapper {
             .push(format!("image {} = {path}", words.join(" ")));
     }
 
-    /// `$ …` — Ren'Py's inline-expression sugar. A first `$ x = rhs` introduces
-    /// the variable (`let x = rhs`); later ones and compound operators are kept
-    /// verbatim so they compile as assignments. A `$` statement whose
-    /// expression spans several lines is arbitrary Python: the whole statement
-    /// is skipped.
+    /// `$ …` — Ren'Py's inline-expression sugar. `$ x = value` introduces
+    /// the variable when it is new (`let x = value`) and reassigns it
+    /// afterwards (`x = value`); a compound operator (`x += 1`) desugars to
+    /// a full assignment (`x = x + 1`). The value maps only over declared
+    /// variables, literals, and the operators both languages share —
+    /// anything else (a call, a list, a dotted name, an undeclared
+    /// variable) is skipped with a warning rather than emitted verbatim,
+    /// because the output would not compile. A `$` statement that spans
+    /// several lines is arbitrary Python: the whole statement is skipped.
     pub(super) fn dollar(&mut self, line: &Line) {
         let balance = delim_balance(&line.text);
         if balance > 0 {
@@ -153,12 +158,40 @@ impl Mapper {
             return;
         }
         let rest = line.text[1..].trim();
-        if let Some((name, rhs)) = simple_assign(rest)
-            && self.declared.insert(name.clone())
-        {
-            self.emit(line, &format!("let {name} = {rhs}"));
-        } else {
-            self.emit(line, &line.text);
+        let Some((name, op, rhs)) = split_assign(rest) else {
+            self.warn(
+                line,
+                "`$` statement skipped; only assignments to plain names map",
+            );
+            return;
+        };
+        let Some(value) = map_expression(&rhs, &self.declared) else {
+            self.warn(
+                line,
+                "`$` assignment skipped; the value must use declared variables and literals",
+            );
+            return;
+        };
+        match op {
+            AssignOp::Set if self.declared.contains(&name) => {
+                self.emit(line, &format!("{name} = {value}"));
+            }
+            AssignOp::Set => {
+                self.declared.insert(name.clone());
+                self.emit(line, &format!("let {name} = {value}"));
+            }
+            compound if self.declared.contains(&name) => {
+                self.emit(
+                    line,
+                    &format!("{name} = {name} {} {value}", compound.infix()),
+                );
+            }
+            _ => {
+                self.warn(
+                    line,
+                    "`$` assignment skipped; the variable is not declared yet",
+                );
+            }
         }
     }
 }
