@@ -1536,19 +1536,47 @@ label start:
     }
 
     #[test]
-    fn a_scene_block_is_skipped_with_a_warning() {
-        // `scene X:` opens a block of transform properties and animation
-        // commands; these are not in Fabellum Script, so the block is skipped.
+    fn a_scene_block_maps_to_a_hoisted_transform() {
+        // `scene X:` opens a block of transform properties; the static
+        // properties (xalign, zoom, …) are collected into a hoisted
+        // `transform` and the scene references it with `at`.
         let result = imported(
             "label start:\n    scene bg track:\n        xalign 0.5\n        zoom 1.0\n    narrator \"after\"\n",
         );
-        assert_eq!(result.script, "label start:\n    narrator \"after\"\n");
+        assert_eq!(
+            result.script,
+            "transform scene_transform_0:\n    xalign 0.5\n    zoom 1.0\nlabel start:\n    scene track at scene_transform_0\n    narrator \"after\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_scene_block_with_animation_commands_keeps_the_static_properties() {
+        // Animation commands (`linear`, `easein`, …) are not in Fabellum
+        // Script v0.1; the static properties around them still map, and the
+        // animation commands are warned about, not silently dropped.
+        let result = imported(
+            "label start:\n    scene bg track:\n        xalign 0.5\n        linear 0.1 rotate -6\n",
+        );
+        assert_eq!(
+            result.script,
+            "transform scene_transform_0:\n    xalign 0.5\nlabel start:\n    scene track at scene_transform_0\n"
+        );
         assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
         assert!(
-            result.warnings[0].message.contains("scene"),
+            result.warnings[0].message.contains("linear"),
             "{:?}",
             result.warnings
         );
+    }
+
+    #[test]
+    fn a_scene_block_without_supported_properties_maps_without_a_transform() {
+        // A block whose properties are all unsupported (animation only)
+        // still emits the scene, just without `at`.
+        let result = imported("label start:\n    scene bg track:\n        linear 0.1 rotate -6\n");
+        assert_eq!(result.script, "label start:\n    scene track\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
     }
 
     #[test]

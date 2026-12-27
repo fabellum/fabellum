@@ -35,15 +35,21 @@ impl Mapper {
     }
 
     pub(super) fn scene(&mut self, line: &Line, tail: &str) {
-        // `scene X:` opens a block of transform properties and animation
-        // commands; these are not in Fabellum Script, so the whole block is
-        // skipped.
+        // `scene X:` opens a block of transform properties; collect them and
+        // create a transform when the block closes.
         if tail.trim_end().ends_with(':') {
-            self.warn(
-                line,
-                "`scene` block skipped; transform properties are not in Fabellum Script",
-            );
-            self.skip_from = Some(line.indent);
+            let mut words = tail.split_whitespace();
+            let first = words.next();
+            let image = if first == Some("bg") || first == Some("cg") {
+                words.next()
+            } else {
+                first
+            };
+            let Some(image) = image.map(|word| word.trim_end_matches(':')) else {
+                self.error(line, "`scene` needs an image");
+                return;
+            };
+            self.scene_block = Some((line.number, line.indent, image.to_string(), Vec::new()));
             return;
         }
         let mut words = tail.split_whitespace();

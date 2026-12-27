@@ -8,12 +8,14 @@
 //! skipped with a warning; anything else is an error. The methods live in
 //! this file (dispatch, config skipping, diagnostics), in `define`
 //! (definition-introducing statements), in `statement` (in-label statements),
-//! in `audio` (audio and timing), in `dialogue` (dialogue lines), and in
-//! `transform` (reusable placements).
+//! in `audio` (audio and timing), in `dialogue` (dialogue lines), in
+//! `scene` (scene blocks with transform properties), and in `transform`
+//! (reusable placements).
 
 mod audio;
 mod define;
 mod dialogue;
+mod scene;
 mod statement;
 mod transform;
 mod translate;
@@ -42,6 +44,7 @@ pub(super) fn map(lines: &[Line]) -> (Vec<String>, Vec<Diagnostic>, Vec<Diagnost
     }
     // A block left open at end of input is closed like any other.
     mapper.close_transform_block();
+    mapper.close_scene_block();
     mapper.close_translate_block();
     // Hoisted definitions come first: Fabellum requires them at the top
     // level regardless of where Ren'Py allowed them.
@@ -90,6 +93,9 @@ struct Mapper {
     /// The `transform NAME:` block being collected: header indent, header
     /// line number, name, and the property lines mapped so far.
     transform_block: Option<(usize, usize, String, Vec<String>)>,
+    /// The `scene X:` block being collected: header line number, header
+    /// indent, image name, and the transform property lines mapped so far.
+    scene_block: Option<(usize, usize, String, Vec<String>)>,
     /// The `translate` block being collected, if any.
     translate_block: Option<translate::OpenBlock>,
     /// Running delimiter balance of an open multi-line statement (`call
@@ -132,18 +138,11 @@ impl Mapper {
             return;
         }
         self.close_transform_block();
-        if let Some(header) = self.skip_from
-            && line.indent > header
-        {
-            if self.skip_init {
-                let (keyword, tail) = split_first_word(&line.text);
-                match keyword {
-                    "image" => self.image(line, tail),
-                    "transform" => self.transform(line, tail),
-                    "define" | "default" => self.init_define(line, keyword, tail),
-                    _ => {}
-                }
-            }
+        if self.scene_block_body(line) {
+            return;
+        }
+        self.close_scene_block();
+        if self.skip_body(line) {
             return;
         }
         self.skip_from = None;
@@ -238,6 +237,43 @@ impl Mapper {
             text: joined,
         };
         self.line(&joined);
+        true
+    }
+
+    /// Handles a line inside an open `scene X:` block: deeper-indented lines
+    /// are transform properties. Returns true when the line was consumed.
+    fn scene_block_body(&mut self, line: &Line) -> bool {
+        let Some((_, header, ..)) = self.scene_block else {
+            return false;
+        };
+        if line.indent <= header {
+            return false;
+        }
+        let (keyword, tail) = split_first_word(&line.text);
+        self.scene_block_prop(line, keyword, tail);
+        true
+    }
+
+    /// Handles a line inside an open `skip_from` block: lines indented deeper
+    /// than the block header are skipped. With `skip_init`, `image`,
+    /// `transform`, `define`, and `default` lines still map (definitions are
+    /// hoisted). Returns true when the line was consumed.
+    fn skip_body(&mut self, line: &Line) -> bool {
+        let Some(header) = self.skip_from else {
+            return false;
+        };
+        if line.indent <= header {
+            return false;
+        }
+        if self.skip_init {
+            let (keyword, tail) = split_first_word(&line.text);
+            match keyword {
+                "image" => self.image(line, tail),
+                "transform" => self.transform(line, tail),
+                "define" | "default" => self.init_define(line, keyword, tail),
+                _ => {}
+            }
+        }
         true
     }
 
