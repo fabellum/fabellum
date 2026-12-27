@@ -348,6 +348,27 @@ label start:
     }
 
     #[test]
+    fn an_empty_menu_choice_body_gets_a_pass() {
+        // The `$ replay_end()` call is unmappable (a `$` call drops), leaving
+        // the choice body empty; Fabellum rejects an empty block, so the
+        // backfill fills choice bodies too — the `menu` header itself still
+        // expects choices, never a `pass`.
+        let source = "\
+label start:
+    menu:
+        \"Play\":
+            $ replay_end()
+        \"Quit\":
+            return
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"Play\":\n            pass\n        \"Quit\":\n            return\n"
+        );
+    }
+
+    #[test]
     fn multiline_dialogue_strings_join_into_one_line() {
         let result = imported("label start:\n    mei \"\"\"\n    Hello.\n    \"\"\"\n");
         assert_eq!(

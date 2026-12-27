@@ -5,20 +5,25 @@
 //! call, a dynamic `play`, …) would leave a Fabellum block with no
 //! statements, which the compiler rejects with "expected an indented block".
 //! This pass inserts `pass` — the no-op statement — into every empty
-//! `if`/`elif`/`else`/`while`/`label` body, keeping the block valid without
-//! changing its meaning. `menu` is left alone: its body is choices, not a
-//! statement list, so `pass` is not a valid filler there.
+//! `if`/`elif`/`else`/`while`/`label` body and every empty `menu` choice
+//! body, keeping the block valid without changing its meaning. A `menu`
+//! header itself is left alone: its body is choices, not a statement list,
+//! so `pass` is not a valid filler there — but a choice's body is one.
 
 /// True for a line that opens a statement-body block: it ends with `:` and
-/// its first word is a control-flow or label keyword. A `menu` header does
-/// not qualify (choice body). A line whose `:` sits inside a string (a
-/// dialogue caption, a menu caption) does not end with `:` either.
+/// its first word is a control-flow or label keyword, or it is a `menu`
+/// choice header (a quoted caption — its body is a statement list). A
+/// `menu` header does not qualify (choice body). A dialogue line does not
+/// end with `:` either (the closing quote is the last character).
 fn is_block_header(line: &str) -> bool {
     // Strip the trailing `:` first: `else:` is one word (`else:`), while
     // `if x:` splits to a standalone `if`.
     let Some(head) = line.trim_end().strip_suffix(':') else {
         return false;
     };
+    if head.trim_start().starts_with('"') {
+        return true;
+    }
     matches!(
         head.split_whitespace().next(),
         Some("if" | "elif" | "else" | "while" | "label")
