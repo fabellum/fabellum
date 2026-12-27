@@ -5,7 +5,9 @@
 //! `speaker "text"` lines.
 
 use crate::scan::Line;
-use crate::text::{find_string_span, is_ident_start, quote_open, split_first_word};
+use crate::text::{
+    find_string_span, is_definition_name, is_ident_start, quote_open, split_first_word,
+};
 
 use super::Mapper;
 
@@ -92,10 +94,25 @@ impl Mapper {
         }
         let tail = line.text[end..].trim();
         if let Some(expr) = extras.first() {
-            if extras.len() > 1 || !tail.is_empty() {
-                self.warn(line, "extra dialogue attributes dropped");
+            // The attribute becomes the sprite expression in `show`. Fabellum
+            // Script can only lex plain identifier names, so a digit-leading
+            // or otherwise invalid attribute (DDLC's `4p`, `5c`) is dropped
+            // and the sprite is shown without it, rather than emitted as
+            // output that would not compile.
+            if is_definition_name(expr) {
+                if extras.len() > 1 || !tail.is_empty() {
+                    self.warn(line, "extra dialogue attributes dropped");
+                }
+                self.emit(line, &format!("show {character} {expr}"));
+            } else {
+                self.warn(
+                    line,
+                    &format!(
+                        "`show` attribute `{expr}` dropped; sprite names must be plain identifiers"
+                    ),
+                );
+                self.emit(line, &format!("show {character}"));
             }
-            self.emit(line, &format!("show {character} {expr}"));
         } else if !tail.is_empty() {
             self.warn(line, "`with` dropped from dialogue");
         }

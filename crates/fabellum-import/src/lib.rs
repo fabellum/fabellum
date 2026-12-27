@@ -254,6 +254,60 @@ label start:
     }
 
     #[test]
+    fn a_non_identifier_show_expression_is_dropped_with_a_warning() {
+        // Ren'Py sprite expressions that are not plain names — a digit-leading
+        // tag (`4p`, `4`), a string literal, or a dynamic expression — have no
+        // Fabellum equivalent: the character maps, the expression is dropped.
+        let result = imported("label start:\n    show sayori 4p\n    show sayori 4\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show sayori\n    show sayori\n"
+        );
+        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("4p"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_string_show_expression_is_dropped_with_a_warning() {
+        let result = imported("label start:\n    show console_text \"_\"\n");
+        assert_eq!(result.script, "label start:\n    show console_text\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains('"'),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn show_expression_is_skipped_with_a_warning() {
+        let result = imported(
+            "label start:\n    show expression (\"a\" + b) as x at y\n    narrator \"z\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"z\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("expression"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_repeated_transform_property_keeps_the_last_value() {
+        // `on show:` / `on hide:` sub-blocks both set `alpha`; Fabellum
+        // rejects a duplicated field (E0062), so the last value wins.
+        let result = imported(
+            "transform cgfade:\n    on show:\n        alpha 0.0\n    on hide:\n        alpha 1.0\n",
+        );
+        assert_eq!(result.script, "transform cgfade:\n    alpha 1\n");
+    }
+
+    #[test]
     fn a_call_from_tag_is_dropped_with_a_warning() {
         let result =
             imported("label start:\n    call ask from _call_ask\n    narrator \"after\"\n");
@@ -370,6 +424,25 @@ label start:
                 .warnings
                 .iter()
                 .any(|w| w.message.contains("attributes")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_digit_leading_dialogue_attribute_is_dropped_with_a_warning() {
+        // DDLC writes `s 4p "text"`: the attribute `4p` starts with a digit,
+        // which the Fabellum lexer cannot read as a sprite name. The dialogue
+        // handler must not emit `show s 4p` (it would not compile); instead
+        // the attribute is dropped and the sprite is shown without it.
+        let result = imported("label start:\n    s 4p \"Haaahhh...\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show s\n    s \"Haaahhh...\"\n"
+        );
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("4p"),
             "{:?}",
             result.warnings
         );
@@ -779,6 +852,21 @@ label start:\n    narrator \"x\"\n";
     #[test]
     fn a_broken_image_line_is_skipped_with_a_warning() {
         let result = imported("image bg street\nlabel start:\n    narrator \"x\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("image")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn an_image_with_a_digit_leading_name_is_skipped() {
+        // Fabellum's lexer cannot lex a name word that starts with a digit
+        // (`4p`), so such an image definition is skipped rather than emitted
+        // verbatim as output that would not compile.
+        let result =
+            imported("image sayori 4p = \"art/4p.png\"\nlabel start:\n    narrator \"x\"\n");
         assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
         assert!(
             result.warnings.iter().any(|w| w.message.contains("image")),

@@ -93,6 +93,21 @@ impl Mapper {
             );
             return;
         }
+        // `show expression <expr>` shows a dynamically computed displayable;
+        // Fabellum Script has no equivalent, so the statement is skipped. When
+        // the expression spans several lines, the open delimiter balance is
+        // tracked so the whole statement is skipped, not just its first line.
+        if character == "expression" {
+            self.warn(
+                line,
+                "`show expression` skipped; dynamic expressions are not in Fabellum Script",
+            );
+            let balance = delim_balance(&line.text);
+            if balance > 0 {
+                self.skip_delims = Some(balance);
+            }
+            return;
+        }
         let mut rest: Vec<&str> = words.collect();
         // A `with` clause on a sprite has no Fabellum equivalent: Script v0.1
         // carries transitions only on `scene` (spec §4.3a/§6). The clause is
@@ -118,10 +133,24 @@ impl Mapper {
             Some(index) => (&rest[..index], &rest[index + 1..]),
             None => (rest.as_slice(), &[]),
         };
-        let expression = head
-            .first()
-            .copied()
-            .filter(|word| !POSITION_WORDS.contains(word));
+        // The expression is the first word before `at`, but only when it is a
+        // plain name: Ren'Py also allows digit-leading tags (`4p`), string
+        // literals (`"_"`), and dynamic expressions, none of which Fabellum
+        // Script can lex as a sprite name. Those are dropped with a warning.
+        let first_word = head.first().copied();
+        let expression = first_word
+            .filter(|word| !POSITION_WORDS.contains(word))
+            .filter(|word| is_definition_name(word));
+        if let Some(word) =
+            first_word.filter(|word| !POSITION_WORDS.contains(word) && !is_definition_name(word))
+        {
+            self.warn(
+                line,
+                &format!(
+                    "`show` expression `{word}` dropped; sprite names must be plain identifier words"
+                ),
+            );
+        }
         let mut dropped: Vec<&str> = head.iter().copied().skip(1).collect();
         let mut transform = None;
         if let Some(index) = at {

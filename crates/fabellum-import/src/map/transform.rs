@@ -141,7 +141,17 @@ impl Mapper {
             return;
         };
         if let Some((_, _, _, props)) = self.transform_block.as_mut() {
-            props.push(format!("    {keyword} {number}"));
+            // A property set more than once — most often by an `on show:` and
+            // an `on hide:` sub-block both naming `alpha` — must not produce a
+            // duplicated field (Rust E0062). Ren'Py lets the later property
+            // win, so an existing property of the same keyword is replaced in
+            // place; the last value is the sprite's resting state.
+            let entry = format!("    {keyword} {number}");
+            let prefix = format!("    {keyword} ");
+            match props.iter().position(|prop| prop.starts_with(&prefix)) {
+                Some(index) => props[index] = entry,
+                None => props.push(entry),
+            }
         }
     }
 

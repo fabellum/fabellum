@@ -6,9 +6,9 @@
 
 use crate::scan::Line;
 use crate::text::{
-    AssignOp, delim_balance, find_string_span, is_character_call, is_label_name, map_expression,
-    map_literal_value, simple_assign, split_assign, split_image_assign, strip_priority,
-    strip_translation_wrapper,
+    AssignOp, delim_balance, find_string_span, is_character_call, is_definition_name,
+    map_expression, map_literal_value, simple_assign, split_assign, split_image_assign,
+    strip_priority, strip_translation_wrapper,
 };
 
 use super::Mapper;
@@ -129,7 +129,10 @@ impl Mapper {
         {
             words.remove(0);
         }
-        if words.is_empty() || !words.iter().all(|word| is_label_name(word)) {
+        // Every word must be a plain identifier: Fabellum's lexer cannot lex a
+        // word that starts with a digit (`4p`), so such a name is skipped
+        // rather than emitted as output that would not compile.
+        if words.is_empty() || !words.iter().all(|word| is_definition_name(word)) {
             self.warn(
                 line,
                 "`image` skipped; the name must be plain identifier words",
