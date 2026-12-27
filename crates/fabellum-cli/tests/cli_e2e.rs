@@ -53,6 +53,12 @@ fn stdout_text(out: &Output) -> String {
 /// creation; the rest of the suite — compiler, runtime, terminal playback —
 /// still runs everywhere.
 fn graphics_can_launch() -> bool {
+    // Windowed e2e tests open real game windows (and play audio), so they are
+    // opt-in: `FBL_E2E_GRAPHICS=1 cargo test` runs them, a plain `cargo test`
+    // stays quiet and fast. CI on Linux never has a display anyway.
+    if std::env::var_os("FBL_E2E_GRAPHICS").is_none() {
+        return false;
+    }
     if !cfg!(target_os = "linux") {
         return true;
     }
@@ -63,7 +69,7 @@ fn graphics_can_launch() -> bool {
 macro_rules! skip_without_display {
     () => {
         if !graphics_can_launch() {
-            eprintln!("skipping: headless environment, no display for windowed games");
+            eprintln!("skipping: windowed e2e; run with FBL_E2E_GRAPHICS=1 to enable");
             return;
         }
     };
