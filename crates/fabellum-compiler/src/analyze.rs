@@ -41,6 +41,10 @@ struct Scope {
     lets: HashSet<String>,
     /// Each label's parameters, for `call` argument checks (spec §4.1).
     label_params: HashMap<String, Vec<Param>>,
+    /// Every labeled `menu` name: a menu loop's re-display target, not a
+    /// dispatch entry (spec §4.5). A jump may target it only from inside the
+    /// menu's own choices; `call` never targets one.
+    menu_labels: HashSet<String>,
 }
 
 /// Check a parsed program: unique labels, an existing `start` entry point,
@@ -60,7 +64,7 @@ pub fn analyze(program: &Program) -> Result<(), AnalyzeError> {
     if !scope.labels.contains("start") {
         return Err(error("missing entry point `start`"));
     }
-    check(program, &scope, 0)
+    check(program, &scope, 0, None)
 }
 
 /// Collect label and variable names, rejecting duplicates. Labels are
@@ -103,6 +107,9 @@ fn collect(stmts: &[Statement], scope: &mut Scope) -> Result<(), AnalyzeError> {
                 {
                     return Err(error(format!("duplicate label `{label}`")));
                 }
+                if let Some(label) = label {
+                    scope.menu_labels.insert(label.clone());
+                }
                 for choice in choices {
                     collect(&choice.body, scope)?;
                 }
@@ -129,16 +136,31 @@ fn collect(stmts: &[Statement], scope: &mut Scope) -> Result<(), AnalyzeError> {
 /// inventories. `depth` counts enclosing `while` loops, so `break` and
 /// `continue` are only accepted inside one. Entering a label resets `depth`:
 /// a nested label compiles to its own function (spec §4.1), and `break` or
-/// `continue` cannot cross a function boundary.
-fn check(stmts: &[Statement], scope: &Scope, depth: usize) -> Result<(), AnalyzeError> {
+/// `continue` cannot cross a function boundary. `menu` names the innermost
+/// enclosing labeled menu: a jump may target a menu label only from inside
+/// that menu's own choices (spec §4.5), and the menu scope resets at nested
+/// label boundaries too — the hoisted function has no menu context.
+fn check(
+    stmts: &[Statement],
+    scope: &Scope,
+    depth: usize,
+    menu: Option<&str>,
+) -> Result<(), AnalyzeError> {
     for stmt in stmts {
         match stmt {
             Statement::Jump { label } => {
-                if !scope.labels.contains(label.as_str()) {
+                if scope.menu_labels.contains(label.as_str()) {
+                    if menu != Some(label.as_str()) {
+                        return Err(error(format!("cannot jump to menu `{label}`")));
+                    }
+                } else if !scope.labels.contains(label.as_str()) {
                     return Err(error(format!("unknown label `{label}`")));
                 }
             }
             Statement::Call { label, args } => {
+                if scope.menu_labels.contains(label.as_str()) {
+                    return Err(error(format!("cannot call menu `{label}`")));
+                }
                 if !scope.labels.contains(label.as_str()) {
                     return Err(error(format!("unknown label `{label}`")));
                 }
@@ -161,21 +183,30 @@ fn check(stmts: &[Statement], scope: &Scope, depth: usize) -> Result<(), Analyze
             } => {
                 for branch in branches {
                     check_expr(&branch.condition, &scope.vars)?;
-                    check(&branch.body, scope, depth)?;
+                    check(&branch.body, scope, depth, menu)?;
                 }
                 if let Some(body) = else_body {
-                    check(body, scope, depth)?;
+                    check(body, scope, depth, menu)?;
                 }
             }
-            Statement::Label { body, .. } => check(body, scope, 0)?,
-            Statement::Menu { choices, .. } => {
+            // The menu scope resets at a nested-label boundary like `depth`:
+            // the label also compiles to a hoisted function with no menu
+            // context, so a re-display jump inside it is not sound.
+            Statement::Label { body, .. } => check(body, scope, 0, None)?,
+            Statement::Menu { label, choices, .. } => {
+                // An unlabeled menu keeps the enclosing menu's context,
+                // mirroring codegen's menu-label tracking (spec §4.5).
+                let menu_scope = match label {
+                    Some(name) => Some(name.as_str()),
+                    None => menu,
+                };
                 for choice in choices {
-                    check(&choice.body, scope, depth)?;
+                    check(&choice.body, scope, depth, menu_scope)?;
                 }
             }
             Statement::While { condition, body } => {
                 check_expr(condition, &scope.vars)?;
-                check(body, scope, depth + 1)?;
+                check(body, scope, depth + 1, menu)?;
             }
             Statement::Break if depth == 0 => {
                 return Err(error("`break` outside a loop"));
@@ -374,6 +405,68 @@ mod tests {
     fn rejects_unknown_jump_inside_menu_choice() {
         let source = "label start:\n    menu:\n        \"Go.\":\n            jump ghost\n";
         assert_eq!(error(source), "unknown label `ghost`");
+    }
+
+    #[test]
+    fn rejects_jump_to_a_menu_label_in_another_label() {
+        // AUD-10: a menu label is the menu loop's re-display target, not a
+        // dispatch entry — a jump from another label compiled and silently
+        // ended the game at runtime (dispatch falls through to `_ => None`).
+        let source = concat!(
+            "label start:\n",
+            "    jump pick\n",
+            "label other:\n",
+            "    menu pick:\n",
+            "        \"go\":\n",
+            "            pass\n",
+        );
+        assert_eq!(error(source), "cannot jump to menu `pick`");
+    }
+
+    #[test]
+    fn rejects_call_to_a_menu_label() {
+        // A menu is not a function: `call` has no dispatch entry to bind,
+        // and re-display semantics do not apply to a call.
+        let source = concat!(
+            "label start:\n",
+            "    call pick\n",
+            "label other:\n",
+            "    menu pick:\n",
+            "        \"go\":\n",
+            "            pass\n",
+        );
+        assert_eq!(error(source), "cannot call menu `pick`");
+    }
+
+    #[test]
+    fn accepts_jump_to_the_enclosing_menu_label() {
+        // Guard: the re-display jump inside the menu's own choices stays
+        // legal (spec §4.5) — it compiles to `continue`, not a dispatch jump.
+        let source = concat!(
+            "label start:\n",
+            "    menu again:\n",
+            "        \"go\":\n",
+            "            jump again\n",
+            "        \"stop\":\n",
+            "            return\n",
+        );
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn rejects_menu_jump_from_a_nested_label() {
+        // A nested label also compiles to a hoisted function with no menu
+        // context, so a re-display jump inside it cannot be sound from every
+        // entry path — the menu scope resets at the label boundary, exactly
+        // like `break`/`continue` depth.
+        let source = concat!(
+            "label start:\n",
+            "    menu pick:\n",
+            "        \"go\":\n",
+            "            label inner:\n",
+            "                jump pick\n",
+        );
+        assert_eq!(error(source), "cannot jump to menu `pick`");
     }
 
     #[test]
