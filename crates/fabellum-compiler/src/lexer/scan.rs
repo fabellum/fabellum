@@ -88,6 +88,13 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// The character right after the peeked one, consuming neither.
+    fn peeked_next(&self) -> Option<char> {
+        let mut probe = self.chars.clone();
+        probe.next();
+        probe.peek().copied()
+    }
+
     /// 1-based position of the cursor: the next character to be consumed.
     fn pos(&self) -> (usize, usize) {
         (self.line + 1, self.col + 1)
@@ -163,6 +170,11 @@ impl<'a> Scan<'a> {
             }
             quote @ ('"' | '\'') => self.push_string(quote)?,
             _ if c.is_ascii_digit() => self.push_number()?,
+            // A `.` followed by a digit opens a Python-style float (`.5`);
+            // any other `.` stays an error.
+            '.' if self.peeked_next().is_some_and(|next| next.is_ascii_digit()) => {
+                self.push_number()?;
+            }
             _ if c.is_alphabetic() || c == '_' => self.push_word(),
             '+' => self.push_operator(Token::Plus, Token::PlusEq),
             '-' => self.push_operator(Token::Minus, Token::MinusEq),

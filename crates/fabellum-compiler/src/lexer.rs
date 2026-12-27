@@ -76,6 +76,13 @@ mod tests {
     }
 
     #[test]
+    fn lexes_a_float_without_a_leading_digit() {
+        // Python-style `.5` shows up in Ren'Py transition calls (`Dissolve(.5)`).
+        assert_eq!(lex(".5"), vec![Token::Float(0.5), Token::Eof]);
+        assert_eq!(lex(".5e2"), vec![Token::Float(50.0), Token::Eof]);
+    }
+
+    #[test]
     fn skips_a_line_comment() {
         assert_eq!(lex("# a comment"), vec![Token::Eof]);
     }
