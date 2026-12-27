@@ -105,9 +105,29 @@ impl<R: Renderer> Game<R> {
     /// label from there — plus the picks the label's earlier menus recorded,
     /// which a load replay answers instead of re-asking. `None` before the
     /// label's first utterance: a load then runs the label from the top.
+    ///
+    /// When the player saves while a menu is displayed, the resume point is the
+    /// utterance **before** the menu, not the menu itself. This ensures the
+    /// dialogue leading up to the menu is replayed and displayed, giving the
+    /// player the context they need to make a choice. The menu itself will be
+    /// replayed as a live utterance and wait for input normally.
     #[must_use]
     pub fn label_resume(&self) -> Option<Resume> {
         let point = self.label_utterances.checked_sub(1)?;
+
+        // If the last utterance is a menu, resume at the utterance before it.
+        // This ensures the dialogue before the menu is displayed on load.
+        let last_is_menu = self
+            .journal
+            .entries()
+            .last()
+            .is_some_and(|entry| entry.kind == JournalKind::Menu);
+        let point = if last_is_menu && point > 0 {
+            point - 1
+        } else {
+            point
+        };
+
         Some(Resume {
             point,
             menu_choices: self.label_menu_choices(point),
