@@ -3,7 +3,7 @@
 **Stories, compiled.**
 
 A visual novel engine written in Rust. You write your story in a plain-text script,
-and the compiler turns it into native builds for Windows, macOS, Linux, Web, Android and iOS.
+and the compiler turns it into native builds for Windows, macOS, and Linux.
 
 Fabellum is a spiritual successor to [Ren'Py](https://renpy.org): same idea — a tiny,
 readable scripting language and a fast path from "I have a story" to "my story is a game" —
@@ -17,10 +17,8 @@ runtime, no "please download 200 MB before you can play". The game is a binary t
 ## Why Fabellum
 
 - ⚡ **Native speed.** Compiled, not interpreted. Instant launch, small memory footprint, smooth on weak hardware.
-- 📦 **One project, every platform.** Windows, macOS, Linux, WebAssembly, Android, iOS from a single codebase.
+- 📦 **Native builds.** Windows, macOS, and Linux from a single codebase. WebAssembly support is under development.
 - 🪶 **The script is the game.** Stories live in `.fbl` files — plain-text Fabellum Script: diffable, reviewable, version-controllable, AI-tool friendly.
-- 🎨 **Visual editor in the browser** (Fabellum Studio) for people who'd rather click than code.
-- ☁️ **Cloud builds** (Fabellum Press): push, get signed installers for all platforms — no toolchain on your machine.
 - 🆓 **The engine is free forever** under AGPLv3. No royalties, no license server, no telemetry, no account required to build.
 
 ## Quick start
@@ -69,7 +67,7 @@ achievements — is a library call away.
 |---|---|---|
 | Runtime | Python interpreter, bundled | Native, compiled |
 | Startup | Seconds on cold start | Instant |
-| Mobile | Possible, awkward | First-class target |
+| Mobile | Possible, awkward | Not yet implemented |
 | Ecosystem | 20 years of libraries and tutorials | Starting from zero |
 | Script | `.rpy`, Python-flavoured | `.fbl` (Fabellum Script), minimal and typed |
 
