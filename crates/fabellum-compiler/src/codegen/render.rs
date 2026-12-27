@@ -4,8 +4,36 @@
 //! Emission of renderer-facing commands: scene, character, dialogue, audio.
 
 use super::expr::{rust_float, rust_string};
-use super::{CodegenError, error, line, style_literal};
+use super::stmt::Ctx;
+use super::{CodegenError, error, line, save, style_literal};
 use crate::ast::Statement;
+
+pub(super) fn is_dialogue(stmt: &Statement) -> bool {
+    matches!(stmt, Statement::Narrator { .. } | Statement::Say { .. })
+}
+
+/// Emits static dialogue data so each line shares the same async playback code.
+pub(super) fn generate_dialogue(out: &mut String, run: &[Statement], pad: &str, ctx: &Ctx) {
+    let label = rust_string(ctx.label);
+    let story = save::story_arg(ctx);
+    line(
+        out,
+        &format!("{pad}if fabellum_runtime::dialogue::play(game, {label}, {story}, &["),
+    );
+    for stmt in run {
+        let (speaker, text) = match stmt {
+            Statement::Narrator { text } => (None, text),
+            Statement::Say { speaker, text } => (Some(speaker.as_str()), text),
+            _ => unreachable!("only consecutive dialogue belongs in the run"),
+        };
+        let speaker = option_literal(speaker);
+        let text = rust_string(text);
+        line(out, &format!("{pad}    ({speaker}, {text}),"));
+    }
+    line(out, &format!("{pad}]).await {{"));
+    line(out, &format!("{pad}    return;"));
+    line(out, &format!("{pad}}}"));
+}
 
 /// Emits one renderer-facing command as an awaited `Game` call: `scene`
 /// commits through `.play()`, the rest await directly.

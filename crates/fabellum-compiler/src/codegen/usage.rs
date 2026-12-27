@@ -44,18 +44,19 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
             game: true,
             story: false,
         },
-        // The overlay check after an input statement (narration, dialogue,
-        // pause, the overlay wait) captures every variable, so any
-        // program-wide variable makes the label reference `story`.
+        // Input points and explicit checkpoints pass the story to the
+        // runtime when it has variables to capture or restore.
         Statement::Narrator { .. }
         | Statement::Say { .. }
         | Statement::Pause { .. }
-        | Statement::Overlay => Usage {
+        | Statement::Overlay
+        | Statement::Save { .. }
+        | Statement::Load { .. } => Usage {
             game: true,
             story: has_vars,
         },
-        // Call runs another label; Load restores state and steers game.
-        Statement::Call { .. } | Statement::Load { .. } => Usage {
+        // Call passes both arguments through to the other label.
+        Statement::Call { .. } => Usage {
             game: true,
             story: true,
         },
@@ -92,8 +93,8 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
             }
             usage
         }
-        // Let/Assign always write `story.<name>`; Save captures those fields.
-        Statement::Let { .. } | Statement::Assign { .. } | Statement::Save { .. } => Usage {
+        // Let/Assign always write `story.<name>`.
+        Statement::Let { .. } | Statement::Assign { .. } => Usage {
             game: false,
             story: true,
         },

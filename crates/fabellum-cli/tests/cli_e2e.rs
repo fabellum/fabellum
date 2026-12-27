@@ -207,6 +207,58 @@ fn run_plays_the_story_to_the_end() {
 }
 
 #[test]
+fn a_long_dialogue_plays_in_order_and_reaches_the_next_scene() {
+    let scratch = Scratch::new("long-dialogue");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    let mut story = String::from("label start:\n");
+    story.push_str(&"    narrator \"Question.\"\n    mei \"Reply.\"\n".repeat(512));
+    story.push_str("    jump end\nlabel end:\n    narrator \"Finished.\"\n");
+    std::fs::write(scratch.path().join("demo/story.fbl"), story).expect("write story");
+
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    let lines: Vec<&str> = played.lines().collect();
+    let (last, dialogue) = lines.split_last().expect("played story");
+    assert_eq!(*last, "Finished.");
+    assert_eq!(dialogue.len(), 1024);
+    for pair in dialogue.as_chunks::<2>().0 {
+        assert_eq!(pair[0], "Question.");
+        assert!(pair[1].ends_with("Reply."), "{}", pair[1]);
+    }
+}
+
+#[test]
+fn recursive_scene_calls_return_to_the_caller() {
+    let scratch = Scratch::new("recursive-calls");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        r#"let depth = 3
+label start:
+    call first
+    narrator "Finished."
+label first:
+    narrator "First."
+    depth -= 1
+    if depth > 0:
+        call second
+    narrator "Returned."
+label second:
+    call first
+"#,
+    )
+    .expect("write story");
+
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert_eq!(played.matches("First.").count(), 3, "{played}");
+    assert_eq!(played.matches("Returned.").count(), 3, "{played}");
+    assert!(played.contains("Returned.\nFinished."), "{played}");
+}
+
+#[test]
 fn a_story_with_audio_runs_in_the_terminal() {
     let scratch = Scratch::new("audio");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
@@ -307,7 +359,7 @@ fn saves_and_loads_a_checkpoint() {
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
     std::fs::write(
         scratch.path().join("demo/story.fbl"),
-        "label start:\n    let trust = 0\n    scene street\n    narrator \"opening\"\n    save \"s1\"\n    trust += 5\n    menu:\n        \"start fresh\":\n            narrator \"fresh\"\n            jump finish\n        \"load checkpoint\":\n            load \"s1\"\n            narrator \"unreachable\"\nlabel finish:\n    narrator \"the end\"\n",
+        "let trust = 0\nlet name = \"Mei\"\nlabel start:\n    if trust == 0 and name == \"Mei\":\n        narrator \"checkpoint variables restored\"\n    scene street\n    narrator \"opening\"\n    save \"s1\"\n    trust += 5\n    name = \"Changed\"\n    menu:\n        \"start fresh\":\n            narrator \"fresh\"\n            jump finish\n        \"load checkpoint\":\n            load \"s1\"\n            narrator \"unreachable\"\nlabel finish:\n    narrator \"the end\"\n",
     )
     .expect("write story");
     assert!(run(scratch.path(), &["build", "demo"]).status.success());
@@ -334,6 +386,11 @@ fn saves_and_loads_a_checkpoint() {
     let played = String::from_utf8_lossy(&out.stdout).into_owned();
     // The load jumped back to `start`: its opening ran twice.
     assert_eq!(played.matches("opening").count(), 2, "{played}");
+    assert_eq!(
+        played.matches("checkpoint variables restored").count(),
+        2,
+        "{played}"
+    );
     assert!(played.contains("fresh"), "{played}");
     assert!(played.contains("the end"), "{played}");
     assert!(!played.contains("unreachable"), "{played}");
@@ -794,18 +851,25 @@ fn a_story_with_styles_builds_in_graphics_mode() {
 
 #[test]
 fn a_translated_story_runs_in_the_terminal() {
+    use std::fmt::Write as _;
+
     let scratch = Scratch::new("localization");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
-    std::fs::write(
-        scratch.path().join("demo/story.fbl"),
-        "table ru:\n    \"The end.\" = \"Конец.\"\nlabel start:\n    narrator \"The end.\"\n    language \"ru\"\n    narrator \"The end.\"\n",
-    )
-    .expect("write story");
+    let mut story = String::from("table ru:\n    \"The end.\" = \"Конец.\"\n");
+    for index in 0..2048 {
+        writeln!(story, "    \"Text {index}.\" = \"Перевод {index}.\"").expect("write table");
+    }
+    story.push_str(
+        "label start:\n    narrator \"The end.\"\n    language \"ru\"\n    narrator \"The end.\"\n    narrator \"Text 2047.\"\n    narrator \"Untranslated.\"\n",
+    );
+    std::fs::write(scratch.path().join("demo/story.fbl"), story).expect("write story");
     let out = run(scratch.path(), &["run", "demo"]);
     assert!(out.status.success(), "{}", stderr_text(&out));
     let played = stdout_text(&out);
-    assert!(played.contains("The end."), "{played}");
-    assert!(played.contains("Конец."), "{played}");
+    assert_eq!(
+        played.lines().collect::<Vec<_>>(),
+        ["The end.", "Конец.", "Перевод 2047.", "Untranslated."]
+    );
 }
 
 #[test]

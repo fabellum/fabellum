@@ -11,6 +11,7 @@
 //! [`block_on`], while graphics renderers suspend between frames.
 
 pub mod achievements;
+pub mod dialogue;
 pub mod exec;
 pub mod game;
 pub mod journal;

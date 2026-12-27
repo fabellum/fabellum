@@ -32,8 +32,8 @@ fn hello_example_generates_complete_source() {
         )
     );
     assert!(source.contains("            game.jump(\"ask\");\n            return;"));
-    assert!(source.contains("\"ask\" => ask(&mut game, &mut story).await,"));
-    assert!(source.contains("\"end\" => end(&mut game, &mut story).await,"));
+    assert!(source.contains("\"ask\" => Some(Box::pin(ask(game, self))),"));
+    assert!(source.contains("\"end\" => Some(Box::pin(end(game, self))),"));
 }
 
 #[test]
@@ -62,17 +62,13 @@ fn demo_vn_compiles_through_the_full_pipeline() {
     // The load menu goes through the `overlay` statement (spec §4.12) instead
     // of a handcrafted slot list.
     assert!(rust.contains("game.overlay().await;"));
-    assert!(rust.contains("game.restore(state.checkpoint).await;"));
-    assert!(
-        rust.contains(
-            "save::write(\"wrap_up\", \"auto\", &game.snapshot(), game.journal().base(), "
-        )
-    );
+    assert!(rust.contains("save::handle_overlay(game, \"start\", story).await"));
+    assert!(rust.contains("save::write_story(game, \"wrap_up\", \"auto\", story)"));
     assert!(rust.contains(
         "    let fbl_choice = game.menu(&[\"Hand it over.\", \"Deflect with a joke.\"]).await;"
     ));
-    assert!(rust.contains("\"good_end\" => good_end(&mut game, &mut story).await,"));
-    assert!(rust.contains("\"bad_end\" => bad_end(&mut game, &mut story).await,"));
+    assert!(rust.contains("\"good_end\" => Some(Box::pin(good_end(game, self))),"));
+    assert!(rust.contains("\"bad_end\" => Some(Box::pin(bad_end(game, self))),"));
     assert!(rust.contains("    if story.trust > 0 {"));
 }
 

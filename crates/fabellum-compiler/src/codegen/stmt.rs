@@ -57,8 +57,13 @@ fn generate_block(
     depth: usize,
     ctx: &Ctx,
 ) -> Result<(), CodegenError> {
-    for stmt in stmts {
-        generate_statement(out, stmt, depth, ctx)?;
+    for run in stmts.chunk_by(|left, right| render::is_dialogue(left) && render::is_dialogue(right))
+    {
+        if let [stmt] = run {
+            generate_statement(out, stmt, depth, ctx)?;
+        } else {
+            render::generate_dialogue(out, run, &"    ".repeat(depth), ctx);
+        }
     }
     Ok(())
 }
@@ -102,7 +107,7 @@ fn generate_statement(
         Statement::Call { label } => {
             line(
                 out,
-                &format!("{pad}{}(game, story).await;", rust_ident(label)),
+                &format!("{pad}Box::pin({}(game, story)).await;", rust_ident(label)),
             );
             line(out, &format!("{pad}if game.jump_pending() {{"));
             line(out, &format!("{pad}    return;"));

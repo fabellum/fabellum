@@ -18,8 +18,88 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::{game::Game, render::Renderer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+/// The story variables in a checkpoint, keyed by their names in the script.
+pub type Variables = Map<String, Value>;
+
+/// Script-specific checkpoint data. Generated stories implement this once.
+pub trait CheckpointStory {
+    /// Copies the current variables into a checkpoint.
+    fn capture(&self, variables: &mut Variables);
+
+    /// Restores variables present in the checkpoint.
+    fn restore(&mut self, variables: &Variables);
+
+    /// Reinitializes variables before replaying the story for rollback.
+    fn reset(&mut self);
+}
+
+impl CheckpointStory for () {
+    fn capture(&self, _variables: &mut Variables) {}
+    fn restore(&mut self, _variables: &Variables) {}
+    fn reset(&mut self) {}
+}
+
+/// Saves the current story and display state in the given slot.
+pub fn write_story(
+    game: &Game<impl Renderer>,
+    label: &str,
+    slot: &str,
+    story: &impl CheckpointStory,
+) {
+    write(
+        label,
+        slot,
+        &game.snapshot(),
+        game.journal().base(),
+        |variables| story.capture(variables),
+        game.screenshot(),
+    );
+}
+
+/// Restores a slot and schedules its label. Returns whether the slot loaded.
+pub async fn load_story(
+    game: &mut Game<impl Renderer>,
+    slot: &str,
+    story: &mut impl CheckpointStory,
+) -> bool {
+    let Some(state) = read(slot, |variables| story.restore(variables)) else {
+        return false;
+    };
+    game.restore(state.checkpoint).await;
+    game.reset_journal(state.journal_base);
+    game.jump(&state.label);
+    true
+}
+
+/// Handles requests at an input point. Returns whether the current label
+/// should exit to let the dispatcher resume a loaded or rewound story.
+pub async fn handle_overlay(
+    game: &mut Game<impl Renderer>,
+    label: &str,
+    story: &mut impl CheckpointStory,
+) -> bool {
+    // Re-wait at this input point so another save captures the same checkpoint.
+    while let Some(slot) = game.take_save_request() {
+        write_story(game, label, &slot, story);
+        game.rewait().await;
+    }
+    if let Some(slot) = game.take_load_request()
+        && load_story(game, &slot, story).await
+    {
+        return true;
+    }
+    if let Some(target) = game.take_rollback_request() {
+        story.reset();
+        game.rollback_to(target);
+        game.begin("start");
+        return true;
+    }
+    false
+}
 
 /// The non-story half of a checkpoint: what was playing and what was on
 /// stage. Stored inside the save so a load rebuilds the picture; Ren'Py keeps
@@ -70,7 +150,7 @@ pub fn write(
     slot: &str,
     checkpoint: &Checkpoint,
     journal_base: usize,
-    capture: impl FnOnce(&mut Map<String, Value>),
+    capture: impl FnOnce(&mut Variables),
     thumbnail: Option<Vec<u8>>,
 ) {
     let mut variables = Map::new();
@@ -111,7 +191,7 @@ pub fn write(
 /// Reads checkpoint `slot`: restores variables through `restore` and returns
 /// its state. A missing or corrupt slot warns on stderr and returns `None`,
 /// leaving the story running.
-pub fn read(slot: &str, restore: impl FnOnce(&Map<String, Value>)) -> Option<SaveState> {
+pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
     let path = slot_path(slot);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,

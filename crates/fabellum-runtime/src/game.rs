@@ -4,9 +4,12 @@
 //! `Game`: the object transpiled stories drive — commands mutate the flow,
 //! queries read it (CQRS).
 
-use crate::journal::{Journal, JournalEntry, Utterance};
+mod checkpoint;
+mod definitions;
+
+use crate::journal::{Journal, JournalEntry};
 use crate::render::{GalleryItem, Renderer, Style, TerminalRenderer, Transform};
-use crate::save::Checkpoint;
+use std::collections::HashMap;
 
 /// Drives a transpiled story: dispatches labels, renders text, reads choices.
 ///
@@ -17,7 +20,7 @@ pub struct Game<R> {
     pending_label: Option<String>,
     images: Vec<(String, String)>,
     transforms: Vec<Transform>,
-    tables: Vec<(String, Vec<(String, String)>)>,
+    tables: HashMap<String, HashMap<String, String>>,
     language: Option<String>,
     music: Option<String>,
     scene: Option<(String, Option<String>)>,
@@ -51,7 +54,7 @@ impl<R: Renderer> Game<R> {
             pending_label: None,
             images: Vec::new(),
             transforms: Vec::new(),
-            tables: Vec::new(),
+            tables: HashMap::new(),
             language: None,
             music: None,
             scene: None,
@@ -169,40 +172,6 @@ impl<R: Renderer> Game<R> {
         self.renderer.set_main_menu(on);
     }
 
-    /// Registers the image `name` (a `show`/`scene` key such as `eileen happy`
-    /// or `street night`) at asset `path`, overriding the conventional lookup.
-    /// Registering a name again replaces its path.
-    pub fn define_image(&mut self, name: &str, path: &str) {
-        self.images.retain(|(known, _)| known != name);
-        self.images.push((name.to_string(), path.to_string()));
-    }
-
-    /// Registers the transform `transform` under its own name for `show ... at
-    /// NAME`; registering a name again replaces the definition.
-    pub fn define_transform(&mut self, transform: Transform) {
-        self.transforms.retain(|known| known.name != transform.name);
-        self.transforms.push(transform);
-    }
-
-    /// Registers the translation table `name` (spec §4.14); registering a name
-    /// again replaces its entries.
-    pub fn define_table(&mut self, name: &str, pairs: &[(&str, &str)]) {
-        self.tables.retain(|(known, _)| known != name);
-        self.tables.push((
-            name.to_string(),
-            pairs
-                .iter()
-                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
-                .collect(),
-        ));
-    }
-
-    /// Activates the translation table `name` from this point on; text is
-    /// rendered in that language until another table is activated.
-    pub fn set_language(&mut self, lang: &str) {
-        self.language = Some(lang.to_string());
-    }
-
     /// Puts `character` on stage with an optional expression, transform name,
     /// and transition; a matching image definition overrides the conventional
     /// asset lookup. An unknown transform name is ignored.
@@ -263,7 +232,8 @@ impl<R: Renderer> Game<R> {
         let refs: Vec<&str> = translated.iter().map(String::as_str).collect();
         let chosen = self.renderer.choose(&refs).await;
         self.journal.set_last_choice(chosen);
-        self.renderer.sync_journal(self.journal.entries());
+        self.renderer
+            .update_journal(self.journal.entries(), self.journal.len() - 1);
         chosen
     }
 
@@ -352,123 +322,6 @@ impl<R: Renderer> Game<R> {
         self.music.as_deref()
     }
 
-    /// The rollback journal: every input statement the player saw (spec §4.15).
-    #[must_use]
-    pub fn journal(&self) -> &Journal {
-        &self.journal
-    }
-
-    /// The display snapshot a checkpoint carries: the track playing, the
-    /// backdrop, and the sprites on stage (Ren'Py stores display state in the
-    /// save for the same reason).
-    #[must_use]
-    pub fn snapshot(&self) -> Checkpoint {
-        Checkpoint {
-            music: self.music.clone(),
-            scene: self.scene.clone(),
-            sprites: self.sprites.clone(),
-        }
-    }
-
-    /// Restores a checkpoint's music, backdrop, and sprites — the picture and
-    /// soundtrack as of the save — so a load lands on the screen it was saved
-    /// from, not whatever the menu left on stage.
-    pub async fn restore(&mut self, checkpoint: Checkpoint) {
-        self.restore_music(checkpoint.music).await;
-        if let Some((image, variant)) = &checkpoint.scene {
-            self.commit_scene(image, variant.as_deref(), None).await;
-        }
-        let stage: Vec<String> = self.sprites.iter().map(|(name, _)| name.clone()).collect();
-        for name in stage {
-            if checkpoint.sprites.iter().any(|(known, _)| *known == name) {
-                continue;
-            }
-            self.sprites.retain(|(known, _)| *known != name);
-            if !self.replaying() {
-                self.renderer.hide(&name, None).await;
-            }
-        }
-        for (character, expression) in &checkpoint.sprites {
-            self.present(character, expression.as_deref(), None, None)
-                .await;
-        }
-    }
-
-    /// Restores the music a checkpoint captured: plays `track`, or stops when
-    /// it is `None` — but only when it differs from what already plays, so a
-    /// load never restarts the same track (the restart crackle included).
-    pub async fn restore_music(&mut self, track: Option<String>) {
-        if self.replaying() {
-            return;
-        }
-        if track.as_ref() == self.music.as_ref() {
-            return;
-        }
-        self.music = track;
-        match self.music.as_deref() {
-            Some(track) => self.renderer.play_music(track).await,
-            None => self.renderer.stop_music().await,
-        }
-    }
-
-    /// Rewinds the story to journal entry `target`: the journal drops
-    /// everything from `target` on, and the next replay pass re-executes the
-    /// story silently until `target` renders again. Story variables are the
-    /// caller's responsibility — generated code resets them before calling
-    /// this. The rewind prints a diagnostic line, like saves and loads do.
-    pub fn rollback_to(&mut self, target: usize) {
-        self.journal.truncate_to(target);
-        self.journal.start_replay(target);
-        self.pre_rollback_sprites = self.sprites.clone();
-        self.renderer.sync_journal(self.journal.entries());
-        eprintln!("fabellum: rolled back to {target}");
-    }
-
-    /// Resets the journal for a load: drops everything the old run recorded
-    /// and starts counting from `base`, so the new run's indices stay aligned
-    /// with the checkpoint's saved base (spec §4.15b).
-    pub fn reset_journal(&mut self, base: usize) {
-        self.journal.reset(base);
-        self.renderer.sync_journal(self.journal.entries());
-    }
-
-    /// Takes the renderer's pending save request (the slot its overlay asked
-    /// to save to), clearing it; renderers without an overlay report none.
-    #[must_use]
-    pub fn take_save_request(&mut self) -> Option<String> {
-        self.renderer.take_save_request()
-    }
-
-    /// Takes the renderer's pending load request (the slot its overlay asked
-    /// to load from), clearing it; renderers without an overlay report none.
-    #[must_use]
-    pub fn take_load_request(&mut self) -> Option<String> {
-        self.renderer.take_load_request()
-    }
-
-    /// Takes the renderer's pending rollback request (the journal index its
-    /// overlay asked to rewind to), clearing it; renderers without an overlay
-    /// report none.
-    #[must_use]
-    pub fn take_rollback_request(&mut self) -> Option<usize> {
-        self.renderer.take_rollback_request()
-    }
-
-    /// Re-waits at the current story point: the generated overlay check calls
-    /// this right after writing a save, so saving never advances the story —
-    /// the player keeps reading the line they saved on. Renderers without a
-    /// window return immediately.
-    pub async fn rewait(&mut self) {
-        self.renderer.rewait().await;
-    }
-
-    /// Grabs the current frame as PNG bytes (the save thumbnail); renderers
-    /// without a window report none.
-    #[must_use]
-    pub fn screenshot(&self) -> Option<Vec<u8>> {
-        self.renderer.screenshot()
-    }
-
     async fn commit_scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {
         self.scene = Some((image.to_string(), variant.map(str::to_string)));
         // A scene empties the stage (Ren'Py semantics): the sprites from the
@@ -509,81 +362,6 @@ impl<R: Renderer> Game<R> {
         self.sprites.retain(|(known, _)| known != character);
         self.sprites
             .push((character.to_string(), expression.map(str::to_string)));
-    }
-
-    /// Announces an input statement to the journal and reports whether it
-    /// renders now: a rewind replay suppresses everything before the target
-    /// and re-syncs the display at the target itself (spec §4.15).
-    async fn announce(&mut self, entry: JournalEntry) -> bool {
-        let utterance = self.journal.begin(entry);
-        if utterance == Utterance::Suppressed {
-            return false;
-        }
-        if utterance == Utterance::Resumed {
-            self.sync_display().await;
-        }
-        self.renderer.sync_journal(self.journal.entries());
-        true
-    }
-
-    /// Rebuilds the picture at the rewind target once replay gets there:
-    /// repaint the backdrop, hide the sprites from before the rollback, and
-    /// present the target's own sprites. Music is not touched.
-    async fn sync_display(&mut self) {
-        // Capture the target's sprites before repainting the backdrop: the
-        // scene commit empties the stage, so reading the set afterwards would
-        // always come up empty and drop the target's own sprites.
-        let target = self.sprites.clone();
-        let scene = self.scene.clone();
-        if let Some((image, variant)) = &scene {
-            self.commit_scene(image, variant.as_deref(), None).await;
-        }
-        let stale = std::mem::take(&mut self.pre_rollback_sprites);
-        for (character, _) in &stale {
-            self.renderer.hide(character, None).await;
-        }
-        for (character, expression) in &target {
-            self.present(character, expression.as_deref(), None, None)
-                .await;
-        }
-    }
-
-    /// True while a rewind replay is running: renderer calls stay silent so
-    /// the story re-executes without flickering the screen.
-    fn replaying(&self) -> bool {
-        self.journal.is_replaying()
-    }
-
-    /// Resolves `base` (plus the optional `detail` — a variant or expression)
-    /// through the image definitions: the specific key is tried first, then
-    /// the bare name. Later definitions win.
-    fn resolve_image(&self, base: &str, detail: Option<&str>) -> Option<String> {
-        if let Some(detail) = detail
-            && let Some(path) = self.defined_path(&format!("{base} {detail}"))
-        {
-            return Some(path);
-        }
-        self.defined_path(base)
-    }
-
-    /// Looks `text` up in the active translation table; text without an entry
-    /// passes through unchanged. Returns an owned `String`: a borrowed return
-    /// would tie the `&self` borrow past the renderer call that follows.
-    fn translate(&self, text: &str) -> String {
-        self.language
-            .as_deref()
-            .and_then(|lang| self.tables.iter().rev().find(|(name, _)| name == lang))
-            .and_then(|(_, pairs)| pairs.iter().rev().find(|(key, _)| key == text))
-            .map_or_else(|| text.to_string(), |(_, value)| value.clone())
-    }
-
-    /// The path registered for `name`, when a definition exists.
-    fn defined_path(&self, name: &str) -> Option<String> {
-        self.images
-            .iter()
-            .rev()
-            .find(|(known, _)| known == name)
-            .map(|(_, path)| path.clone())
     }
 }
 
@@ -633,7 +411,7 @@ mod tests {
     use crate::journal::JournalEntry;
     use crate::render::{GalleryItem, Renderer, Style, Transform};
     use crate::save::Checkpoint;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::future::Future;
     use std::rc::Rc;
 
@@ -672,6 +450,7 @@ mod tests {
     struct Recorder {
         events: Rc<RefCell<Vec<Event>>>,
         journal: Rc<RefCell<Vec<JournalEntry>>>,
+        copied_entries: Rc<Cell<usize>>,
         picks: std::collections::VecDeque<usize>,
         save_requests: std::collections::VecDeque<String>,
         load_requests: std::collections::VecDeque<String>,
@@ -816,7 +595,17 @@ mod tests {
             self.rollback_requests.pop_front()
         }
         fn sync_journal(&mut self, entries: &[JournalEntry]) {
+            self.copied_entries
+                .set(self.copied_entries.get() + entries.len());
             *self.journal.borrow_mut() = entries.to_vec();
+        }
+        fn update_journal(&mut self, entries: &[JournalEntry], changed_from: usize) {
+            let suffix = &entries[changed_from..];
+            self.copied_entries
+                .set(self.copied_entries.get() + suffix.len());
+            let mut mirror = self.journal.borrow_mut();
+            mirror.truncate(changed_from);
+            mirror.extend_from_slice(suffix);
         }
         fn screenshot(&self) -> Option<Vec<u8>> {
             self.screenshot.clone()
@@ -828,6 +617,7 @@ mod tests {
         let recorder = Recorder {
             events: Rc::clone(&events),
             journal: Rc::new(RefCell::new(Vec::new())),
+            copied_entries: Rc::default(),
             picks: picks.to_vec().into(),
             save_requests: std::collections::VecDeque::new(),
             load_requests: std::collections::VecDeque::new(),
@@ -844,6 +634,7 @@ mod tests {
         let recorder = Recorder {
             events: Rc::new(RefCell::new(Vec::new())),
             journal: Rc::clone(&journal),
+            copied_entries: Rc::default(),
             picks: picks.to_vec().into(),
             save_requests: std::collections::VecDeque::new(),
             load_requests: std::collections::VecDeque::new(),
@@ -1426,6 +1217,7 @@ mod tests {
         let mut game = Game::with_renderer(Recorder {
             events: Rc::new(RefCell::new(Vec::new())),
             journal: Rc::new(RefCell::new(Vec::new())),
+            copied_entries: Rc::default(),
             picks: std::collections::VecDeque::new(),
             save_requests: vec!["1".to_string()].into(),
             load_requests: vec!["2".to_string()].into(),
@@ -1487,6 +1279,7 @@ mod tests {
         let mut game = Game::with_renderer(Recorder {
             events: Rc::new(RefCell::new(Vec::new())),
             journal: Rc::new(RefCell::new(Vec::new())),
+            copied_entries: Rc::default(),
             picks: std::collections::VecDeque::new(),
             save_requests: std::collections::VecDeque::new(),
             load_requests: std::collections::VecDeque::new(),
@@ -1495,6 +1288,65 @@ mod tests {
         });
         assert_eq!(game.take_rollback_request(), Some(3));
         assert_eq!(game.take_rollback_request(), None);
+    }
+
+    #[test]
+    fn rollback_stops_playing_the_current_dialogue_run() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let mut game = Game::with_renderer(Recorder {
+            events: Rc::clone(&events),
+            rollback_requests: [0].into(),
+            ..Recorder::default()
+        });
+
+        let rewound = block_on(crate::dialogue::play(
+            &mut game,
+            "scene",
+            &mut (),
+            &[(None, "First."), (Some("mei"), "Second.")],
+        ));
+
+        assert!(rewound);
+        assert_eq!(*events.borrow(), [Event::Narrate("First.".to_string())]);
+        assert_eq!(game.take_label().as_deref(), Some("start"));
+    }
+
+    #[test]
+    fn long_history_sends_only_changed_entries_to_the_renderer() {
+        let journal = Rc::new(RefCell::new(Vec::new()));
+        let copied_entries = Rc::new(Cell::new(0));
+        let mut game = Game::with_renderer(Recorder {
+            journal: Rc::clone(&journal),
+            copied_entries: Rc::clone(&copied_entries),
+            picks: [1].into(),
+            ..Recorder::default()
+        });
+
+        block_on(async {
+            for _ in 0..1024 {
+                game.narrator("One.").await;
+            }
+            assert_eq!(game.menu(&["Go.", "Stay."]).await, 1);
+        });
+        assert_eq!(*journal.borrow(), game.journal().entries());
+        assert_eq!(journal.borrow().last().expect("menu").choice, Some(1));
+        assert_eq!(copied_entries.get(), 1026);
+
+        game.rollback_to(2);
+        assert_eq!(journal.borrow().len(), 2);
+        let rewound = block_on(crate::dialogue::play(
+            &mut game,
+            "start",
+            &mut (),
+            &[(None, "One."), (None, "One."), (None, "Replayed.")],
+        ));
+        assert!(!rewound);
+        assert_eq!(*journal.borrow(), game.journal().entries());
+        assert_eq!(copied_entries.get(), 1027);
+
+        game.reset_journal(42);
+        assert!(journal.borrow().is_empty());
+        assert_eq!(copied_entries.get(), 1027);
     }
 
     #[test]
