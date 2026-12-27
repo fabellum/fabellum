@@ -709,6 +709,20 @@ fn main() {
     }
 
     #[test]
+    fn a_string_variable_is_captured_by_clone_not_move() {
+        let source = generate_source(
+            "label start:\n    let name = \"mei\"\n    save \"s1\"\n    load \"s1\"\n",
+        );
+        // `story.name` is a `String` behind `&mut Story`; moving it out of
+        // the reference is E0507, so the capture clones it (Copy types keep
+        // the plain `.into()`).
+        assert!(
+            source.contains("vars.insert(\"name\".into(), story.name.clone().into());"),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn save_without_variables_captures_nothing() {
         let source = generate_source("label start:\n    save \"auto\"\n    load \"auto\"\n");
         assert!(
@@ -1000,14 +1014,14 @@ struct Story {
 
 async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
     story.trust = 0;
-    story.title = "Prologue";
+    story.title = "Prologue".to_string();
     story.trust = story.trust + 1;
     story.trust += 2;
     game.narrator("done").await;
     while let Some(slot) = game.take_save_request() {
         fabellum_runtime::save::write("start", &slot, &game.snapshot(), game.journal().base(), |vars| {
             vars.insert("trust".into(), story.trust.into());
-            vars.insert("title".into(), story.title.into());
+            vars.insert("title".into(), story.title.clone().into());
         }, game.screenshot());
         game.rewait().await;
     }
@@ -1103,6 +1117,27 @@ fn main() {
         assert!(source.contains("story.x = 0.0;"));
         assert!(source.contains("story.x += 1.0;"));
         assert!(source.contains("story.x = story.x + 2.0;"));
+    }
+
+    #[test]
+    fn coerces_string_literals_into_string_fields() {
+        // A `&str` literal assigned into a `String` field is E0308; the
+        // literal gets `.to_string()` so the types match.
+        let source = generate_source(
+            "let s_name = \"Sayori\"\nlabel start:\n    let name = \"mei\"\n    name = \"other\"\n",
+        );
+        assert!(
+            source.contains("story.s_name = \"Sayori\".to_string();"),
+            "{source}"
+        );
+        assert!(
+            source.contains("story.name = \"mei\".to_string();"),
+            "{source}"
+        );
+        assert!(
+            source.contains("story.name = \"other\".to_string();"),
+            "{source}"
+        );
     }
 
     #[test]
@@ -1546,7 +1581,7 @@ label end:
         assert!(source.contains("    r#match: i64,"));
         assert!(source.contains("    r#type: String,"));
         assert!(source.contains("story.r#match = 0;"));
-        assert!(source.contains("story.r#type = \"x\";"));
+        assert!(source.contains("story.r#type = \"x\".to_string();"));
         assert!(source.contains("\"fn\" => r#fn(&mut game, &mut story).await,"));
         assert!(source.contains("    r#fn(game, story).await;"));
     }

@@ -92,7 +92,9 @@ fn promote_int(expr: &Expr, vars: &[(String, ty::RustType)]) -> Result<String, C
 /// Renders the right-hand side of a write to variable `name` — a `let`
 /// initializer, an assignment, or a top-level initialization — coerced to the
 /// variable's declared type (spec §5): an `int` written into an `f64` field
-/// becomes a float literal or an `as f64` cast.
+/// becomes a float literal or an `as f64` cast; a `&str` literal written into
+/// a `String` field gets `.to_string()` (Rust has no implicit `&str` →
+/// `String` conversion, E0308).
 ///
 /// # Errors
 ///
@@ -102,11 +104,15 @@ pub(super) fn rust_write(
     name: &str,
     value: &Expr,
 ) -> Result<String, CodegenError> {
+    let rendered = rust_standalone(value, vars)?;
+    if ty::var_type(vars, name) == Some(ty::RustType::Str) && matches!(value, Expr::Str(_)) {
+        return Ok(format!("{rendered}.to_string()"));
+    }
     if ty::var_type(vars, name) != Some(ty::RustType::Float) {
-        return rust_standalone(value, vars);
+        return Ok(rendered);
     }
     match ty::infer_expr(value, vars) {
-        Some(ty::RustType::Float) => rust_standalone(value, vars),
+        Some(ty::RustType::Float) => Ok(rendered),
         _ => promote_int(value, vars),
     }
 }

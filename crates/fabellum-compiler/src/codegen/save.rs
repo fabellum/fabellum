@@ -115,13 +115,18 @@ fn emit_capture(out: &mut String, pad: &str, ctx: &Ctx, header: &str, tail: &str
         return;
     }
     line(out, &format!("{header}|vars| {{"));
-    for (name, _) in ctx.vars {
+    for (name, ty) in ctx.vars {
+        // `story` is behind `&mut`: a `String` field cannot be moved out
+        // (E0507), so non-Copy types are cloned; Copy types convert as-is.
+        let value = match ty {
+            RustType::Str => format!("story.{}.clone()", rust_ident(name)),
+            _ => format!("story.{}", rust_ident(name)),
+        };
         line(
             out,
             &format!(
-                "{pad}    vars.insert({}.into(), story.{}.into());",
-                rust_string(name),
-                rust_ident(name)
+                "{pad}    vars.insert({}.into(), {value}.into());",
+                rust_string(name)
             ),
         );
     }
