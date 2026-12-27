@@ -192,7 +192,7 @@ impl Mapper {
             "parallel" => self.parallel(line),
             "if" | "elif" => self.branch(line, keyword, tail),
             "else" => self.else_(line, tail),
-            "jump" => self.transfer(line, "jump", tail),
+            "jump" | "jump_out" => self.transfer(line, "jump", tail),
             "call" => {
                 let (word, _) = split_first_word(tail);
                 if word == "screen" {
@@ -208,7 +208,7 @@ impl Mapper {
             "play" => self.play(line, tail),
             "stop" => self.stop(line, tail),
             "voice" => self.voice_(line, tail),
-            "queue" | "with" | "set" => {
+            "queue" | "with" | "set" | "nvl" => {
                 self.warn(
                     line,
                     &format!("`{keyword}` skipped; not in Fabellum Script"),

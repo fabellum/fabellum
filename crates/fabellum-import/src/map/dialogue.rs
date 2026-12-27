@@ -44,6 +44,21 @@ impl Mapper {
             self.emit(line, &format!("narrator {string}"));
         } else if after == ":" {
             self.emit(line, &format!("{string}:"));
+        } else if after.starts_with('"') || after.starts_with('\'') {
+            // Ren'Py's `"character" "dialogue"` syntax: the character name
+            // is quoted. Map it to the same `character "dialogue"` as the
+            // unquoted form. Ren'Py allows any string as a speaker name, but
+            // Fabellum requires a valid identifier; skip with a warning if
+            // the name is not a valid identifier.
+            let speaker = &string[1..string.len() - 1]; // Remove quotes
+            if is_definition_name(speaker) {
+                self.emit(line, &format!("{speaker} {after}"));
+            } else {
+                self.warn(
+                    line,
+                    "line skipped; quoted speaker is not a valid identifier",
+                );
+            }
         } else {
             let (word, rest) = split_first_word(after);
             if word == "if" && rest.ends_with(':') {

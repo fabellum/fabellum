@@ -1509,4 +1509,55 @@ label start:
             "label start:\n    narrator \"We walked to school together and I waited for her.\"\n    mei \"Hello there\"\n    narrator \"done\"\n"
         );
     }
+
+    #[test]
+    fn jump_out_maps_to_jump() {
+        // Ren'Py's `jump_out` is used to jump to a label from within a
+        // subroutine; it maps directly to Fabellum's `jump`.
+        let result = imported("label start:\n    jump_out restart\n");
+        assert_eq!(result.script, "label start:\n    jump restart\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn nvl_statements_are_skipped_with_a_warning() {
+        // NVL mode is a Ren'Py feature for novel-style text display; it has
+        // no Fabellum equivalent, so the statements are skipped.
+        let result = imported(
+            "label start:\n    nvl clear\n    nvl show dissolve\n    nvl hide dissolve\n    narrator \"after\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"after\"\n");
+        assert_eq!(result.warnings.len(), 3, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("nvl"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_scene_block_is_skipped_with_a_warning() {
+        // `scene X:` opens a block of transform properties and animation
+        // commands; these are not in Fabellum Script, so the block is skipped.
+        let result = imported(
+            "label start:\n    scene bg track:\n        xalign 0.5\n        zoom 1.0\n    narrator \"after\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"after\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("scene"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_quoted_speaker_maps_to_dialogue() {
+        // Ren'Py allows `"character" "dialogue"` syntax where the character
+        // name is quoted; this maps to the same `character "dialogue"` as
+        // the unquoted form.
+        let result = imported("label start:\n    \"sayori\" \"Hi!\"\n");
+        assert_eq!(result.script, "label start:\n    sayori \"Hi!\"\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
 }
