@@ -72,12 +72,14 @@ fn game_command(name: &'static str, about: &'static str) -> ClapCommand {
         .arg(Arg::new("path").help("Project directory (default: current dir)"))
         .arg(
             Arg::new("release")
+                .short('r')
                 .long("release")
                 .action(ArgAction::SetTrue)
                 .help("Build an optimized binary"),
         )
         .arg(
             Arg::new("graphics")
+                .short('g')
                 .long("graphics")
                 .action(ArgAction::SetTrue)
                 .help("Build a graphics game in a macroquad window"),
@@ -253,6 +255,34 @@ mod tests {
     }
 
     #[test]
+    fn short_flags_stand_for_release_and_graphics() {
+        assert_eq!(
+            parse(&args(&["build", "-r"])).expect("valid"),
+            Command::Build {
+                path: None,
+                release: true,
+                graphics: false
+            }
+        );
+        assert_eq!(
+            parse(&args(&["run", "game", "-g"])).expect("valid"),
+            Command::Run {
+                path: Some("game".to_string()),
+                release: false,
+                graphics: true
+            }
+        );
+        assert_eq!(
+            parse(&args(&["build", "-rg"])).expect("valid"),
+            Command::Build {
+                path: None,
+                release: true,
+                graphics: true
+            }
+        );
+    }
+
+    #[test]
     fn version_and_help_are_handled_by_clap() {
         for flag in ["--version", "-V"] {
             assert_eq!(expect_err(&[flag]).kind(), ErrorKind::DisplayVersion);
@@ -311,7 +341,7 @@ mod tests {
             .expect("build subcommand")
             .clone();
         let build = build.render_help().to_string();
-        for word in ["--release", "--graphics"] {
+        for word in ["--release", "--graphics", "-r", "-g"] {
             assert!(build.contains(word), "build help misses {word}: {build}");
         }
     }
