@@ -4,7 +4,8 @@
 //! Variable type inference: `.fbl` variables → Rust field types (spec §4.9, §5).
 
 use super::{CodegenError, error};
-use crate::ast::{BinOp, Expr, Program, Statement, Type, UnaryOp};
+use crate::ast::{BinOp, Expr, Param, Program, Statement, Type, UnaryOp};
+use std::collections::HashMap;
 
 /// The Rust type a `.fbl` variable maps to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,23 +25,128 @@ impl RustType {
             RustType::Str => "String",
         }
     }
+
+    /// The zero-value placeholder passed for a default-less parameter at a
+    /// dispatch arm, which has no arguments to pass (spec §4.1 divergence).
+    pub(super) fn zero(self) -> &'static str {
+        match self {
+            RustType::Int => "0",
+            RustType::Float => "0.0",
+            RustType::Bool => "false",
+            RustType::Str => "\"\".to_string()",
+        }
+    }
 }
 
-/// Infers the type of every `let` in declaration order, including top-level
-/// `let` statements (game-wide initialization) and those nested in labels.
+/// Infers the type of every `let` and label parameter in declaration order,
+/// including top-level `let` statements (game-wide initialization) and those
+/// nested in labels.
 ///
 /// # Errors
 ///
-/// Returns a [`CodegenError`] when a variable's type cannot be inferred.
+/// Returns a [`CodegenError`] when a variable's type cannot be inferred, or
+/// when a name is declared twice with different types.
 pub(super) fn infer_variables(program: &Program) -> Result<Vec<(String, RustType)>, CodegenError> {
+    // A default-less parameter takes its type from a call site, which may sit
+    // anywhere in the program, so every call's arguments are collected first.
+    let calls = collect_calls(program);
     let mut vars: Vec<(String, RustType)> = Vec::new();
-    infer_block(program, &mut vars)?;
+    infer_block(program, &mut vars, &calls)?;
     Ok(vars)
+}
+
+/// Every `call`'s argument list, keyed by target label, in document order.
+fn collect_calls<'a>(program: &'a Program) -> HashMap<String, Vec<&'a [Expr]>> {
+    let mut calls: HashMap<String, Vec<&'a [Expr]>> = HashMap::new();
+    collect_calls_block(program, &mut calls);
+    calls
+}
+
+fn collect_calls_block<'a>(stmts: &'a [Statement], calls: &mut HashMap<String, Vec<&'a [Expr]>>) {
+    for stmt in stmts {
+        match stmt {
+            Statement::Call { label, args } => {
+                calls.entry(label.clone()).or_default().push(args);
+            }
+            Statement::Label { body, .. } | Statement::While { body, .. } => {
+                collect_calls_block(body, calls);
+            }
+            Statement::Menu { choices, .. } => {
+                for choice in choices {
+                    collect_calls_block(&choice.body, calls);
+                }
+            }
+            Statement::If {
+                branches,
+                else_body,
+            } => {
+                for branch in branches {
+                    collect_calls_block(&branch.body, calls);
+                }
+                if let Some(body) = else_body {
+                    collect_calls_block(body, calls);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Infers one label's parameters at the point the label is reached: a default
+/// gives the type, and a default-less parameter takes the type of the first
+/// call site that passes it (spec §4.1).
+fn infer_params(
+    label: &str,
+    params: &[Param],
+    calls: &HashMap<String, Vec<&[Expr]>>,
+    vars: &mut Vec<(String, RustType)>,
+) -> Result<(), CodegenError> {
+    for (index, param) in params.iter().enumerate() {
+        let inferred = match &param.default {
+            Some(default) => infer_expr(default, vars),
+            None => calls
+                .get(label)
+                .into_iter()
+                .flatten()
+                .filter_map(|args| args.get(index))
+                .find_map(|arg| infer_expr(arg, vars)),
+        };
+        let Some(inferred) = inferred else {
+            return Err(error(format!(
+                "cannot infer the type of parameter `{}` in label `{label}`",
+                param.name
+            )));
+        };
+        declare(vars, &param.name, inferred)?;
+    }
+    Ok(())
+}
+
+/// Adds `name: ty` to the variable list. A name already present with the same
+/// type is shared — a label parameter and a `let` may use one name, and two
+/// labels may declare one parameter name (Ren'Py parity, spec §4.1); a
+/// different type is an error.
+fn declare(
+    vars: &mut Vec<(String, RustType)>,
+    name: &str,
+    ty: RustType,
+) -> Result<(), CodegenError> {
+    match var_type(vars, name) {
+        Some(existing) if existing == ty => Ok(()),
+        Some(_) => Err(error(format!(
+            "`{name}` is declared with two different types"
+        ))),
+        None => {
+            vars.push((name.to_string(), ty));
+            Ok(())
+        }
+    }
 }
 
 fn infer_block(
     stmts: &[Statement],
     vars: &mut Vec<(String, RustType)>,
+    calls: &HashMap<String, Vec<&[Expr]>>,
 ) -> Result<(), CodegenError> {
     for stmt in stmts {
         match stmt {
@@ -51,12 +157,15 @@ fn infer_block(
                         error(format!("cannot infer the type of variable `{name}`"))
                     })?,
                 };
-                vars.push((name.clone(), inferred));
+                declare(vars, name, inferred)?;
             }
-            Statement::Label { body, .. } => infer_block(body, vars)?,
+            Statement::Label { name, params, body } => {
+                infer_params(name, params, calls, vars)?;
+                infer_block(body, vars, calls)?;
+            }
             Statement::Menu { choices, .. } => {
                 for choice in choices {
-                    infer_block(&choice.body, vars)?;
+                    infer_block(&choice.body, vars, calls)?;
                 }
             }
             Statement::If {
@@ -64,10 +173,10 @@ fn infer_block(
                 else_body,
             } => {
                 for branch in branches {
-                    infer_block(&branch.body, vars)?;
+                    infer_block(&branch.body, vars, calls)?;
                 }
                 if let Some(body) = else_body {
-                    infer_block(body, vars)?;
+                    infer_block(body, vars, calls)?;
                 }
             }
             _ => {}

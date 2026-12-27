@@ -417,11 +417,18 @@ impl Parser<'_> {
         Ok(Statement::Jump { label })
     }
 
+    /// `call label(args)` — the arguments bind positionally to the target
+    /// label's parameters (spec §4.1); the parenthesized list is optional.
     fn parse_call(&mut self) -> Result<Statement, ParseError> {
         self.bump();
         let label = self.expect_name()?;
+        let args = if self.peek() == Some(&Token::LParen) {
+            self.parse_args()?
+        } else {
+            Vec::new()
+        };
         self.end_statement()?;
-        Ok(Statement::Call { label })
+        Ok(Statement::Call { label, args })
     }
 
     fn parse_return(&mut self) -> Result<Statement, ParseError> {
@@ -575,7 +582,9 @@ fn assign_op(token: &Token) -> Option<AssignOp> {
 
 #[cfg(test)]
 mod tests {
-    use crate::ast::{AssignOp, BinOp, Branch, Choice, Expr, Statement, StyleValue, Type, UnaryOp};
+    use crate::ast::{
+        AssignOp, BinOp, Branch, Choice, Expr, Param, Statement, StyleValue, Type, UnaryOp,
+    };
     use crate::lexer::tokenize;
 
     use super::parse;
@@ -605,18 +614,88 @@ mod tests {
         assert_eq!(
             ast("label main_menu:\n    jump main_menu\n    call pause"),
             vec![Statement::Label {
+                params: vec![],
                 name: "main_menu".to_owned(),
                 body: vec![
                     Statement::Jump {
                         label: "main_menu".to_owned(),
                     },
                     Statement::Call {
+                        args: vec![],
                         label: "pause".to_owned(),
                     },
                 ],
             }]
         );
         assert!(error("label start:\n    jump at").contains("expected a name"));
+    }
+
+    #[test]
+    fn parses_label_parameters_with_and_without_defaults() {
+        // Ren'Py parameterized labels (spec §4.1): `label endgame(4.0)`-style
+        // declarations carry `name = default` pairs; a parameter may omit
+        // its default and then must be passed by every call.
+        assert_eq!(
+            ast("label greet(name = \"mei\", times = 1, flag):\n    pass"),
+            vec![Statement::Label {
+                name: "greet".to_owned(),
+                params: vec![
+                    Param {
+                        name: "name".to_owned(),
+                        default: Some(Expr::Str("mei".to_owned())),
+                    },
+                    Param {
+                        name: "times".to_owned(),
+                        default: Some(Expr::Int(1)),
+                    },
+                    Param {
+                        name: "flag".to_owned(),
+                        default: None,
+                    },
+                ],
+                body: vec![Statement::Pass],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_call_arguments_as_expressions() {
+        // Arguments bind positionally; any expression is allowed, including
+        // variable reads (`call updateconsolehistory(history)` in DDLC).
+        assert_eq!(
+            ast("label start:\n    call greet(\"you\", 2, x > 1)"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                params: vec![],
+                body: vec![Statement::Call {
+                    label: "greet".to_owned(),
+                    args: vec![
+                        Expr::Str("you".to_owned()),
+                        Expr::Int(2),
+                        Expr::Binary {
+                            op: BinOp::Gt,
+                            left: Box::new(Expr::Var("x".to_owned())),
+                            right: Box::new(Expr::Int(1)),
+                        },
+                    ],
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_parameter_list() {
+        assert!(error("label start(x =):\n    pass").contains("expected an expression"));
+        assert!(error("label start(x 1):\n    pass").contains("expected `,` or `)`"));
+    }
+
+    #[test]
+    fn rejects_keyword_call_arguments() {
+        // `call drawconsole(drawtext = x)` is Ren'Py keyword syntax; fbl
+        // binds arguments positionally, so the importer must not emit it.
+        assert!(
+            error("label start:\n    call greet(drawtext = x)").contains("expected `,` or `)`")
+        );
     }
 
     #[test]
@@ -642,6 +721,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    let music = false\n    if music:\n        pass\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![
                     Statement::Let {
@@ -679,6 +759,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    pause"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Pause { seconds: None }],
             }]
@@ -692,6 +773,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    pause 2.5"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Pause { seconds: Some(2.5) }],
             }]
@@ -699,6 +781,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    pause 3"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Pause { seconds: Some(3.0) }],
             }]
@@ -712,6 +795,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    overlay"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Overlay],
             }]
@@ -730,6 +814,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    gallery"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Gallery],
             }]
@@ -749,6 +834,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    main_menu on"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::MainMenu { on: true }],
             }]
@@ -756,6 +842,7 @@ mod tests {
         assert_eq!(
             ast("label story:\n    main_menu off"),
             vec![Statement::Label {
+                params: vec![],
                 name: "story".to_owned(),
                 body: vec![Statement::MainMenu { on: false }],
             }]
@@ -783,6 +870,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    scene menu"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Scene {
                     image: "menu".to_owned(),
@@ -798,6 +886,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    show menu at left"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     character: "menu".to_owned(),
@@ -814,6 +903,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    show mei menu"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     character: "mei".to_owned(),
@@ -830,6 +920,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    hide pause"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Hide {
                     character: "pause".to_owned(),
@@ -855,6 +946,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    preload scene menu"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::PreloadScene {
                     name: "menu".to_owned(),
@@ -877,6 +969,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    narrator \"hi\""),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Narrator {
                     text: "hi".to_owned(),
@@ -890,6 +983,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    mei \"You're awake.\"\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Say {
                     speaker: "mei".to_owned(),
@@ -904,6 +998,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    scene study at dusk with fade\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Scene {
                     image: "study".to_owned(),
@@ -919,6 +1014,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    scene room\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Scene {
                     image: "room".to_owned(),
@@ -934,6 +1030,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    scene room with fade\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Scene {
                     image: "room".to_owned(),
@@ -949,6 +1046,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    scene bg at dusk with Dissolve(0.1)\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Scene {
                     image: "bg".to_owned(),
@@ -964,6 +1062,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    show kenji happy with charachange\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     character: "kenji".to_owned(),
@@ -980,6 +1079,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    show kenji at center with fade\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     character: "kenji".to_owned(),
@@ -1001,6 +1101,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    scene sky at Fullpan(15.0) with locationchange\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Scene {
                     image: "sky".to_owned(),
@@ -1012,6 +1113,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    show ev at n(20.0, dir=\"up\")\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     character: "ev".to_owned(),
@@ -1028,6 +1130,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    hide kenji with charaexit\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Hide {
                     character: "kenji".to_owned(),
@@ -1046,6 +1149,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    scene bg at dusk with Fade(0.5, 0.2, 3.0, color=\"#fff\")\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Scene {
                     image: "bg".to_owned(),
@@ -1057,6 +1161,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    scene bg with Move(-1, 2)\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Scene {
                     image: "bg".to_owned(),
@@ -1072,6 +1177,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    preload scene study at dusk\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::PreloadScene {
                     name: "study".to_owned(),
@@ -1086,6 +1192,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    preload scene room\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::PreloadScene {
                     name: "room".to_owned(),
@@ -1100,6 +1207,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    preload character mei happy\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::PreloadCharacter {
                     name: "mei".to_owned(),
@@ -1114,6 +1222,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    preload character mei\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::PreloadCharacter {
                     name: "mei".to_owned(),
@@ -1144,6 +1253,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    show mei happy\n    hide mei\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![
                     Statement::Show {
@@ -1166,6 +1276,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    show mei\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     character: "mei".to_owned(),
@@ -1182,6 +1293,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    show mei happy at center\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     character: "mei".to_owned(),
@@ -1198,6 +1310,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    show mei at center\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     character: "mei".to_owned(),
@@ -1266,6 +1379,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    style dark:\n        size 28\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Style {
                     name: "dark".to_owned(),
@@ -1323,6 +1437,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    language \"ru\"\n    narrator \"Hi.\"\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![
                     Statement::Language {
@@ -1404,6 +1519,7 @@ mod tests {
         assert_eq!(
             stmts,
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![
                     Statement::Music {
@@ -1424,6 +1540,7 @@ mod tests {
         assert_eq!(
             stmts,
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Voice {
                     path: "hello.ogg".to_owned(),
@@ -1443,6 +1560,7 @@ mod tests {
         assert_eq!(
             stmts,
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![
                     Statement::Save {
@@ -1485,9 +1603,11 @@ mod tests {
         assert_eq!(
             ast("label start:\n    call intro\n    jump ask\n    return\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![
                     Statement::Call {
+                        args: vec![],
                         label: "intro".to_owned(),
                     },
                     Statement::Jump {
@@ -1506,6 +1626,7 @@ mod tests {
         assert_eq!(
             program[0],
             Statement::Label {
+                params: vec![],
                 name: "a".to_owned(),
                 body: vec![Statement::Return],
             }
@@ -1513,6 +1634,7 @@ mod tests {
         assert_eq!(
             program[1],
             Statement::Label {
+                params: vec![],
                 name: "b".to_owned(),
                 body: vec![Statement::Return],
             }
@@ -2002,6 +2124,7 @@ mod tests {
         assert_eq!(
             ast("label start:\n    menu again:\n        \"go\":\n            return\n"),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Menu {
                     label: Some("again".to_owned()),
@@ -2023,6 +2146,7 @@ mod tests {
                 "label start:\n    menu:\n        mei \"Again?\"\n        \"go\":\n            return\n"
             ),
             vec![Statement::Label {
+                params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Menu {
                     label: None,

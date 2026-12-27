@@ -4,7 +4,7 @@
 //! Block-structured statements: `label`, `menu`, `transform`, `style`,
 //! `table`, and `if`/`elif`/`else`.
 
-use crate::ast::{Branch, Choice, Statement, StyleValue};
+use crate::ast::{Branch, Choice, Param, Statement, StyleValue};
 use crate::lexer::Token;
 
 use super::{ParseError, Parser};
@@ -13,7 +13,8 @@ use super::{ParseError, Parser};
 const TRANSFORM_PROPS: &[&str] = &["xalign", "yalign", "zoom", "rotate", "alpha"];
 
 impl Parser<'_> {
-    /// Parses `label name:` followed by an indented block.
+    /// Parses `label name(params):` followed by an indented block; the
+    /// parameter list is optional (spec §4.1).
     ///
     /// # Errors
     ///
@@ -22,9 +23,49 @@ impl Parser<'_> {
         self.bump();
         // Labels may collide with statement keywords (`label main_menu:`).
         let name = self.expect_name()?;
+        let params = if self.peek() == Some(&Token::LParen) {
+            self.parse_params()?
+        } else {
+            Vec::new()
+        };
         self.expect(&Token::Colon, "`:`")?;
         let body = self.parse_indented_block(Self::parse_statement)?;
-        Ok(Statement::Label { name, body })
+        Ok(Statement::Label { name, params, body })
+    }
+
+    /// Parses a label parameter list: `(name = default, name, ...)`. The
+    /// default is optional; a parameter without one must be passed by every
+    /// `call` (spec §4.1).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on a malformed parameter list.
+    fn parse_params(&mut self) -> Result<Vec<Param>, ParseError> {
+        self.expect(&Token::LParen, "`(`")?;
+        let mut params = Vec::new();
+        if self.peek() == Some(&Token::RParen) {
+            self.pos += 1;
+            return Ok(params);
+        }
+        loop {
+            let name = self.expect_name()?;
+            let default = if self.peek() == Some(&Token::Assign) {
+                self.pos += 1;
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
+            params.push(Param { name, default });
+            match self.peek() {
+                Some(Token::Comma) => self.pos += 1,
+                Some(Token::RParen) => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return Err(Self::error("expected `,` or `)`")),
+            }
+        }
+        Ok(params)
     }
 
     /// Parses `transform name:` followed by an indented block of

@@ -89,7 +89,8 @@ label chapter1:
 
 ### 4.1 `label`
 
-Introduces a named block — a jump target and a section of the story.
+Introduces a named block — a jump target and a section of the story. A label may declare
+parameters (§4.1a).
 
 ```fbl
 label start:
@@ -117,6 +118,30 @@ Two divergences from Ren'Py's flat flow are accepted:
   hoisted function, so exiting the label ends the story instead of continuing the parent;
 - a `jump` to a nested label from outside its parent label, followed by falling out of
   the label, also ends the story (the parent's continuation is not on the stack).
+
+### 4.1a Label parameters
+
+A label may declare parameters, each with a literal default value:
+
+```fbl
+label endgame(pause_length = 4.0):
+    if pause_length > 2:
+        narrator "A long wait."
+```
+
+A parameter without a default is **required**: every `call` of the label must pass it
+(§4.8). In the body a parameter is a variable of the label; its type is inferred from
+its default expression — or, when it has no default, from the first `call` argument that
+passes it. A parameter and a `let` of the same name share one variable when their types
+agree; a collision on type is rejected, and a default-less parameter that no `call` ever
+passes has no type to infer — also rejected.
+
+Parameters become arguments of the label's generated function, and a `call` passes its
+arguments positionally. A `jump` to a parameterized label carries no argument list: the
+dispatch passes the defaults, and a default-less parameter a zero placeholder of its
+inferred type (`""`, `0`, `false`) — the jumping caller is not on the stack to provide
+values. The inline loop of a nested parameterized label resets its parameters at the loop
+head, so a `jump` re-entry starts fresh (Ren'Py parity).
 
 ### 4.2 `scene`
 
@@ -345,6 +370,9 @@ else:
     mei "..."
 ```
 
+A condition is evaluated by **truthiness** (§5): any value may be a condition — `false`, `0`,
+`0.0`, and `""` are falsy, everything else truthy.
+
 ### 4.7 `jump`
 
 Unconditional transfer of control to a label.
@@ -372,6 +400,21 @@ label greet:
 label end:
     narrator "To be continued..."
 ```
+
+A `call` may pass arguments to the label's parameters (§4.1a), positionally and in order:
+
+```fbl
+label start:
+    call endgame(2.5)
+
+label endgame(pause_length = 4.0):
+    narrator "The end."
+```
+
+Arguments are expressions evaluated at the call site. A `call` must pass at least the
+required parameters and no more arguments than the label has parameters — the compiler
+checks both. Ren'Py keyword arguments (`call f(mode = "fast")`) have no Fabellum
+equivalent: arguments are positional only.
 
 Falling off the end of a `call`ed block acts as an implicit `return` (§4.10). In the generated
 Rust, a `call`ed label becomes a function and `return` is an ordinary Rust `return`.
@@ -666,6 +709,13 @@ comparisons, then `and`/`&&`, then `or`/`||`. Parentheses override.
 
 **Types:** `int`, `float`, `bool`, `string`, `null`. An `int`/`float` mix promotes to `float`.
 `string + string` concatenates; `+` on mismatched types is a compile-time error.
+
+**Truthiness** (Ren'Py parity): in boolean positions — `if`/`elif` conditions, `while`
+conditions, and the operands of `and`, `or`, and `not` — any value is accepted. `false`, `0`,
+`0.0`, and `""` are falsy; everything else is truthy. A `string` is tested for non-emptiness
+and a number for non-zero, so `if text:` tests that `text` is not empty and `not text` its
+negation. An expression whose type cannot be inferred passes through unchanged and the Rust
+compiler judges it.
 
 ## 6. Transitions
 

@@ -3,7 +3,14 @@
 
 //! Label collection: every label — top-level and nested — in document order.
 
-use crate::ast::{Program, Statement};
+use crate::ast::{Param, Program, Statement};
+
+/// One collected label: its name, parameters, and body (spec §4.1).
+pub(super) struct LabelRef<'a> {
+    pub name: &'a str,
+    pub params: &'a [Param],
+    pub body: &'a [Statement],
+}
 
 /// Every label in the program, depth-first: a label, then the labels nested
 /// in its body, then the next one.
@@ -13,17 +20,17 @@ use crate::ast::{Program, Statement};
 /// and dispatch arm like any other (spec §4.1). Menu labels are not
 /// collected: they are the `menu` loop's own re-display target, not dispatch
 /// entries.
-pub(super) fn collect(program: &Program) -> Vec<(&str, &[Statement])> {
+pub(super) fn collect(program: &Program) -> Vec<LabelRef<'_>> {
     let mut labels = Vec::new();
     push_all(program, &mut labels);
     labels
 }
 
-fn push_all<'a>(stmts: &'a [Statement], labels: &mut Vec<(&'a str, &'a [Statement])>) {
+fn push_all<'a>(stmts: &'a [Statement], labels: &mut Vec<LabelRef<'a>>) {
     for stmt in stmts {
         match stmt {
-            Statement::Label { name, body } => {
-                labels.push((name, body));
+            Statement::Label { name, params, body } => {
+                labels.push(LabelRef { name, params, body });
                 push_all(body, labels);
             }
             Statement::Menu { choices, .. } => {

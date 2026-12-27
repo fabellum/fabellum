@@ -3,12 +3,14 @@
 
 //! Rust code generation: AST → Rust source (spec §7).
 
+mod dispatch;
 mod expr;
 mod labels;
 mod menu;
 mod render;
 mod save;
 mod stmt;
+mod transfer;
 mod ty;
 mod usage;
 
@@ -129,11 +131,12 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
     // Labels — top-level and nested — become top-level functions (spec §4.1):
     // a nested label is hoisted, and its flat-variable body sees the same
     // state as if it were written at the top level.
-    for (name, body) in labels::collect(program) {
-        if name == RESET_STORY {
+    let labels = labels::collect(program);
+    for label in &labels {
+        if label.name == RESET_STORY {
             return Err(error("the label name `fbl_reset_story` is reserved"));
         }
-        stmt::generate_label(&mut out, name, body, &vars, &transform_names)?;
+        stmt::generate_label(&mut out, label, &vars, &transform_names, &labels)?;
         line(&mut out, "");
     }
     // Rollback (spec §4.15) rewinds the story variables to their top-level
@@ -154,7 +157,7 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
     if !vars.is_empty() {
         save::generate_codec(&mut out, &vars);
     }
-    generate_dispatch(&mut out, program);
+    dispatch::generate(&mut out, program, &vars)?;
     generate_main(
         &mut out,
         flavor,
@@ -193,7 +196,7 @@ fn generate_main(
             }
             line(out, "    game.begin(\"start\");");
             line(out, "    fabellum_runtime::block_on(async {");
-            emit_dispatch_loop(out, "        ");
+            dispatch::emit_loop(out, "        ");
             line(out, "    });");
             line(out, "}");
         }
@@ -222,56 +225,10 @@ fn generate_main(
                 line(out, "    fbl_reset_story(&mut story);");
             }
             line(out, "    game.begin(\"start\");");
-            emit_dispatch_loop(out, "    ");
+            dispatch::emit_loop(out, "    ");
             line(out, "}");
         }
     }
-}
-
-/// Select the concrete scene outside the async dispatcher so the dispatcher's
-/// future has one state for running a scene, independent of the label count.
-fn generate_dispatch(out: &mut String, program: &Program) {
-    line(out, "impl Story {");
-    line(out, "    fn dispatch<'a, R: Renderer>(");
-    line(
-        out,
-        "        &'a mut self, game: &'a mut Game<R>, label: &str,",
-    );
-    line(
-        out,
-        "    ) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'a>>> {",
-    );
-    line(out, "        match label {");
-    for (name, _) in labels::collect(program) {
-        line(
-            out,
-            &format!(
-                "            {} => Some(Box::pin({}(game, self))),",
-                expr::rust_string(name),
-                rust_ident(name)
-            ),
-        );
-    }
-    line(out, "            _ => None,");
-    line(out, "        }");
-    line(out, "    }");
-    line(out, "}");
-    line(out, "");
-}
-
-fn emit_dispatch_loop(out: &mut String, pad: &str) {
-    line(
-        out,
-        &format!("{pad}while let Some(label) = game.take_label() {{"),
-    );
-    line(
-        out,
-        &format!("{pad}    let Some(scene) = story.dispatch(&mut game, &label) else {{"),
-    );
-    line(out, &format!("{pad}        break;"));
-    line(out, &format!("{pad}    }};"));
-    line(out, &format!("{pad}    scene.await;"));
-    line(out, &format!("{pad}}}"));
 }
 
 fn line(out: &mut String, text: &str) {
@@ -370,6 +327,12 @@ mod tests {
         generate(&program).expect("generation succeeds")
     }
 
+    fn generate_error(input: &str) -> String {
+        let tokens = tokenize(input).expect("valid source");
+        let program = parse(&tokens).expect("valid program");
+        generate(&program).expect_err("generation fails").message
+    }
+
     #[test]
     fn generates_minimal_program() {
         let source = generate_source("label start:\n    narrator \"Hi.\"\n");
@@ -413,6 +376,133 @@ fn main() {
     });
 }
 "#
+        );
+    }
+
+    #[test]
+    fn generates_label_parameters_and_call_arguments() {
+        // A parameterized label compiles to a function with the parameters as
+        // Rust parameters, copied into the story fields at the top; the call
+        // site passes the arguments and the dispatch arm the defaults
+        // (spec §4.1).
+        let source = generate_source(
+            "label start:\n    call endgame(2.5)\n\nlabel endgame(pause_length = 4.0):\n    narrator \"waited\"\n",
+        );
+        assert!(source.contains("pause_length: f64"), "{source}");
+        assert!(
+            source.contains("story.pause_length = pause_length;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("Box::pin(endgame(game, story, 2.5)).await;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("Some(Box::pin(endgame(game, self, 4.0))),"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn infers_a_defaultless_parameter_from_its_call_sites() {
+        // A parameter without a default takes its type from the first call
+        // site that passes it; the dispatch arm passes a zero placeholder,
+        // because a `jump` entry has no arguments (spec §4.1 divergence).
+        let source = generate_source(
+            "label start:\n    call greet(\"mei\")\n\nlabel greet(name):\n    pass\n",
+        );
+        assert!(source.contains("name: String"), "{source}");
+        assert!(
+            source.contains("Box::pin(greet(game, story, \"mei\".to_string())).await;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("Some(Box::pin(greet(game, self, \"\".to_string())))"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn resets_nested_label_parameters_on_reentry() {
+        // The inline loop of a nested parameterized label resets the
+        // parameters at the loop top, so `jump` back re-enters with fresh
+        // values (spec §4.1, Ren'Py parity).
+        let source = generate_source("label start:\n    label cycle(n = 3):\n        pass\n");
+        assert!(
+            source.contains("'cycle: loop {\n        story.n = 3;"),
+            "{source}"
+        );
+        assert!(source.contains("async fn cycle<R: Renderer>("), "{source}");
+        assert!(source.contains("n: i64) {\n    story.n = n;"), "{source}");
+    }
+
+    #[test]
+    fn shares_a_parameter_and_a_let_of_the_same_name_and_type() {
+        // A parameter may share its name with a `let` of the same type: one
+        // story field backs both (Ren'Py parity, spec §4.1).
+        let source = generate_source(
+            "label start:\n    let text = 1\n    call show(text)\n\nlabel show(text = 2):\n    pass\n",
+        );
+        assert_eq!(source.matches("    text: i64,").count(), 1, "{source}");
+        assert!(
+            source.contains("Box::pin(show(game, story, story.text)).await;"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn rejects_a_parameter_let_colliding_on_type() {
+        let message = generate_error(
+            "label start:\n    let text = 1\n\nlabel show(text = \"x\"):\n    pass\n",
+        );
+        assert!(message.contains("different types"), "{message}");
+    }
+
+    #[test]
+    fn rejects_a_defaultless_parameter_that_no_call_passes() {
+        // The dispatch arm needs a concrete type for the zero placeholder,
+        // so a default-less parameter no call site passes cannot compile
+        // (spec §4.1 divergence).
+        let message = generate_error("label start:\n    pass\n\nlabel greet(name):\n    pass\n");
+        assert!(
+            message.contains("cannot infer the type of parameter `name`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn treats_a_non_bool_condition_as_truthiness() {
+        // Ren'Py truthiness: any value can be a condition; `false`, `0`,
+        // `0.0`, and `""` are falsy, everything else truthy (spec §4.6).
+        // A retained label parameter makes `if text:` a String condition.
+        let source = generate_source(
+            "label start:\n    let text = \"hi\"\n    let n = 0\n    let x = 1.5\n    if text:\n        pass\n    while n:\n        pass\n    if x:\n        pass\n",
+        );
+        assert!(source.contains("if !story.text.is_empty() {"), "{source}");
+        assert!(source.contains("while story.n != 0 {"), "{source}");
+        assert!(source.contains("if story.x != 0.0 {"), "{source}");
+    }
+
+    #[test]
+    fn not_of_a_non_bool_is_its_falsy_test() {
+        // `not text` over a String is the emptiness test, not Rust's `!`
+        // on a String (spec §5).
+        let source = generate_source(
+            "label start:\n    let text = \"hi\"\n    if not text:\n        pass\n",
+        );
+        assert!(source.contains("if story.text.is_empty() {"), "{source}");
+    }
+
+    #[test]
+    fn and_and_or_accept_non_bool_operands() {
+        // `and`/`or` coerce their operands through the same truthiness
+        // (spec §5): a String operand becomes its emptiness test.
+        let source = generate_source(
+            "label start:\n    let text = \"hi\"\n    let flag = true\n    if text and flag:\n        pass\n",
+        );
+        assert!(
+            source.contains("if !story.text.is_empty() && story.flag {"),
+            "{source}"
         );
     }
 
@@ -1032,7 +1122,9 @@ fn main() {
         assert!(source.contains("calc: bool,"));
         assert!(source.contains("mixed: f64,"));
         assert!(source.contains("negated: bool,"));
-        assert!(source.contains("story.calc = story.ok && (story.ratio > 1.0);"));
+        // `&&` operands lose their redundant outer parens: `>` binds tighter
+        // than `&&`, so `story.ok && story.ratio > 1.0` groups the same way.
+        assert!(source.contains("story.calc = story.ok && story.ratio > 1.0;"));
         assert!(source.contains("story.mixed = 5.0 + 2.5;"));
         assert!(source.contains("story.negated = !story.ok;"));
         assert!(source.contains("story.ratio = 2.0;"));

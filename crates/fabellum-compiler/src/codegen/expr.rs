@@ -4,7 +4,7 @@
 //! Expression and literal emission: AST values → Rust source text.
 
 use super::{CodegenError, error, rust_ident, ty};
-use crate::ast::{BinOp, Expr, UnaryOp};
+use crate::ast::{BinOp, Expr, Param, UnaryOp};
 
 /// Renders any expression as Rust source text.
 ///
@@ -22,13 +22,10 @@ pub(super) fn rust_expr(
         Expr::Str(text) => Ok(rust_string(text)),
         Expr::Var(name) => Ok(format!("story.{}", rust_ident(name))),
         Expr::Null => Err(error("null is not supported in expressions")),
-        Expr::Unary { op, expr } => {
-            let symbol = match op {
-                UnaryOp::Not => "!",
-                UnaryOp::Neg => "-",
-            };
-            Ok(format!("({symbol}{})", rust_expr(expr, vars)?))
-        }
+        Expr::Unary { op, expr } => match op {
+            UnaryOp::Not => Ok(negation(expr, vars)?),
+            UnaryOp::Neg => Ok(format!("(-{})", rust_expr(expr, vars)?)),
+        },
         Expr::Binary { op, left, right } => {
             let symbol = bin_op_symbol(*op);
             let (left, right) = coerce_operands(*op, left, right, vars)?;
@@ -48,11 +45,43 @@ pub(super) fn rust_expr(
     }
 }
 
+/// Renders `not expr` (spec §5, Ren'Py truthiness): a `bool` operand gets
+/// Rust's `!`; a non-`bool` operand gets its falsy test — `!` does not apply
+/// to Strings or numbers in Rust, and Ren'Py's `not` negates the truthiness
+/// of any value. An expression of unknown type keeps `!` and lets rustc
+/// judge.
+fn negation(expr: &Expr, vars: &[(String, ty::RustType)]) -> Result<String, CodegenError> {
+    match ty::infer_expr(expr, vars) {
+        Some(ty::RustType::Str) => Ok(format!("{}.is_empty()", rust_expr(expr, vars)?)),
+        Some(ty::RustType::Int) => Ok(format!("{} == 0", rust_expr(expr, vars)?)),
+        Some(ty::RustType::Float) => Ok(format!("{} == 0.0", rust_expr(expr, vars)?)),
+        _ => Ok(format!("(!{})", rust_expr(expr, vars)?)),
+    }
+}
+
+/// Renders a boolean-position expression — an `if`/`while` condition or an
+/// `and`/`or` operand (spec §5, Ren'Py truthiness): a `bool`-typed expression
+/// passes through; a non-`bool` gets its truthiness test — emptiness for
+/// Strings, `!= 0` for numbers. An expression of unknown type passes through
+/// unchanged and lets rustc judge.
+pub(super) fn rust_bool(
+    expr: &Expr,
+    vars: &[(String, ty::RustType)],
+) -> Result<String, CodegenError> {
+    match ty::infer_expr(expr, vars) {
+        Some(ty::RustType::Str) => Ok(format!("!{}.is_empty()", rust_expr(expr, vars)?)),
+        Some(ty::RustType::Int) => Ok(format!("{} != 0", rust_expr(expr, vars)?)),
+        Some(ty::RustType::Float) => Ok(format!("{} != 0.0", rust_expr(expr, vars)?)),
+        _ => rust_standalone(expr, vars),
+    }
+}
+
 /// Renders the operands of a binary operator, promoting an `int` operand to
 /// `f64` when the other is a `float` (spec §5): Rust has no mixed numeric
 /// arithmetic, so `5 + 2.5` emits `5.0 + 2.5` and `score + 1` (score: f64)
-/// emits `score + 1.0`. Logical operators and same-typed numeric operands
-/// pass through unchanged.
+/// emits `score + 1.0`. Logical operators coerce their operands through
+/// [`rust_bool`] (Ren'Py truthiness); same-typed numeric operands pass
+/// through unchanged.
 fn coerce_operands(
     op: BinOp,
     left: &Expr,
@@ -60,7 +89,7 @@ fn coerce_operands(
     vars: &[(String, ty::RustType)],
 ) -> Result<(String, String), CodegenError> {
     if matches!(op, BinOp::And | BinOp::Or) {
-        return Ok((rust_expr(left, vars)?, rust_expr(right, vars)?));
+        return Ok((rust_bool(left, vars)?, rust_bool(right, vars)?));
     }
     let (left_ty, right_ty) = (ty::infer_expr(left, vars), ty::infer_expr(right, vars));
     let mixed = matches!(
@@ -122,6 +151,23 @@ pub(super) fn rust_write(
         Some(ty::RustType::Float) => Ok(rendered),
         _ => promote_int(value, vars),
     }
+}
+
+/// Renders the value passed for one label parameter: the call-site argument
+/// when present, otherwise the parameter's default, and a zero placeholder
+/// for a default-less parameter at an argument-less entry such as a dispatch
+/// arm or a nested label's inline loop (spec §4.1 divergences).
+pub(super) fn param_value(
+    vars: &[(String, ty::RustType)],
+    param: &Param,
+    passed: Option<&Expr>,
+) -> Result<String, CodegenError> {
+    if let Some(value) = passed.or(param.default.as_ref()) {
+        return rust_write(vars, &param.name, value);
+    }
+    let param_ty = ty::var_type(vars, &param.name)
+        .ok_or_else(|| error(format!("parameter `{}` has no inferable type", param.name)))?;
+    Ok(param_ty.zero().to_string())
 }
 
 /// Renders an expression in a standalone statement position (`if` condition,

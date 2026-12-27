@@ -22,7 +22,9 @@ fn label_body(program: &[Statement], name: &str) -> Vec<Statement> {
     program
         .iter()
         .find_map(|statement| match statement {
-            Statement::Label { name: found, body } if found == name => Some(body.clone()),
+            Statement::Label {
+                name: found, body, ..
+            } if found == name => Some(body.clone()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("no label `{name}`"))

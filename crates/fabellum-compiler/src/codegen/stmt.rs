@@ -3,11 +3,13 @@
 
 //! Statement emission: one `.fbl` statement → Rust lines.
 
-use super::expr::{rust_standalone, rust_string, rust_write};
+use super::expr::{rust_bool, rust_standalone, rust_string, rust_write};
+use super::labels::LabelRef;
 use super::usage::block_usage;
-use super::{CodegenError, error, line, rust_ident, save, ty};
+use super::{CodegenError, error, line, rust_ident, save, transfer, ty};
 use super::{menu, render};
 use crate::ast::{AssignOp, Branch, Statement};
+use std::fmt::Write;
 
 /// What every statement emission needs beyond the statement itself.
 #[derive(Clone, Copy)]
@@ -18,6 +20,9 @@ pub(super) struct Ctx<'a> {
     pub(super) vars: &'a [(String, ty::RustType)],
     /// Every top-level `transform` name; `show ... at NAME` must match one.
     pub(super) transforms: &'a [&'a str],
+    /// Every label with its parameters; a `call` looks its target up here
+    /// to bind arguments (spec §4.1).
+    pub(super) labels: &'a [LabelRef<'a>],
     /// The label of the menu this statement sits in, if any; a `jump` to it
     /// becomes `continue` so the menu re-displays (spec §4.5).
     pub(super) menu_label: Option<&'a str>,
@@ -26,31 +31,61 @@ pub(super) struct Ctx<'a> {
     pub(super) nested_label: Option<&'a str>,
 }
 
+/// Emits one label as a top-level function: its parameters become Rust
+/// parameters, each copied into its story field at the function top, so the
+/// body reads them as ordinary variables (spec §4.1).
 pub(super) fn generate_label(
     out: &mut String,
-    name: &str,
-    body: &[Statement],
+    label: &LabelRef<'_>,
     vars: &[(String, ty::RustType)],
     transforms: &[&str],
+    all_labels: &[LabelRef<'_>],
 ) -> Result<(), CodegenError> {
-    let usage = block_usage(body, !vars.is_empty());
+    let mut usage = block_usage(label.body, !vars.is_empty());
+    // The parameter copy lines at the function top write the story fields.
+    usage.story |= !label.params.is_empty();
     let game = if usage.game { "game" } else { "_game" };
     let story = if usage.story { "story" } else { "_story" };
-    line(
-        out,
-        &format!(
-            "async fn {}<R: Renderer>({game}: &mut Game<R>, {story}: &mut Story) {{",
-            rust_ident(name)
-        ),
+    let mut signature = format!(
+        "async fn {}<R: Renderer>({game}: &mut Game<R>, {story}: &mut Story",
+        rust_ident(label.name)
     );
+    for param in label.params {
+        let param_ty = ty::var_type(vars, &param.name).ok_or_else(|| {
+            error(format!(
+                "parameter `{}` in label `{}` has no inferable type",
+                param.name, label.name
+            ))
+        })?;
+        // `write!` to a `String` never fails; the result is dropped on purpose.
+        let _ = write!(
+            signature,
+            ", {}: {}",
+            rust_ident(&param.name),
+            param_ty.name()
+        );
+    }
+    signature.push_str(") {");
+    line(out, &signature);
+    for param in label.params {
+        line(
+            out,
+            &format!(
+                "    story.{} = {};",
+                rust_ident(&param.name),
+                rust_ident(&param.name)
+            ),
+        );
+    }
     let ctx = Ctx {
-        label: name,
+        label: label.name,
         vars,
         transforms,
+        labels: all_labels,
         menu_label: None,
         nested_label: None,
     };
-    generate_block(out, body, 1, &ctx)?;
+    generate_block(out, label.body, 1, &ctx)?;
     line(out, "}");
     Ok(())
 }
@@ -69,44 +104,6 @@ pub(super) fn generate_block(
             render::generate_dialogue(out, run, &"    ".repeat(depth), ctx);
         }
     }
-    Ok(())
-}
-
-/// A jump to the enclosing menu's label re-displays the menu, and a jump to
-/// the enclosing nested label re-enters its loop — both `continue`
-/// (spec §4.5, §4.1); any other jump leaves the story for good.
-fn generate_jump(out: &mut String, label: &str, depth: usize, ctx: &Ctx) {
-    let pad = "    ".repeat(depth);
-    if ctx.menu_label == Some(label) || ctx.nested_label == Some(label) {
-        line(out, &format!("{pad}continue '{};", rust_ident(label)));
-    } else {
-        line(out, &format!("{pad}game.jump({});", rust_string(label)));
-        line(out, &format!("{pad}return;"));
-    }
-}
-
-/// Emits a nested label as an inline loop at its position: falling through
-/// enters it, `jump` back re-enters via `continue`, and falling out breaks
-/// to the parent's continuation (spec §4.1). The hoisted function that
-/// serves `call`/`jump` from elsewhere is emitted separately.
-fn generate_nested_label(
-    out: &mut String,
-    name: &str,
-    body: &[Statement],
-    depth: usize,
-    ctx: &Ctx,
-) -> Result<(), CodegenError> {
-    let label = rust_ident(name);
-    let pad = "    ".repeat(depth);
-    line(out, &format!("{pad}'{label}: loop {{"));
-    let inner = Ctx {
-        label: name,
-        nested_label: Some(name),
-        ..*ctx
-    };
-    generate_block(out, body, depth + 1, &inner)?;
-    line(out, &format!("{pad}    break '{label};"));
-    line(out, &format!("{pad}}}"));
     Ok(())
 }
 
@@ -133,21 +130,15 @@ fn generate_statement(
         | Statement::PreloadScene { .. }
         | Statement::PreloadCharacter { .. } => generate_render(out, stmt, &pad, ctx)?,
         Statement::MainMenu { on } => line(out, &format!("{pad}game.set_main_menu({on});")),
-        Statement::Jump { label } => generate_jump(out, label, depth, ctx),
-        Statement::Call { label } => {
-            line(
-                out,
-                &format!("{pad}Box::pin({}(game, story)).await;", rust_ident(label)),
-            );
-            line(out, &format!("{pad}if game.jump_pending() {{"));
-            line(out, &format!("{pad}    return;"));
-            line(out, &format!("{pad}}}"));
-        }
+        Statement::Jump { label } => transfer::generate_jump(out, label, depth, ctx),
+        Statement::Call { label, args } => transfer::generate_call(out, label, args, depth, ctx)?,
         // A nested label compiles to an inline loop at its position: falling
         // through enters it, `jump` back re-enters via `continue`, and
         // falling out breaks to the parent's continuation (spec §4.1) —
         // plus the hoisted function that serves `call`/`jump` from elsewhere.
-        Statement::Label { name, body } => generate_nested_label(out, name, body, depth, ctx)?,
+        Statement::Label {
+            name, params, body, ..
+        } => transfer::generate_nested_label(out, name, params, body, depth, ctx)?,
         Statement::Return => line(out, &format!("{pad}return;")),
         Statement::Let { name, value, .. } => {
             line(
@@ -184,7 +175,7 @@ fn generate_statement(
         Statement::While { condition, body } => {
             line(
                 out,
-                &format!("{pad}while {} {{", rust_standalone(condition, ctx.vars)?),
+                &format!("{pad}while {} {{", rust_bool(condition, ctx.vars)?),
             );
             generate_block(out, body, depth + 1, ctx)?;
             line(out, &format!("{pad}}}"));
@@ -269,10 +260,7 @@ fn generate_if(
         };
         line(
             out,
-            &format!(
-                "{head} {} {{",
-                rust_standalone(&branch.condition, ctx.vars)?
-            ),
+            &format!("{head} {} {{", rust_bool(&branch.condition, ctx.vars)?),
         );
         generate_block(out, &branch.body, depth + 1, ctx)?;
     }

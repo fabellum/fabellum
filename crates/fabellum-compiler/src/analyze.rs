@@ -4,8 +4,8 @@
 //! Semantic analysis: label uniqueness, entry point, jump/call targets
 //! (spec §3), and variable declarations (spec §4.9).
 
-use crate::ast::{Expr, Program, Statement, Type};
-use std::collections::HashSet;
+use crate::ast::{Expr, Param, Program, Statement, Type};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// A semantic error in an otherwise syntactically valid program.
@@ -28,57 +28,76 @@ fn error(message: impl Into<String>) -> AnalyzeError {
     }
 }
 
+/// What `collect` gathers about a program.
+#[derive(Default)]
+struct Scope {
+    /// Every label name, unique project-wide (spec §3).
+    labels: HashSet<String>,
+    /// Every readable variable name: `let` declarations and label
+    /// parameters share one flat namespace (spec §4.9, §4.1).
+    vars: HashSet<String>,
+    /// Only the `let` declarations: a parameter may share a name with a
+    /// `let` (Ren'Py parity), so the duplicate check runs against this set.
+    lets: HashSet<String>,
+    /// Each label's parameters, for `call` argument checks (spec §4.1).
+    label_params: HashMap<String, Vec<Param>>,
+}
+
 /// Check a parsed program: unique labels, an existing `start` entry point,
 /// defined `jump`/`call` targets, declared variables only (spec §3, §4.9),
-/// and `break`/`continue` inside loops.
+/// `call` argument counts against the target's parameters (§4.1), and
+/// `break`/`continue` inside loops.
 ///
 /// # Errors
 ///
 /// Returns the first semantic error found: a duplicate label or variable, a
 /// missing entry point, an unknown `jump`/`call` target, an undefined
-/// variable, or a `let` annotation mismatched with its literal initializer.
+/// variable, a mismatched `call` argument list, or a `let` annotation
+/// mismatched with its literal initializer.
 pub fn analyze(program: &Program) -> Result<(), AnalyzeError> {
-    let mut labels: HashSet<String> = HashSet::new();
-    let mut vars: HashSet<String> = HashSet::new();
-    collect(program, &mut labels, &mut vars)?;
-    if !labels.contains("start") {
+    let mut scope = Scope::default();
+    collect(program, &mut scope)?;
+    if !scope.labels.contains("start") {
         return Err(error("missing entry point `start`"));
     }
-    check(program, &labels, &vars, 0)
+    check(program, &scope, 0)
 }
 
 /// Collect label and variable names, rejecting duplicates. Labels are
 /// unique project-wide (spec §3); variables live in one flat namespace
-/// per program (spec §4.9).
-fn collect(
-    stmts: &[Statement],
-    labels: &mut HashSet<String>,
-    vars: &mut HashSet<String>,
-) -> Result<(), AnalyzeError> {
+/// per program (spec §4.9). Label parameters join the readable namespace
+/// without a duplicate check: two labels may share a parameter name, and
+/// a parameter may share a name with a `let`.
+fn collect(stmts: &[Statement], scope: &mut Scope) -> Result<(), AnalyzeError> {
     for stmt in stmts {
         match stmt {
-            Statement::Label { name, body } => {
-                if !labels.insert(name.clone()) {
+            Statement::Label { name, params, body } => {
+                if !scope.labels.insert(name.clone()) {
                     return Err(error(format!("duplicate label `{name}`")));
                 }
-                collect(body, labels, vars)?;
+                scope.label_params.insert(name.clone(), params.clone());
+                for param in params {
+                    scope.vars.insert(param.name.clone());
+                }
+                collect(body, scope)?;
             }
             Statement::Let { name, ty, value } => {
-                if !vars.insert(name.clone()) {
+                if !scope.lets.insert(name.clone()) {
                     return Err(error(format!("duplicate variable `{name}`")));
                 }
+                scope.vars.insert(name.clone());
                 if let Some(mismatch) = type_mismatch(*ty, value) {
                     return Err(error(mismatch));
                 }
             }
             Statement::Menu { label, choices, .. } => {
                 if let Some(label) = label
-                    && !labels.insert(label.clone())
+                    && !scope.labels.insert(label.clone())
                 {
                     return Err(error(format!("duplicate label `{label}`")));
                 }
                 for choice in choices {
-                    collect(&choice.body, labels, vars)?;
+                    collect(&choice.body, scope)?;
                 }
             }
             Statement::If {
@@ -86,13 +105,13 @@ fn collect(
                 else_body,
             } => {
                 for branch in branches {
-                    collect(&branch.body, labels, vars)?;
+                    collect(&branch.body, scope)?;
                 }
                 if let Some(body) = else_body {
-                    collect(body, labels, vars)?;
+                    collect(body, scope)?;
                 }
             }
-            Statement::While { body, .. } => collect(body, labels, vars)?,
+            Statement::While { body, .. } => collect(body, scope)?,
             _ => {}
         }
     }
@@ -104,48 +123,52 @@ fn collect(
 /// `continue` are only accepted inside one. Entering a label resets `depth`:
 /// a nested label compiles to its own function (spec §4.1), and `break` or
 /// `continue` cannot cross a function boundary.
-fn check(
-    stmts: &[Statement],
-    labels: &HashSet<String>,
-    vars: &HashSet<String>,
-    depth: usize,
-) -> Result<(), AnalyzeError> {
+fn check(stmts: &[Statement], scope: &Scope, depth: usize) -> Result<(), AnalyzeError> {
     for stmt in stmts {
         match stmt {
-            Statement::Jump { label } | Statement::Call { label } => {
-                if !labels.contains(label.as_str()) {
+            Statement::Jump { label } => {
+                if !scope.labels.contains(label.as_str()) {
                     return Err(error(format!("unknown label `{label}`")));
                 }
             }
+            Statement::Call { label, args } => {
+                if !scope.labels.contains(label.as_str()) {
+                    return Err(error(format!("unknown label `{label}`")));
+                }
+                check_call_args(label, args, &scope.label_params)?;
+                for arg in args {
+                    check_expr(arg, &scope.vars)?;
+                }
+            }
             Statement::Assign { name, value, .. } => {
-                if !vars.contains(name.as_str()) {
+                if !scope.vars.contains(name.as_str()) {
                     return Err(error(format!("undefined variable `{name}`")));
                 }
-                check_expr(value, vars)?;
+                check_expr(value, &scope.vars)?;
             }
-            Statement::Let { value, .. } => check_expr(value, vars)?,
-            Statement::Expr { expr } => check_expr(expr, vars)?,
+            Statement::Let { value, .. } => check_expr(value, &scope.vars)?,
+            Statement::Expr { expr } => check_expr(expr, &scope.vars)?,
             Statement::If {
                 branches,
                 else_body,
             } => {
                 for branch in branches {
-                    check_expr(&branch.condition, vars)?;
-                    check(&branch.body, labels, vars, depth)?;
+                    check_expr(&branch.condition, &scope.vars)?;
+                    check(&branch.body, scope, depth)?;
                 }
                 if let Some(body) = else_body {
-                    check(body, labels, vars, depth)?;
+                    check(body, scope, depth)?;
                 }
             }
-            Statement::Label { body, .. } => check(body, labels, vars, 0)?,
+            Statement::Label { body, .. } => check(body, scope, 0)?,
             Statement::Menu { choices, .. } => {
                 for choice in choices {
-                    check(&choice.body, labels, vars, depth)?;
+                    check(&choice.body, scope, depth)?;
                 }
             }
             Statement::While { condition, body } => {
-                check_expr(condition, vars)?;
-                check(body, labels, vars, depth + 1)?;
+                check_expr(condition, &scope.vars)?;
+                check(body, scope, depth + 1)?;
             }
             Statement::Break if depth == 0 => {
                 return Err(error("`break` outside a loop"));
@@ -154,6 +177,36 @@ fn check(
                 return Err(error("`continue` outside a loop"));
             }
             _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Verify a `call`'s arguments against the target label's parameters
+/// (spec §4.1): arguments bind positionally, so more arguments than the
+/// label takes is an error, and every omitted trailing parameter must have
+/// a default.
+fn check_call_args(
+    label: &str,
+    args: &[Expr],
+    label_params: &HashMap<String, Vec<Param>>,
+) -> Result<(), AnalyzeError> {
+    let Some(params) = label_params.get(label).map(Vec::as_slice) else {
+        return Ok(());
+    };
+    if args.len() > params.len() {
+        return Err(error(format!(
+            "call `{label}` passes {} arguments but the label takes {}",
+            args.len(),
+            params.len()
+        )));
+    }
+    for param in &params[args.len()..] {
+        if param.default.is_none() {
+            return Err(error(format!(
+                "call `{label}` omits parameter `{}` which has no default",
+                param.name
+            )));
         }
     }
     Ok(())
@@ -471,6 +524,74 @@ mod tests {
     #[test]
     fn rejects_undefined_read_in_let_initializer() {
         let source = "label start:\n    let b = ghost\n";
+        assert_eq!(error(source), "undefined variable `ghost`");
+    }
+
+    #[test]
+    fn accepts_parameter_reads_inside_the_label() {
+        // A parameter is a variable read like any other (spec §4.1).
+        let source = concat!(
+            "label start:\n",
+            "    call greet(\"mei\")\n",
+            "label greet(name = \"x\"):\n",
+            "    if name == \"mei\":\n",
+            "        pass\n",
+        );
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn rejects_call_with_too_many_arguments() {
+        let source = concat!(
+            "label start:\n",
+            "    call greet(1, 2)\n",
+            "label greet(a = 0):\n",
+            "    pass\n",
+        );
+        assert_eq!(
+            error(source),
+            "call `greet` passes 2 arguments but the label takes 1"
+        );
+    }
+
+    #[test]
+    fn rejects_call_omitting_a_parameter_without_default() {
+        let source = concat!(
+            "label start:\n",
+            "    call greet\n",
+            "label greet(target, note = \"x\"):\n",
+            "    pass\n",
+        );
+        assert_eq!(
+            error(source),
+            "call `greet` omits parameter `target` which has no default"
+        );
+    }
+
+    #[test]
+    fn accepts_parameter_name_sharing_a_variable() {
+        // A parameter and a `let` may share a name (Ren'Py parity: the
+        // parameter shadows the store variable inside the label); the type
+        // collision is caught later, by codegen.
+        let source = concat!(
+            "label greet(text = \"y\"):\n",
+            "    if text == \"y\":\n",
+            "        pass\n",
+            "label start:\n",
+            "    let text = 1\n",
+            "    call greet(\"x\")\n",
+        );
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn rejects_undefined_variable_in_call_argument() {
+        let source = concat!(
+            "label start:\n",
+            "    call greet(ghost)\n",
+            "label greet(a = 0):\n",
+            "    pass\n",
+        );
         assert_eq!(error(source), "undefined variable `ghost`");
     }
 }

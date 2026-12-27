@@ -9,8 +9,13 @@ pub type Program = Vec<Statement>;
 /// A single statement of a `.fbl` program.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
-    /// `label name:` with an indented body.
-    Label { name: String, body: Vec<Statement> },
+    /// `label name(params):` with an indented body; `params` is empty for
+    /// the plain form (spec §4.1).
+    Label {
+        name: String,
+        params: Vec<Param>,
+        body: Vec<Statement>,
+    },
     /// `scene image [at variant] [with transition]`.
     Scene {
         image: String,
@@ -94,8 +99,9 @@ pub enum Statement {
     },
     /// `jump label`.
     Jump { label: String },
-    /// `call label`.
-    Call { label: String },
+    /// `call label(args)` — the arguments bind positionally to the target
+    /// label's parameters (spec §4.1).
+    Call { label: String, args: Vec<Expr> },
     /// `return`.
     Return,
     /// `pause [seconds]` — waits for the player to advance, showing nothing
@@ -151,6 +157,17 @@ pub enum StyleValue {
     /// A `#rrggbb` color normalized to RGB fractions in `0.0..=1.0`:
     /// `color`, `speaker`, `background`.
     Color([f32; 3]),
+}
+
+/// One label parameter: `name = default`, where the default is optional — a
+/// `call` that omits the parameter falls back to it, and a parameter without
+/// a default must be passed (spec §4.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Param {
+    /// The parameter name, readable as a variable inside the label body.
+    pub name: String,
+    /// The default value, when the declaration gives one.
+    pub default: Option<Expr>,
 }
 
 /// One `menu` choice: a prompt string and its indented body.
