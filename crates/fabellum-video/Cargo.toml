@@ -14,5 +14,8 @@ fontdue = "0.9"
 macroquad = { version = "0.4", features = ["audio"] }
 png = "0.18"
 
+[dev-dependencies]
+hound = "3.5"
+
 [lints]
 workspace = true

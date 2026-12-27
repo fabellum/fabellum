@@ -382,6 +382,7 @@ version = "0.1.0"
 dependencies = [
  "fabellum-runtime",
  "fontdue",
+ "hound",
  "macroquad",
  "png 0.18.1",
 ]
