@@ -60,6 +60,8 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
             game: true,
             story: true,
         },
+        // A nested label's inline loop (spec §4.1) uses what its body uses.
+        Statement::Label { body, .. } => block_usage(body, has_vars),
         Statement::Menu { choices, .. } => {
             let mut usage = Usage {
                 game: true,
@@ -103,7 +105,6 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
             story: expr_uses_story(expr),
         },
         Statement::Return
-        | Statement::Label { .. }
         | Statement::Image { .. }
         | Statement::Transform { .. }
         | Statement::Table { .. }

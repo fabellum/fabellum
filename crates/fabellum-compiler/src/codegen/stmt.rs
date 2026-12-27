@@ -4,9 +4,9 @@
 //! Statement emission: one `.fbl` statement → Rust lines.
 
 use super::expr::{rust_standalone, rust_string, rust_write};
-use super::render;
 use super::usage::block_usage;
 use super::{CodegenError, error, line, rust_ident, save, ty};
+use super::{menu, render};
 use crate::ast::{AssignOp, Branch, Statement};
 
 /// What every statement emission needs beyond the statement itself.
@@ -21,6 +21,9 @@ pub(super) struct Ctx<'a> {
     /// The label of the menu this statement sits in, if any; a `jump` to it
     /// becomes `continue` so the menu re-displays (spec §4.5).
     pub(super) menu_label: Option<&'a str>,
+    /// The nested label this statement sits in, if any; a `jump` to it
+    /// becomes `continue` so its loop re-enters (spec §4.1).
+    pub(super) nested_label: Option<&'a str>,
 }
 
 pub(super) fn generate_label(
@@ -45,13 +48,14 @@ pub(super) fn generate_label(
         vars,
         transforms,
         menu_label: None,
+        nested_label: None,
     };
     generate_block(out, body, 1, &ctx)?;
     line(out, "}");
     Ok(())
 }
 
-fn generate_block(
+pub(super) fn generate_block(
     out: &mut String,
     stmts: &[Statement],
     depth: usize,
@@ -68,16 +72,42 @@ fn generate_block(
     Ok(())
 }
 
-/// A jump to the enclosing menu's label re-displays the menu (`continue`);
-/// any other jump leaves the story for good (spec §4.5).
+/// A jump to the enclosing menu's label re-displays the menu, and a jump to
+/// the enclosing nested label re-enters its loop — both `continue`
+/// (spec §4.5, §4.1); any other jump leaves the story for good.
 fn generate_jump(out: &mut String, label: &str, depth: usize, ctx: &Ctx) {
     let pad = "    ".repeat(depth);
-    if ctx.menu_label == Some(label) {
+    if ctx.menu_label == Some(label) || ctx.nested_label == Some(label) {
         line(out, &format!("{pad}continue '{};", rust_ident(label)));
     } else {
         line(out, &format!("{pad}game.jump({});", rust_string(label)));
         line(out, &format!("{pad}return;"));
     }
+}
+
+/// Emits a nested label as an inline loop at its position: falling through
+/// enters it, `jump` back re-enters via `continue`, and falling out breaks
+/// to the parent's continuation (spec §4.1). The hoisted function that
+/// serves `call`/`jump` from elsewhere is emitted separately.
+fn generate_nested_label(
+    out: &mut String,
+    name: &str,
+    body: &[Statement],
+    depth: usize,
+    ctx: &Ctx,
+) -> Result<(), CodegenError> {
+    let label = rust_ident(name);
+    let pad = "    ".repeat(depth);
+    line(out, &format!("{pad}'{label}: loop {{"));
+    let inner = Ctx {
+        label: name,
+        nested_label: Some(name),
+        ..*ctx
+    };
+    generate_block(out, body, depth + 1, &inner)?;
+    line(out, &format!("{pad}    break '{label};"));
+    line(out, &format!("{pad}}}"));
+    Ok(())
 }
 
 fn generate_statement(
@@ -113,6 +143,11 @@ fn generate_statement(
             line(out, &format!("{pad}    return;"));
             line(out, &format!("{pad}}}"));
         }
+        // A nested label compiles to an inline loop at its position: falling
+        // through enters it, `jump` back re-enters via `continue`, and
+        // falling out breaks to the parent's continuation (spec §4.1) —
+        // plus the hoisted function that serves `call`/`jump` from elsewhere.
+        Statement::Label { name, body } => generate_nested_label(out, name, body, depth, ctx)?,
         Statement::Return => line(out, &format!("{pad}return;")),
         Statement::Let { name, value, .. } => {
             line(
@@ -145,7 +180,7 @@ fn generate_statement(
         } => {
             generate_if(out, branches, else_body.as_deref(), depth, ctx)?;
         }
-        Statement::Menu { .. } => generate_menu(out, stmt, depth, ctx)?,
+        Statement::Menu { .. } => menu::generate_menu(out, stmt, depth, ctx)?,
         Statement::While { condition, body } => {
             line(
                 out,
@@ -161,9 +196,6 @@ fn generate_statement(
         Statement::Pass => {}
         Statement::Save { slot } => save::generate_save(out, &pad, ctx, slot),
         Statement::Load { slot } => save::generate_load(out, &pad, ctx, slot),
-        Statement::Label { .. } => {
-            return Err(error("nested labels are not supported yet"));
-        }
         Statement::Image { .. } => {
             return Err(error("image definitions must be at the top level"));
         }
@@ -249,85 +281,6 @@ fn generate_if(
         generate_block(out, body, depth + 1, ctx)?;
     }
     line(out, &format!("{pad}}}"));
-    Ok(())
-}
-
-fn generate_menu(
-    out: &mut String,
-    stmt: &Statement,
-    depth: usize,
-    ctx: &Ctx,
-) -> Result<(), CodegenError> {
-    let Statement::Menu {
-        label,
-        caption,
-        say,
-        choices,
-    } = stmt
-    else {
-        return Ok(());
-    };
-    let pad = "    ".repeat(depth);
-    if let Some(label) = label {
-        line(out, &format!("{pad}'{}: loop {{", rust_ident(label)));
-    }
-    let inner = depth + usize::from(label.is_some());
-    let inner_pad = "    ".repeat(inner);
-    // Inside a labeled menu, jumps to the label become `continue`; an
-    // unlabeled menu keeps the enclosing menu's label, so a jump to an
-    // outer menu still resolves from nested choices.
-    let ctx = match label {
-        Some(label) => Ctx {
-            menu_label: Some(label),
-            ..*ctx
-        },
-        None => *ctx,
-    };
-    if let Some((speaker, text)) = say {
-        line(
-            out,
-            &format!(
-                "{inner_pad}game.say({}, {}).await;",
-                rust_string(speaker),
-                rust_string(text)
-            ),
-        );
-    }
-    let caption = match caption {
-        Some(caption) => format!("Some({})", rust_string(caption)),
-        None => "None".to_owned(),
-    };
-    let mut call = format!("{inner_pad}let fbl_choice = game.menu({caption}, &[");
-    for (index, choice) in choices.iter().enumerate() {
-        if index > 0 {
-            call.push_str(", ");
-        }
-        call.push_str(&rust_string(&choice.prompt));
-    }
-    call.push_str("]).await;");
-    line(out, &call);
-    // The overlay guard runs after the await but before the arms, so a load
-    // jumps away instead of executing the chosen branch.
-    save::generate_overlay_check(out, &inner_pad, &ctx);
-    line(out, &format!("{inner_pad}match fbl_choice {{"));
-    let last = choices.len().saturating_sub(1);
-    for (index, choice) in choices.iter().enumerate() {
-        let pattern = if index == last {
-            "_".to_string()
-        } else {
-            index.to_string()
-        };
-        line(out, &format!("{inner_pad}    {pattern} => {{"));
-        generate_block(out, &choice.body, inner + 2, &ctx)?;
-        line(out, &format!("{inner_pad}    }}"));
-    }
-    line(out, &format!("{inner_pad}}}"));
-    if let Some(label) = label {
-        // Falling off the end of the match means the choice is done with the
-        // menu; `break` leaves the loop and the story continues past it.
-        line(out, &format!("{inner_pad}break '{};", rust_ident(label)));
-        line(out, &format!("{pad}}}"));
-    }
     Ok(())
 }
 

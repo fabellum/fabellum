@@ -96,6 +96,28 @@ label start:
     ...
 ```
 
+Labels are registered project-wide regardless of nesting, and the statement flow is flat
+(§3): falling through a label enters its body, and `jump` re-enters it at its head. A
+nested label therefore compiles to two things:
+
+- an **inline loop** at its position in the parent body. Falling through enters the
+  loop; a `jump` to the nested label from inside it becomes `continue`, re-entering at
+  the loop head; falling out of the body `break`s to the parent's continuation;
+- a **hoisted top-level function** (plus its dispatch arm) that serves `call` and
+  `jump` to the label from anywhere else in the project. Its body sees the same flat
+  variable state as if it were written at the top level.
+
+Because a nested label is a function boundary, `break` and `continue` cannot cross it:
+analyze rejects a bare `break`/`continue` inside a nested label that is not enclosed by
+a `while` or menu of its own (§4.13, §4.5).
+
+Two divergences from Ren'Py's flat flow are accepted:
+
+- a `save`/`load` checkpoint taken inside a nested loop and later restored jumps to the
+  hoisted function, so exiting the label ends the story instead of continuing the parent;
+- a `jump` to a nested label from outside its parent label, followed by falling out of
+  the label, also ends the story (the parent's continuation is not on the stack).
+
 ### 4.2 `scene`
 
 Sets the background image.

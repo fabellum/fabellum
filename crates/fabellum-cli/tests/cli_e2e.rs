@@ -310,6 +310,24 @@ fn a_story_with_loops_runs_in_the_terminal() {
 }
 
 #[test]
+fn nested_labels_fall_through_and_reenter_in_the_terminal() {
+    let scratch = Scratch::new("nested-labels");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    let n = 0\n    label tick:\n        narrator \"tick\"\n        n += 1\n        if n < 3:\n            jump tick\n    label ping:\n        narrator \"ping\"\n    narrator \"after\"\n",
+    )
+    .expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    // Falling through `start` enters `tick`, which jumps back to itself
+    // twice, then the story falls through into `ping` and on to `after`
+    // (spec §4.1).
+    assert!(played.contains("tick\ntick\ntick\nping\nafter"), "{played}");
+}
+
+#[test]
 fn a_timed_pause_advances_without_input() {
     let scratch = Scratch::new("timed-pause");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

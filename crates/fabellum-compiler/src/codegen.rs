@@ -4,6 +4,8 @@
 //! Rust code generation: AST → Rust source (spec §7).
 
 mod expr;
+mod labels;
+mod menu;
 mod render;
 mod save;
 mod stmt;
@@ -96,13 +98,8 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
     let mut tables: Vec<String> = Vec::new();
     for stmt in program {
         match stmt {
-            Statement::Label { name, body } => {
-                if name == RESET_STORY {
-                    return Err(error("the label name `fbl_reset_story` is reserved"));
-                }
-                stmt::generate_label(&mut out, name, body, &vars, &transform_names)?;
-                line(&mut out, "");
-            }
+            // Labels are emitted below, together with the nested ones.
+            Statement::Label { .. } => {}
             // Top-level `let` runs once at startup, before the first label.
             Statement::Let { name, value, .. } => inits.push(format!(
                 "    story.{} = {};",
@@ -128,6 +125,16 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
             )),
             _ => return Err(error("statement outside a label is not supported")),
         }
+    }
+    // Labels — top-level and nested — become top-level functions (spec §4.1):
+    // a nested label is hoisted, and its flat-variable body sees the same
+    // state as if it were written at the top level.
+    for (name, body) in labels::collect(program) {
+        if name == RESET_STORY {
+            return Err(error("the label name `fbl_reset_story` is reserved"));
+        }
+        stmt::generate_label(&mut out, name, body, &vars, &transform_names)?;
+        line(&mut out, "");
     }
     // Rollback (spec §4.15) rewinds the story variables to their top-level
     // values; the generated reset function exists only when the program has
@@ -235,17 +242,15 @@ fn generate_dispatch(out: &mut String, program: &Program) {
         "    ) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'a>>> {",
     );
     line(out, "        match label {");
-    for stmt in program {
-        if let Statement::Label { name, .. } = stmt {
-            line(
-                out,
-                &format!(
-                    "            {} => Some(Box::pin({}(game, self))),",
-                    expr::rust_string(name),
-                    rust_ident(name)
-                ),
-            );
-        }
+    for (name, _) in labels::collect(program) {
+        line(
+            out,
+            &format!(
+                "            {} => Some(Box::pin({}(game, self))),",
+                expr::rust_string(name),
+                rust_ident(name)
+            ),
+        );
     }
     line(out, "            _ => None,");
     line(out, "        }");
@@ -1188,6 +1193,57 @@ fn main() {
         let program = parse(&tokens).expect("valid program");
         let err = generate(&program).expect_err("reserved label name should fail generation");
         assert_eq!(err.message, "the label name `fbl_reset_story` is reserved");
+    }
+
+    #[test]
+    fn a_nested_label_becomes_an_inline_loop_and_a_hoisted_function() {
+        // Ren'Py registers labels globally regardless of nesting and runs a
+        // flat statement flow (spec §4.1): a nested label compiles to an
+        // inline loop at its position — falling through enters it, `jump`
+        // back re-enters via `continue`, falling out breaks to the parent's
+        // continuation — plus a hoisted function serving `call`/`jump` from
+        // elsewhere.
+        let source = generate_source(
+            r#"label outer:
+    narrator "before"
+    label inner:
+        narrator "in"
+        jump inner
+    narrator "after"
+    return
+"#,
+        );
+        assert!(
+            source
+                .contains("async fn inner<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {")
+        );
+        assert!(source.contains("\"inner\" => Some(Box::pin(inner(game, self))),"));
+        assert!(source.contains("handle_overlay(game, \"inner\", &mut ())"));
+        assert!(source.contains("'inner: loop {"));
+        assert!(source.contains("continue 'inner;"));
+        assert!(source.contains("break 'inner;"));
+    }
+
+    #[test]
+    fn a_nested_label_reached_only_by_call_gets_a_function() {
+        // DDLC's `drawconsole`: defined after the parent's `return`, reached
+        // only by `call` — the hoisted function serves it, the inline block
+        // at its position is dead code (spec §4.1).
+        let source = generate_source(
+            r#"label outer:
+    call inner
+    return
+    label inner:
+        narrator "in"
+        return
+"#,
+        );
+        assert!(source.contains("    Box::pin(inner(game, story)).await;"));
+        assert!(
+            source
+                .contains("async fn inner<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {")
+        );
+        assert!(source.contains("\"inner\" => Some(Box::pin(inner(game, self))),"));
     }
 
     #[test]

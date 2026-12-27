@@ -101,7 +101,9 @@ fn collect(
 
 /// Verify `jump`/`call` targets and variable uses against the collected
 /// inventories. `depth` counts enclosing `while` loops, so `break` and
-/// `continue` are only accepted inside one.
+/// `continue` are only accepted inside one. Entering a label resets `depth`:
+/// a nested label compiles to its own function (spec §4.1), and `break` or
+/// `continue` cannot cross a function boundary.
 fn check(
     stmts: &[Statement],
     labels: &HashSet<String>,
@@ -135,7 +137,7 @@ fn check(
                     check(body, labels, vars, depth)?;
                 }
             }
-            Statement::Label { body, .. } => check(body, labels, vars, depth)?,
+            Statement::Label { body, .. } => check(body, labels, vars, 0)?,
             Statement::Menu { choices, .. } => {
                 for choice in choices {
                     check(&choice.body, labels, vars, depth)?;
@@ -429,6 +431,22 @@ mod tests {
     fn rejects_continue_outside_a_loop() {
         let source = "label start:\n    continue\n";
         assert_eq!(error(source), "`continue` outside a loop");
+    }
+
+    #[test]
+    fn rejects_break_inside_a_nested_label() {
+        // A nested label compiles to its own function (spec §4.1), so
+        // `break`/`continue` cannot cross the label boundary into the
+        // enclosing `while`.
+        let source = concat!(
+            "label start:\n",
+            "    let i = 0\n",
+            "    while i < 3:\n",
+            "        label inner:\n",
+            "            break\n",
+            "        i += 1\n",
+        );
+        assert_eq!(error(source), "`break` outside a loop");
     }
 
     #[test]
