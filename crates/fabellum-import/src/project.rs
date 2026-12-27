@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 
 use crate::map::merge_pairs;
-use crate::map::{Mapped, declare_phantoms, map_with};
+use crate::map::{Mapped, declare_phantoms, declare_stub_labels, label_names, map_with};
 use crate::scan;
 use crate::{Diagnostic, Import};
 
@@ -38,12 +38,16 @@ pub struct ProjectFile {
 /// the caller decides whether to abort (the CLI does).
 pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> {
     let scans: Vec<Vec<scan::Line>> = files.iter().map(|f| scan::scan(&f.source)).collect();
+    // The label names the whole project defines — a transfer to a name
+    // outside the set gets a stub label (decompiled sources can reference
+    // labels they never define).
+    let labels: HashSet<String> = scans.iter().flat_map(|lines| label_names(lines)).collect();
     // Pass 1: the names the whole project introduces with `define`/`default`
     // — every script maps knowing them, so a `$ x += 1` in one script sees
     // the `default x` of another.
     let mut defined = HashSet::new();
     for lines in &scans {
-        defined.extend(map_with(lines, &mut HashSet::new()).defined);
+        defined.extend(map_with(lines, &mut HashSet::new(), &labels).defined);
     }
     // Pass 2: map each script with the project-wide declarations, carrying
     // the names the scripts themselves introduce (`$ x = …`) from script to
@@ -54,7 +58,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     let mut merged = Mapped::default();
     let mut errors = Vec::new();
     for (file, lines) in files.iter().zip(&scans) {
-        let mapped = map_with(lines, &mut known);
+        let mapped = map_with(lines, &mut known, &labels);
         for mut warning in mapped.warnings {
             warning.file = Some(file.name.clone());
             merged.warnings.push(warning);
@@ -69,6 +73,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
         merged.phantom_lets.extend(mapped.phantom_lets);
         merged.statements.extend(mapped.statements);
         merged.reads.extend(mapped.reads);
+        merged.missing_labels.extend(mapped.missing_labels);
         merge_tables(&mut merged.tables, mapped.tables);
     }
     if !errors.is_empty() {
@@ -79,6 +84,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // fresh-game value, so the story flow survives.
     let phantoms = declare_phantoms(&mut merged, &known);
     merged.warnings.extend(phantoms);
+    declare_stub_labels(&mut merged);
     Ok(Import {
         script: merged.script(),
         warnings: merged.warnings,
@@ -279,6 +285,56 @@ mod tests {
             result.script
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_jump_to_a_label_defined_in_another_script_is_not_stubbed() {
+        let files = [
+            file("a.rpy", "label start:\n    jump later\n"),
+            file("b.rpy", "label later:\n    narrator \"x\"\n    return\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // The label exists in another script: the transfer maps as-is, no
+        // stub and no warning.
+        assert_eq!(
+            result.script,
+            "label start:\n    jump later\nlabel later:\n    narrator \"x\"\n    return\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_missing_label_gets_one_stub_whatever_the_site_count() {
+        let files = [
+            file("a.rpy", "label start:\n    jump ghost\n"),
+            file("b.rpy", "label later:\n    jump ghost\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // One stub for the whole project, a warning at every site.
+        assert_eq!(result.script.matches("label ghost:").count(), 1);
+        assert!(
+            result.script.starts_with("label ghost:\n    return\n"),
+            "{}",
+            result.script
+        );
+        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+        assert!(
+            result.warnings.iter().all(|w| w.message.contains("ghost")),
+            "{:?}",
+            result.warnings
+        );
+        assert_eq!(
+            result.warnings[0].file.as_deref(),
+            Some("a.rpy"),
+            "{:?}",
+            result.warnings
+        );
+        assert_eq!(
+            result.warnings[1].file.as_deref(),
+            Some("b.rpy"),
+            "{:?}",
+            result.warnings
+        );
     }
 
     #[test]

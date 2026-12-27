@@ -127,6 +127,7 @@ impl Mapper {
                         line,
                         "call arguments dropped; Fabellum calls take no arguments",
                     );
+                    self.record_missing(line, keyword, base);
                     self.emit(line, &format!("call {base}"));
                     let balance = delim_balance(&line.text);
                     if balance > 0 {
@@ -148,7 +149,26 @@ impl Mapper {
             );
             return;
         }
+        self.record_missing(line, keyword, &name);
         self.emit(line, &format!("{keyword} {name}"));
+    }
+
+    /// Records a transfer target no script defines: the statement still
+    /// maps, and the import declares a stub label for it (see
+    /// [`declare_stub_labels`](crate::map::declare_stub_labels)). Every
+    /// site gets its own warning, so the author can see where the missing
+    /// label is referenced.
+    fn record_missing(&mut self, line: &Line, keyword: &str, name: &str) {
+        if self.labels.contains(name) {
+            return;
+        }
+        self.warn(
+            line,
+            &format!(
+                "`{keyword} {name}` targets a label no script defines; an empty stub is declared"
+            ),
+        );
+        self.missing_labels.push(name.to_string());
     }
 
     /// `call screen …` — Ren'Py screens are not in Fabellum Script yet, so

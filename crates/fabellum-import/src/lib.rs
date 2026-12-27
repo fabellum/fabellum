@@ -63,6 +63,7 @@ pub fn import(source: &str) -> Result<Import, Vec<Diagnostic>> {
     let declared = std::mem::take(&mut mapped.declared);
     let mut warnings = std::mem::take(&mut mapped.warnings);
     warnings.extend(map::declare_phantoms(&mut mapped, &declared));
+    map::declare_stub_labels(&mut mapped);
     Ok(Import {
         script: mapped.script(),
         warnings,
@@ -101,6 +102,8 @@ label start:
 label letter:
     narrator \"Done.\"
     return
+label ask:
+    pass
 ";
         let result = imported(source);
         assert_eq!(
@@ -127,6 +130,8 @@ label start:
 label letter:
     narrator \"Done.\"
     return
+label ask:
+    pass
 "
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
@@ -464,11 +469,13 @@ label start:
 
     #[test]
     fn a_call_from_tag_is_dropped_with_a_warning() {
-        let result =
-            imported("label start:\n    call ask from _call_ask\n    narrator \"after\"\n");
+        let result = imported(
+            "label start:\n    call ask from _call_ask\n    narrator \"after\"\n\
+             label ask:\n    pass\n",
+        );
         assert_eq!(
             result.script,
-            "label start:\n    call ask\n    narrator \"after\"\n"
+            "label start:\n    call ask\n    narrator \"after\"\nlabel ask:\n    pass\n"
         );
         assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
         assert!(
@@ -480,8 +487,11 @@ label start:
 
     #[test]
     fn a_call_without_a_from_tag_maps_unchanged() {
-        let result = imported("label start:\n    call ask\n");
-        assert_eq!(result.script, "label start:\n    call ask\n");
+        let result = imported("label start:\n    call ask\nlabel ask:\n    pass\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    call ask\nlabel ask:\n    pass\n"
+        );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
@@ -1309,11 +1319,12 @@ label start:
     #[test]
     fn menu_choice_conditions_are_dropped_with_a_warning() {
         let result = imported(
-            "label start:\n    menu:\n        \"Go\" if trust > 1:\n            jump go\n",
+            "label start:\n    menu:\n        \"Go\" if trust > 1:\n            jump go\n\
+             label go:\n    pass\n",
         );
         assert_eq!(
             result.script,
-            "label start:\n    menu:\n        \"Go\":\n            jump go\n"
+            "label start:\n    menu:\n        \"Go\":\n            jump go\nlabel go:\n    pass\n"
         );
         assert!(
             result
@@ -1875,10 +1886,14 @@ label start:
 
     #[test]
     fn a_call_with_arguments_maps_the_label_and_drops_them() {
-        let result = imported("label start:\n    call updateconsole (history)\n    \"done\"\n");
+        let result = imported(
+            "label start:\n    call updateconsole (history)\n    \"done\"\n\
+             label updateconsole:\n    pass\n",
+        );
         assert_eq!(
             result.script,
-            "label start:\n    call updateconsole\n    narrator \"done\"\n"
+            "label start:\n    call updateconsole\n    narrator \"done\"\n\
+             label updateconsole:\n    pass\n"
         );
         assert!(
             result
@@ -1961,8 +1976,11 @@ label start:
     fn jump_out_maps_to_jump() {
         // Ren'Py's `jump_out` is used to jump to a label from within a
         // subroutine; it maps directly to Fabellum's `jump`.
-        let result = imported("label start:\n    jump_out restart\n");
-        assert_eq!(result.script, "label start:\n    jump restart\n");
+        let result = imported("label start:\n    jump_out restart\nlabel restart:\n    pass\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    jump restart\nlabel restart:\n    pass\n"
+        );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
@@ -2076,6 +2094,33 @@ label start:
         let result = imported(source);
         assert_eq!(result.script, "label start:\n    return\n");
         assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_jump_to_an_undefined_label_gets_an_empty_stub() {
+        // Decompiled games can jump to labels their sources never define
+        // (Katawa Shoujo's UI labels are such); the import declares an
+        // empty stub instead of leaving the build a dangling reference.
+        let result = imported("label start:\n    jump nowhere\n    return\n");
+        assert_eq!(
+            result.script,
+            "label nowhere:\n    return\nlabel start:\n    jump nowhere\n    return\n"
+        );
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(result.warnings[0].message.contains("nowhere"));
+    }
+
+    #[test]
+    fn an_undefined_call_target_gets_one_stub_for_every_site() {
+        // Two calls to the same missing label: one stub, one warning per
+        // site (the warning points at the transfer, the stub at the name).
+        let result = imported("label start:\n    call ghost\n    call ghost\n    return\n");
+        assert_eq!(
+            result.script,
+            "label ghost:\n    return\nlabel start:\n    call ghost\n    call ghost\n    return\n"
+        );
+        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+        assert!(result.warnings.iter().all(|w| w.message.contains("ghost")));
     }
 
     #[test]

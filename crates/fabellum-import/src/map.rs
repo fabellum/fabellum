@@ -21,6 +21,7 @@ mod define;
 mod dialogue;
 mod display;
 mod flat;
+mod labels;
 mod mapped;
 mod mapper;
 mod scene;
@@ -34,6 +35,7 @@ use crate::Diagnostic;
 use crate::scan::Line;
 use mapper::Mapper;
 
+pub(crate) use labels::label_names;
 pub(crate) use mapped::Mapped;
 pub(crate) use translate::merge_pairs;
 
@@ -41,9 +43,10 @@ pub(crate) use translate::merge_pairs;
 const POSITION_WORDS: [&str; 4] = ["at", "with", "behind", "zorder"];
 
 /// Maps scanned Ren'Py lines to a [`Mapped`], knowing no variables beyond
-/// this script's own.
+/// this script's own and no labels beyond the ones this script defines.
 pub(super) fn map(lines: &[Line]) -> Mapped {
-    map_with(lines, &mut HashSet::new())
+    let labels = labels::label_names(lines);
+    map_with(lines, &mut HashSet::new(), &labels)
 }
 
 /// Maps scanned Ren'Py lines, additionally knowing the names the rest of
@@ -51,8 +54,14 @@ pub(super) fn map(lines: &[Line]) -> Mapped {
 /// `known` is seeded with the project-wide set and updated with whatever
 /// this script introduces, so a project import carries the declarations
 /// from script to script: the first `$ x = …` declares `x` with `let`,
-/// every later one assigns.
-pub(super) fn map_with(lines: &[Line], known: &mut HashSet<String>) -> Mapped {
+/// every later one assigns. `labels` is the project-wide set of label
+/// names every script defines; a transfer outside it gets a stub (see
+/// [`declare_stub_labels`]).
+pub(super) fn map_with(
+    lines: &[Line],
+    known: &mut HashSet<String>,
+    labels: &HashSet<String>,
+) -> Mapped {
     // Which transforms `show ... at …` may reference is decided before the
     // mapping starts, so a reference is never left dangling when its block
     // turns out to emit nothing.
@@ -62,6 +71,7 @@ pub(super) fn map_with(lines: &[Line], known: &mut HashSet<String>) -> Mapped {
         emitted_transforms,
         flat,
         declared: std::mem::take(known),
+        labels: labels.clone(),
         ..Mapper::default()
     };
     for (index, line) in lines.iter().enumerate() {
@@ -82,12 +92,31 @@ pub(super) fn map_with(lines: &[Line], known: &mut HashSet<String>) -> Mapped {
         tables: mapper.tables,
         init_defines: mapper.init_defines,
         phantom_lets: Vec::new(),
+        stub_labels: Vec::new(),
         statements: mapper.out,
         defined: mapper.defined,
         reads: std::mem::take(&mut mapper.reads),
+        missing_labels: std::mem::take(&mut mapper.missing_labels),
         declared: known.clone(),
         warnings: mapper.warnings,
         errors: mapper.errors,
+    }
+}
+
+/// Declares a stub label for every transfer target no script defines —
+/// decompiled sources can reference labels they never define (the game
+/// itself may guard with `renpy.has_label`). The stub's `return` body
+/// resumes a `call` site correctly and ends a `jump` flow cleanly; the
+/// names are deduplicated, so one missing label gets one stub however
+/// many sites jump to it.
+pub(crate) fn declare_stub_labels(mapped: &mut Mapped) {
+    let mut names = std::mem::take(&mut mapped.missing_labels);
+    names.sort();
+    names.dedup();
+    for name in names {
+        mapped
+            .stub_labels
+            .push(format!("label {name}:\n    return"));
     }
 }
 

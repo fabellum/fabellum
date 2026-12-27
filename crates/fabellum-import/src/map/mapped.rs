@@ -27,6 +27,9 @@ pub(crate) struct Mapped {
     /// Top-level `let` lines fabricated for variables the conditions read
     /// but no script introduces (Ren'Py globals set in `python:` blocks).
     pub phantom_lets: Vec<String>,
+    /// Top-level stub labels declared for transfer targets no script
+    /// defines: `label NAME:` with a `return` body, deduplicated.
+    pub stub_labels: Vec<String>,
     /// The mapped statement lines, labels and blocks included.
     pub statements: Vec<String>,
     /// Names this script introduced with `define`/`default`: project-wide,
@@ -35,6 +38,9 @@ pub(crate) struct Mapped {
     /// Variables this script's conditions read, with the kind each read
     /// implies — a project import declares the ones nothing introduces.
     pub reads: Vec<(String, condition::ReadKind)>,
+    /// `jump`/`call` targets this script maps but no script defines — the
+    /// merged import declares a stub label for each.
+    pub missing_labels: Vec<String>,
     /// Every name this script knows after mapping: the project-wide set it
     /// was seeded with plus whatever `define`/`default`/`$ x = …`
     /// introduced here.
@@ -54,6 +60,7 @@ impl Mapped {
         out.extend(format_tables(&self.tables));
         out.extend(self.init_defines.iter().cloned());
         out.extend(self.phantom_lets.iter().cloned());
+        out.extend(self.stub_labels.iter().cloned());
         out.extend(self.statements.iter().cloned());
         if out.is_empty() {
             String::new()
