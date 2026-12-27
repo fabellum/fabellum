@@ -6,6 +6,7 @@
 mod dispatch;
 mod expr;
 mod labels;
+mod main;
 mod menu;
 mod pace;
 mod render;
@@ -170,77 +171,19 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
         save::generate_codec(&mut out, &vars);
     }
     dispatch::generate(&mut out, program, &vars)?;
-    generate_main(
+    // The registry and the dispatch match come from the same collection, so
+    // a save load validates against exactly the labels dispatch knows.
+    let label_names: Vec<&str> = labels.iter().map(|label| label.name).collect();
+    main::generate_main(
         &mut out,
         flavor,
         &defines,
         &transforms,
         &tables,
         !vars.is_empty(),
+        &label_names,
     );
     Ok(out)
-}
-
-fn generate_main(
-    out: &mut String,
-    flavor: Flavor,
-    defines: &[String],
-    transforms: &[String],
-    tables: &[String],
-    reset: bool,
-) {
-    match flavor {
-        Flavor::Terminal => {
-            line(out, "fn main() {");
-            line(out, "    let mut game = Game::new();");
-            line(out, "    let mut story = Story::default();");
-            for define in defines {
-                line(out, define);
-            }
-            for transform in transforms {
-                line(out, transform);
-            }
-            for table in tables {
-                line(out, table);
-            }
-            if reset {
-                line(out, "    fbl_reset_story(&mut story);");
-            }
-            line(out, "    game.begin(\"start\");");
-            line(out, "    fabellum_runtime::block_on(async {");
-            dispatch::emit_loop(out, "        ");
-            line(out, "    });");
-            line(out, "}");
-        }
-        Flavor::Graphics => {
-            // The `quad_main` attribute only accepts a bare identifier (it
-            // forwards it to `macroquad::Window::from_config`), so the conf
-            // function must be imported first.
-            line(out, "use fabellum_video::window_conf;");
-            line(out, "#[fabellum_video::quad_main(window_conf)]");
-            line(out, "async fn main() {");
-            line(
-                out,
-                "    let mut game = Game::with_renderer(fabellum_video::Gpu::new());",
-            );
-            line(out, "    let mut story = Story::default();");
-            for define in defines {
-                line(out, define);
-            }
-            for transform in transforms {
-                line(out, transform);
-            }
-            for table in tables {
-                line(out, table);
-            }
-            if reset {
-                line(out, "    fbl_reset_story(&mut story);");
-            }
-            line(out, "    game.begin(\"start\");");
-            dispatch::emit_loop(out, "    ");
-            line(out, "}");
-        }
-    }
 }
 
 fn line(out: &mut String, text: &str) {
@@ -424,6 +367,7 @@ impl Story {
 fn main() {
     let mut game = Game::new();
     let mut story = Story::default();
+    game.register_labels(&["start"]);
     game.begin("start");
     fabellum_runtime::block_on(async {
         while let Some(label) = game.take_label() {
@@ -601,6 +545,7 @@ impl Story {
 fn main() {
     let mut game = Game::new();
     let mut story = Story::default();
+    game.register_labels(&["start"]);
     game.begin("start");
     fabellum_runtime::block_on(async {
         while let Some(label) = game.take_label() {
@@ -647,6 +592,7 @@ impl Story {
 fn main() {
     let mut game = Game::new();
     let mut story = Story::default();
+    game.register_labels(&["start"]);
     game.begin("start");
     fabellum_runtime::block_on(async {
         while let Some(label) = game.take_label() {
@@ -754,6 +700,7 @@ impl Story {
 fn main() {
     let mut game = Game::new();
     let mut story = Story::default();
+    game.register_labels(&["start", "greet", "end"]);
     game.begin("start");
     fabellum_runtime::block_on(async {
         while let Some(label) = game.take_label() {
@@ -1267,6 +1214,7 @@ fn main() {
     let mut game = Game::new();
     let mut story = Story::default();
     fbl_reset_story(&mut story);
+    game.register_labels(&["start"]);
     game.begin("start");
     fabellum_runtime::block_on(async {
         while let Some(label) = game.take_label() {
@@ -1431,6 +1379,7 @@ fn main() {
     let mut game = Game::new();
     let mut story = Story::default();
     fbl_reset_story(&mut story);
+    game.register_labels(&["start"]);
     game.begin("start");
     fabellum_runtime::block_on(async {
         while let Some(label) = game.take_label() {
@@ -1587,6 +1536,7 @@ fn main() {
     let mut game = Game::new();
     let mut story = Story::default();
     fbl_reset_story(&mut story);
+    game.register_labels(&["start"]);
     game.begin("start");
     fabellum_runtime::block_on(async {
         while let Some(label) = game.take_label() {
@@ -1678,6 +1628,7 @@ fn main() {
     let mut game = Game::new();
     let mut story = Story::default();
     fbl_reset_story(&mut story);
+    game.register_labels(&["start"]);
     game.begin("start");
     fabellum_runtime::block_on(async {
         while let Some(label) = game.take_label() {
@@ -1757,6 +1708,7 @@ impl Story {
 fn main() {
     let mut game = Game::new();
     let mut story = Story::default();
+    game.register_labels(&["start"]);
     game.begin("start");
     fabellum_runtime::block_on(async {
         while let Some(label) = game.take_label() {
@@ -2035,6 +1987,39 @@ label end:
         );
         assert!(
             source.contains("    fbl_reset_story(&mut story);"),
+            "{source}"
+        );
+    }
+
+    /// The registry line precedes `begin("start")` in both flavors, so a
+    /// load request inside the first label is still validated against the
+    /// story's labels.
+    #[test]
+    fn main_registers_the_stories_labels_before_begin() {
+        let source = generate_source("label start:\n    narrator \"Hi.\"\n");
+        assert!(
+            source.contains("    game.register_labels(&[\"start\"]);\n    game.begin(\"start\");"),
+            "{source}"
+        );
+        let program = parse(&tokenize("label start:\n    pass\n").expect("valid source"))
+            .expect("valid program");
+        let graphics = generate_with(&program, Flavor::Graphics).expect("generation succeeds");
+        assert!(
+            graphics
+                .contains("    game.register_labels(&[\"start\"]);\n    game.begin(\"start\");"),
+            "{graphics}"
+        );
+    }
+
+    /// Nested labels join the registry: they are dispatch entries too, so a
+    /// save pointing at one must load.
+    #[test]
+    fn the_registry_covers_nested_labels() {
+        let source = generate_source(
+            "label start:\n    menu:\n        \"Go\":\n            label inside:\n                pass\n",
+        );
+        assert!(
+            source.contains("game.register_labels(&[\"start\", \"inside\"]);"),
             "{source}"
         );
     }

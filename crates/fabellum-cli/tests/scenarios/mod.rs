@@ -83,7 +83,14 @@ fn missing_and_truncated_saves_keep_the_current_story_alive() {
 "#,
     );
     let slot = story.0.path().join("demo/saves/broken.json");
-    for content in [None, Some("{"), Some(r#"{"variables":{"state":0}}"#)] {
+    for content in [
+        None,
+        Some("{"),
+        Some(r#"{"variables":{"state":0}}"#),
+        // A slot whose label the story never dispatches: the load must be
+        // refused before it touches the story state, not silently end the game.
+        Some(r#"{"label":"nowhere","variables":{"state":99}}"#),
+    ] {
         if let Some(text) = content {
             std::fs::write(&slot, text).unwrap();
         }

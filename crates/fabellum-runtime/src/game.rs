@@ -6,6 +6,7 @@
 
 mod checkpoint;
 mod definitions;
+mod registry;
 mod stage;
 
 use crate::journal::{Journal, JournalEntry};
@@ -49,6 +50,10 @@ pub struct Game<R> {
     /// records its resume point from the callee's top — where the load
     /// replays it — instead of across the call boundary.
     call_windows: Vec<(usize, usize)>,
+    /// The labels the story can dispatch, registered at startup; `None` (a
+    /// hand-built game that never registers) knows every label. Gates save
+    /// loads: a save pointing outside the registry is refused, not stranded.
+    known_labels: Option<Vec<String>>,
     main_menu: bool,
     main_menu_choice: Option<usize>,
     renderer: R,
@@ -88,6 +93,7 @@ impl<R: Renderer> Game<R> {
             label_base: 0,
             label_entries: HashMap::new(),
             call_windows: Vec::new(),
+            known_labels: None,
             main_menu: false,
             main_menu_choice: None,
             renderer,
@@ -1765,5 +1771,18 @@ mod tests {
             1,
             "the main menu stays out of the journal through the replay"
         );
+    }
+
+    /// The registry gates loads only once configured: a game that never
+    /// registered knows every label, a registered game only its own.
+    #[test]
+    fn the_label_registry_gates_only_what_it_was_configured_with() {
+        let game = Game::new();
+        assert!(game.knows_label("anything"));
+        let mut game = Game::new();
+        game.register_labels(&["start", "end"]);
+        assert!(game.knows_label("start"));
+        assert!(game.knows_label("end"));
+        assert!(!game.knows_label("ghost"));
     }
 }

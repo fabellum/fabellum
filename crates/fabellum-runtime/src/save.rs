@@ -99,15 +99,26 @@ pub fn write_story(
     );
 }
 
-/// Restores a slot and schedules its label. Returns whether the slot loaded.
+/// Restores a slot and schedules its label. Returns whether the slot loaded:
+/// a slot whose label the story does not know is refused — with a warning —
+/// before anything is touched, leaving the story running where it was.
 pub async fn load_story(
     game: &mut Game<impl Renderer>,
     slot: &str,
     story: &mut impl CheckpointStory,
 ) -> bool {
-    let Some(state) = read(slot, |variables| story.restore(variables)) else {
+    let Some(state) = read(slot) else {
         return false;
     };
+    if !game.knows_label(&state.label) {
+        eprintln!(
+            "fabellum: cannot load {slot}: unknown label `{}`",
+            state.label
+        );
+        return false;
+    }
+    eprintln!("fabellum: loaded {slot}");
+    story.restore(&state.variables);
     game.restore(state.checkpoint).await;
     game.reset_journal(state.journal_base, state.resume);
     game.jump(&state.label);
@@ -204,6 +215,10 @@ pub struct SaveState {
     /// The utterance the load replays to; `None` for saves written before
     /// resume points existed, so the load runs the label from the top.
     pub resume: Option<Resume>,
+    /// The story variables to restore: the label's entry state when the save
+    /// carries one, else the save-point variables. The caller validates the
+    /// label against the story before restoring them.
+    pub variables: Variables,
 }
 
 /// Writes checkpoint `slot`: captures the variables through `capture` —
@@ -277,11 +292,11 @@ pub fn write(
     }
 }
 
-/// Reads checkpoint `slot`: restores the label's entry state when the save
-/// carries one — else the save-point variables — through `restore`, and
-/// returns its state. A missing or corrupt slot warns on stderr and returns
-/// `None`, leaving the story running.
-pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
+/// Reads checkpoint `slot` and returns its state without touching the story:
+/// the caller validates the label against the story, then restores
+/// [`SaveState::variables`]. A missing or corrupt slot warns on stderr and
+/// returns `None`, leaving the story running.
+pub fn read(slot: &str) -> Option<SaveState> {
     let path = read_path(slot);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
@@ -325,13 +340,13 @@ pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
     let resume = parsed
         .get("resume")
         .and_then(|value| serde_json::from_value::<Resume>(value.clone()).ok());
-    restore(entry.unwrap_or(variables));
-    eprintln!("fabellum: loaded {slot}");
+    let variables = entry.unwrap_or(variables).clone();
     Some(SaveState {
         label: label.to_string(),
         checkpoint,
         journal_base,
         resume,
+        variables,
     })
 }
 
@@ -347,13 +362,13 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use serde_json::{Map, Value};
+    use serde_json::Value;
 
-    use crate::game::Game;
+    use crate::{block_on, game::Game};
 
     use super::{
-        Checkpoint, CheckpointStory, Resume, Variables, has, mark_label_entry, naming, read, slots,
-        write, write_story,
+        Checkpoint, CheckpointStory, Resume, Variables, has, load_story, mark_label_entry, naming,
+        read, slots, write, write_story,
     };
 
     /// Tests share the crate's working directory, so slots stay unique.
@@ -380,19 +395,12 @@ mod tests {
             },
             None,
         );
-        let mut seen = Map::new();
-        let state = read("unit-round-trip", |vars| {
-            for key in ["trust", "rate", "ready", "title"] {
-                if let Some(value) = vars.get(key) {
-                    seen.insert(key.into(), value.clone());
-                }
-            }
-        });
-        assert_eq!(state.expect("checkpoint exists").label, "start");
-        assert_eq!(seen.get("trust"), Some(&Value::from(5)));
-        assert_eq!(seen.get("rate"), Some(&Value::from(1.5)));
-        assert_eq!(seen.get("ready"), Some(&Value::from(true)));
-        assert_eq!(seen.get("title"), Some(&Value::from("Act I")));
+        let state = read("unit-round-trip").expect("checkpoint exists");
+        assert_eq!(state.label, "start");
+        assert_eq!(state.variables.get("trust"), Some(&Value::from(5)));
+        assert_eq!(state.variables.get("rate"), Some(&Value::from(1.5)));
+        assert_eq!(state.variables.get("ready"), Some(&Value::from(true)));
+        assert_eq!(state.variables.get("title"), Some(&Value::from("Act I")));
         cleanup("unit-round-trip");
     }
 
@@ -405,7 +413,7 @@ mod tests {
             zorders: [("mei".to_owned(), -2)].into(),
         };
         write("mid", "unit-checkpoint", &checkpoint, 2, None, |_| {}, None);
-        let state = read("unit-checkpoint", |_| {}).expect("checkpoint exists");
+        let state = read("unit-checkpoint").expect("checkpoint exists");
         assert_eq!(state.label, "mid");
         assert_eq!(state.checkpoint, checkpoint);
         assert_eq!(state.journal_base, 2);
@@ -420,7 +428,7 @@ mod tests {
             r#"{"label": "mid", "variables": {}}"#,
         )
         .expect("write legacy save");
-        let state = read("unit-legacy", |_| {}).expect("legacy save loads");
+        let state = read("unit-legacy").expect("legacy save loads");
         assert_eq!(state.label, "mid");
         assert_eq!(state.checkpoint, Checkpoint::default());
         assert_eq!(state.journal_base, 0);
@@ -449,7 +457,7 @@ mod tests {
 
     #[test]
     fn missing_slot_restores_nothing() {
-        let state = read("unit-missing-slot", |_| {});
+        let state = read("unit-missing-slot");
         assert!(state.is_none());
     }
 
@@ -465,7 +473,7 @@ mod tests {
             |_| {},
             None,
         );
-        let state = read("unit-point", |_| {}).expect("checkpoint exists");
+        let state = read("unit-point").expect("checkpoint exists");
         assert_eq!(state.label, "opening");
         assert_eq!(state.journal_base, 42);
         cleanup("unit-point");
@@ -481,7 +489,7 @@ mod tests {
             r#"{"label": "opening", "variables": {}}"#,
         )
         .expect("write legacy save");
-        let state = read("unit-legacy-point", |_| {}).expect("legacy save loads");
+        let state = read("unit-legacy-point").expect("legacy save loads");
         assert_eq!(state.label, "opening");
         assert_eq!(state.journal_base, 0);
         assert_eq!(state.resume, None);
@@ -505,7 +513,7 @@ mod tests {
             |_| {},
             None,
         );
-        let state = read("unit-resume", |_| {}).expect("checkpoint exists");
+        let state = read("unit-resume").expect("checkpoint exists");
         assert_eq!(state.resume, Some(resume));
         cleanup("unit-resume");
     }
@@ -533,7 +541,7 @@ mod tests {
     fn corrupt_slot_restores_nothing() {
         fs::create_dir_all("saves").expect("saves dir");
         fs::write("saves/unit-corrupt.json", "{ not json").expect("write junk");
-        let state = read("unit-corrupt", |_| {});
+        let state = read("unit-corrupt");
         assert!(state.is_none());
         cleanup("unit-corrupt");
     }
@@ -558,7 +566,7 @@ mod tests {
             Path::new("saves/unit%2Fweird%3Aslot.json"),
             "unexpected slot filename"
         );
-        let state = read("unit/weird:slot", |_| {}).expect("round trip");
+        let state = read("unit/weird:slot").expect("round trip");
         assert_eq!(state.label, "mid");
         let _ = fs::remove_file(path);
     }
@@ -599,10 +607,9 @@ mod tests {
             fs::read(naming::thumbnail_path("ок")).expect("ок thumbnail"),
             vec![2u8; 16]
         );
-        let mut seen = Map::new();
-        let state = read("да", |vars| seen = vars.clone()).expect("да loads");
+        let state = read("да").expect("да loads");
         assert_eq!(state.label, "act-yes");
-        assert_eq!(seen.get("who"), Some(&Value::from("yes")));
+        assert_eq!(state.variables.get("who"), Some(&Value::from("yes")));
         let mut listed: Vec<String> = slots()
             .into_iter()
             .map(|meta| meta.slot)
@@ -625,7 +632,7 @@ mod tests {
             r#"{"label": "mid", "variables": {}}"#,
         )
         .expect("write legacy save");
-        let state = read("unit/old:slot", |_| {}).expect("legacy save loads");
+        let state = read("unit/old:slot").expect("legacy save loads");
         assert_eq!(state.label, "mid");
         fs::remove_file("saves/unit_old_slot.json").expect("cleanup");
     }
@@ -792,10 +799,9 @@ mod tests {
         let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
         assert_eq!(parsed["variables"]["score"], Value::from(1));
         assert_eq!(parsed["label_entry"]["score"], Value::from(0));
-        let mut restored = Map::new();
-        let state = read("unit-entry", |vars| restored = vars.clone()).expect("checkpoint exists");
+        let state = read("unit-entry").expect("checkpoint exists");
         assert_eq!(state.label, "start");
-        assert_eq!(restored.get("score"), Some(&Value::from(0)));
+        assert_eq!(state.variables.get("score"), Some(&Value::from(0)));
         cleanup("unit-entry");
     }
 
@@ -817,10 +823,58 @@ mod tests {
         let text = fs::read_to_string("saves/unit-no-entry.json").expect("save exists");
         let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
         assert!(parsed.get("label_entry").is_none(), "unexpected entry key");
-        let mut restored = Map::new();
-        read("unit-no-entry", |vars| restored = vars.clone()).expect("checkpoint exists");
-        assert_eq!(restored.get("score"), Some(&Value::from(1)));
+        let state = read("unit-no-entry").expect("checkpoint exists");
+        assert_eq!(state.variables.get("score"), Some(&Value::from(1)));
         cleanup("unit-no-entry");
+    }
+
+    /// A save pointing at a label the story never registered is refused
+    /// before anything is touched: no variables restored, no jump scheduled —
+    /// the game keeps running where it was instead of stranding the player.
+    #[test]
+    fn a_save_pointing_at_an_unknown_label_is_refused() {
+        write(
+            "nowhere",
+            "unit-ghost",
+            &Checkpoint::default(),
+            0,
+            None,
+            |payload| {
+                payload.variables.insert("score".into(), Value::from(99));
+            },
+            None,
+        );
+        let mut game = Game::new();
+        game.register_labels(&["start"]);
+        let mut story = ScoreStory::default();
+        assert!(!block_on(load_story(&mut game, "unit-ghost", &mut story)));
+        assert_eq!(story.score, 0, "refused load restored story variables");
+        assert!(game.take_label().is_none(), "refused load scheduled a jump");
+        cleanup("unit-ghost");
+    }
+
+    /// The control for the refusal: a save pointing at a registered label
+    /// restores its variables and schedules its label.
+    #[test]
+    fn a_save_pointing_at_a_registered_label_loads() {
+        write(
+            "mid",
+            "unit-known",
+            &Checkpoint::default(),
+            0,
+            None,
+            |payload| {
+                payload.variables.insert("score".into(), Value::from(5));
+            },
+            None,
+        );
+        let mut game = Game::new();
+        game.register_labels(&["mid"]);
+        let mut story = ScoreStory::default();
+        assert!(block_on(load_story(&mut game, "unit-known", &mut story)));
+        assert_eq!(story.score, 5);
+        assert_eq!(game.take_label().as_deref(), Some("mid"));
+        cleanup("unit-known");
     }
 
     /// Marking a label records the story state at its top; a save written
