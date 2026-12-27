@@ -29,7 +29,7 @@ mod statement;
 mod transform;
 mod translate;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::Diagnostic;
 use crate::scan::Line;
@@ -46,7 +46,7 @@ const POSITION_WORDS: [&str; 4] = ["at", "with", "behind", "zorder"];
 /// this script's own and no labels beyond the ones this script defines.
 pub(super) fn map(lines: &[Line]) -> Mapped {
     let labels = labels::label_names(lines);
-    map_with(lines, &mut HashSet::new(), &labels)
+    map_with(lines, &mut HashSet::new(), &mut HashMap::new(), &labels)
 }
 
 /// Maps scanned Ren'Py lines, additionally knowing the names the rest of
@@ -54,12 +54,15 @@ pub(super) fn map(lines: &[Line]) -> Mapped {
 /// `known` is seeded with the project-wide set and updated with whatever
 /// this script introduces, so a project import carries the declarations
 /// from script to script: the first `$ x = …` declares `x` with `let`,
-/// every later one assigns. `labels` is the project-wide set of label
-/// names every script defines; a transfer outside it gets a stub (see
-/// [`declare_stub_labels`]).
+/// every later one assigns. `kinds` carries the same way for what the
+/// project says about each name's kind — a `define` literal in one script
+/// gives a condition comparing two names in another the pair's kind.
+/// `labels` is the project-wide set of label names every script defines;
+/// a transfer outside it gets a stub (see [`declare_stub_labels`]).
 pub(super) fn map_with(
     lines: &[Line],
     known: &mut HashSet<String>,
+    kinds: &mut HashMap<String, condition::ReadKind>,
     labels: &HashSet<String>,
 ) -> Mapped {
     // Which transforms `show ... at …` may reference is decided before the
@@ -71,6 +74,7 @@ pub(super) fn map_with(
         emitted_transforms,
         flat,
         declared: std::mem::take(known),
+        kinds: std::mem::take(kinds),
         labels: labels.clone(),
         ..Mapper::default()
     };
@@ -86,6 +90,7 @@ pub(super) fn map_with(
     // which Fabellum rejects; backfill `pass` before assembling.
     backfill::backfill_empty_bodies(&mut mapper.out);
     *known = std::mem::take(&mut mapper.declared);
+    *kinds = std::mem::take(&mut mapper.kinds);
     Mapped {
         defines: mapper.defines,
         transforms: mapper.transforms,

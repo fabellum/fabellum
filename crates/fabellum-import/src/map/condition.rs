@@ -11,7 +11,7 @@
 //! conditions still read them. [`phantoms`] pairs those never-introduced
 //! names with the fresh-game value to declare them as.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Python words that have no Fabellum equivalent inside a condition.
 const PYTHON_WORDS: [&str; 7] = ["is", "in", "if", "else", "True", "False", "None"];
@@ -33,7 +33,7 @@ pub(crate) enum ReadKind {
 /// The order kinds override each other in: numeric beats string beats
 /// boolean, because `false > 1` would not compile while a bare `if x:`
 /// accepts whatever the variable holds.
-fn rank(kind: ReadKind) -> u8 {
+pub(super) fn rank(kind: ReadKind) -> u8 {
     match kind {
         ReadKind::Bool => 0,
         ReadKind::Str => 1,
@@ -115,15 +115,25 @@ fn is_word_char(ch: char) -> bool {
 
 /// The variables `condition` reads, in order of first appearance, each with
 /// the kind its read sites imply. A name read several ways keeps the
-/// strongest kind.
-pub(super) fn reads(condition: &str) -> Vec<(String, ReadKind)> {
+/// strongest kind. `kinds` holds what the rest of the script already says
+/// about each name — a `define` literal or an earlier condition — so a name
+/// compared with a name of known kind takes that kind instead of the
+/// string default.
+pub(super) fn reads(condition: &str, kinds: &HashMap<String, ReadKind>) -> Vec<(String, ReadKind)> {
     let tokens = tokenize(condition);
     let mut out: Vec<(String, ReadKind)> = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
         let Token::Name(name) = token else {
             continue;
         };
-        let kind = neighbor_kind(&tokens, index);
+        let mut kind = neighbor_kind(&tokens, index, kinds);
+        // What the script already knows about the name outranks a guess from
+        // this one condition.
+        if let Some(known) = kinds.get(*name)
+            && rank(*known) > rank(kind)
+        {
+            kind = *known;
+        }
         match out.iter_mut().find(|(seen, _)| seen == name) {
             Some((_, seen)) if rank(*seen) < rank(kind) => *seen = kind,
             Some((_, _)) => {}
@@ -237,11 +247,19 @@ fn op_span(text: &str) -> usize {
 /// to a number says integer, next to a string or another name says string;
 /// anything else (bare, `and`/`or`/`not`) says boolean. Both sides count,
 /// strongest wins.
-fn neighbor_kind(tokens: &[Token<'_>], index: usize) -> ReadKind {
-    let right = side_kind(tokens.get(index + 1), tokens.get(index + 2));
-    let left = index
-        .checked_sub(1)
-        .and_then(|i| side_kind(tokens.get(i), i.checked_sub(1).and_then(|j| tokens.get(j))));
+fn neighbor_kind(
+    tokens: &[Token<'_>],
+    index: usize,
+    kinds: &HashMap<String, ReadKind>,
+) -> ReadKind {
+    let right = side_kind(tokens.get(index + 1), tokens.get(index + 2), kinds);
+    let left = index.checked_sub(1).and_then(|i| {
+        side_kind(
+            tokens.get(i),
+            i.checked_sub(1).and_then(|j| tokens.get(j)),
+            kinds,
+        )
+    });
     match (right, left) {
         (Some(x), Some(y)) => Some(if rank(x) >= rank(y) { x } else { y }),
         // One side says nothing (bare, or an `and`/`or`/`not` neighbor);
@@ -252,12 +270,18 @@ fn neighbor_kind(tokens: &[Token<'_>], index: usize) -> ReadKind {
 }
 
 /// The kind implied when `between` is an operator and `other` the token
-/// beyond it.
-fn side_kind(between: Option<&Token<'_>>, other: Option<&Token<'_>>) -> Option<ReadKind> {
+/// beyond it. A name neighbor takes the kind the script already knows it
+/// holds, falling back to string — the two sides of a comparison must
+/// agree.
+fn side_kind(
+    between: Option<&Token<'_>>,
+    other: Option<&Token<'_>>,
+    kinds: &HashMap<String, ReadKind>,
+) -> Option<ReadKind> {
     match (between?, other?) {
         (Token::Op, Token::Number) => Some(ReadKind::Int),
-        // A string literal, or another name the two must agree with.
-        (Token::Op, Token::Str | Token::Name(_)) => Some(ReadKind::Str),
+        (Token::Op, Token::Str) => Some(ReadKind::Str),
+        (Token::Op, Token::Name(name)) => Some(kinds.get(*name).copied().unwrap_or(ReadKind::Str)),
         _ => None,
     }
 }
@@ -292,7 +316,38 @@ pub(crate) fn phantoms(
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadKind, is_fabellum, reads};
+    use super::{ReadKind, is_fabellum};
+    use std::collections::HashMap;
+
+    /// Reads with no known kinds — what a condition says on its own.
+    fn reads(condition: &str) -> Vec<(String, ReadKind)> {
+        super::reads(condition, &HashMap::new())
+    }
+
+    #[test]
+    fn reads_take_a_known_kind_from_a_name_neighbor() {
+        let kinds = HashMap::from([("DRAW".to_owned(), ReadKind::Int)]);
+        // `_return` takes the integer kind of `DRAW`; `DRAW` keeps its own.
+        assert_eq!(
+            super::reads("_return == DRAW", &kinds),
+            [
+                ("_return".to_owned(), ReadKind::Int),
+                ("DRAW".to_owned(), ReadKind::Int),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_spread_a_known_kind_to_a_name_compared_with_it() {
+        let kinds = HashMap::from([("_return".to_owned(), ReadKind::Int)]);
+        assert_eq!(
+            super::reads("_return == player_color", &kinds),
+            [
+                ("_return".to_owned(), ReadKind::Int),
+                ("player_color".to_owned(), ReadKind::Int),
+            ]
+        );
+    }
 
     #[test]
     fn reads_classify_bare_names_as_bool() {

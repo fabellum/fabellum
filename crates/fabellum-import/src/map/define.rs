@@ -12,6 +12,20 @@ use crate::text::{
 };
 
 use super::Mapper;
+use super::condition;
+
+/// The kind a mapped literal value establishes: `true`/`false` a boolean,
+/// a quoted literal a string, a number an integer. A compound expression
+/// (`x + 1`, a name) establishes nothing.
+fn kind_of_literal(value: &str) -> Option<condition::ReadKind> {
+    let first = value.chars().next()?;
+    match value {
+        "true" | "false" => Some(condition::ReadKind::Bool),
+        _ if first == '"' || first == '\'' => Some(condition::ReadKind::Str),
+        _ if first.is_ascii_digit() || first == '-' => Some(condition::ReadKind::Int),
+        _ => None,
+    }
+}
 
 impl Mapper {
     /// `default x = expr` and `define NAME = expr` introduce game-wide
@@ -84,6 +98,9 @@ impl Mapper {
             return None;
         };
         let line = format!("let {name} = {value}");
+        if let Some(kind) = kind_of_literal(&value) {
+            self.remember_kind(&name, kind);
+        }
         self.declared.insert(name.clone());
         self.defined.insert(name);
         Some(line)
@@ -194,6 +211,9 @@ impl Mapper {
             );
             return;
         };
+        if let Some(kind) = kind_of_literal(&value) {
+            self.remember_kind(&name, kind);
+        }
         match op {
             AssignOp::Set if self.declared.contains(&name) => {
                 self.emit(line, &format!("{name} = {value}"));

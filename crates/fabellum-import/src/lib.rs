@@ -212,6 +212,41 @@ label start:
     }
 
     #[test]
+    fn a_define_kind_reaches_a_phantom_compared_to_it() {
+        // `DRAW` is an integer defined by a literal; `_return` is only ever
+        // compared with it, so the phantom must be an integer too — a
+        // `let _return = ""` would not compile against `let DRAW = 4`.
+        let result = imported(
+            "define DRAW = 4\nlabel start:\n    if _return == DRAW:\n        narrator \"x\"\n",
+        );
+        assert!(
+            result.script.starts_with("let _return = 0\n"),
+            "{}",
+            result.script
+        );
+    }
+
+    #[test]
+    fn a_phantom_kind_spreads_to_names_compared_with_it() {
+        // The first comparison makes `_return` an integer (of the `define`),
+        // the second spreads that to `player_color`: both must be declared
+        // with the same kind or the generated comparisons would not typecheck.
+        let result = imported(
+            "define DRAW = 4\n\
+             label start:\n    \
+             if _return == DRAW:\n        narrator \"a\"\n    \
+             if _return == player_color:\n        narrator \"b\"\n",
+        );
+        assert!(
+            result
+                .script
+                .starts_with("let _return = 0\nlet player_color = 0\n"),
+            "{}",
+            result.script
+        );
+    }
+
+    #[test]
     fn a_menu_choice_with_pass_keeps_its_body() {
         let result = imported("label start:\n    menu:\n        \"quiet\":\n            pass\n");
         assert_eq!(

@@ -78,7 +78,7 @@ impl Mapper {
         self.emit(line, &format!("{keyword} {condition}:"));
         // The condition may read a Python-side global the import skips; the
         // project import declares what nothing introduces.
-        self.reads.extend(condition::reads(condition));
+        self.note_reads(condition);
     }
 
     pub(super) fn else_(&mut self, line: &Line, tail: &str) {
@@ -104,7 +104,7 @@ impl Mapper {
             return;
         }
         self.emit(line, &format!("while {condition}:"));
-        self.reads.extend(condition::reads(condition));
+        self.note_reads(condition);
     }
 
     pub(super) fn transfer(&mut self, line: &Line, keyword: &str, tail: &str) {

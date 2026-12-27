@@ -10,7 +10,7 @@
 //! lines), `scene` (scene blocks with transform properties), and `transform`
 //! (reusable placements).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use super::condition;
@@ -45,6 +45,10 @@ pub(super) struct Mapper {
     /// Variables the mapped conditions read: a project import declares the
     /// ones no script introduces (Ren'Py globals set in `python:` blocks).
     pub(super) reads: Vec<(String, condition::ReadKind)>,
+    /// What the script says about each name's kind — a `define`/`$`
+    /// literal, or what a condition's neighbors imply — so a later
+    /// condition comparing two names can tell what the pair holds.
+    pub(super) kinds: HashMap<String, condition::ReadKind>,
     /// Names this script introduced with `define`/`default` — reported to a
     /// project import so every script maps knowing the whole game's names.
     pub(super) defined: HashSet<String>,
@@ -111,6 +115,26 @@ pub(super) struct Mapper {
 }
 
 impl Mapper {
+    /// Records the kind a mapped statement says `name` holds; the strongest
+    /// kind wins, so a `define` literal is never downgraded by a guess.
+    pub(super) fn remember_kind(&mut self, name: &str, kind: condition::ReadKind) {
+        let slot = self.kinds.entry(name.to_owned()).or_insert(kind);
+        if condition::rank(kind) > condition::rank(*slot) {
+            *slot = kind;
+        }
+    }
+
+    /// Records what a condition reads: the kinds into [`kinds`] so later
+    /// conditions can resolve name pairs, and the reads themselves for the
+    /// phantom declaration.
+    pub(super) fn note_reads(&mut self, condition: &str) {
+        let found = condition::reads(condition, &self.kinds);
+        for (name, kind) in &found {
+            self.remember_kind(name, *kind);
+        }
+        self.reads.extend(found);
+    }
+
     pub(super) fn line(&mut self, line: &Line) {
         // A multi-line statement swallows every line until its delimiters
         // balance; its continuation lines are never mapped.

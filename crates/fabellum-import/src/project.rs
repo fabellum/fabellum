@@ -14,7 +14,7 @@
 //! introduces it, and the later scripts assign it (Fabellum rejects a
 //! duplicate variable).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::map::merge_pairs;
 use crate::map::{Mapped, declare_phantoms, declare_stub_labels, label_names, map_with};
@@ -46,8 +46,12 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // — every script maps knowing them, so a `$ x += 1` in one script sees
     // the `default x` of another.
     let mut defined = HashSet::new();
+    // The kinds the whole project establishes — a `define` literal in one
+    // script, a condition in another: a name compared with a name of known
+    // kind takes that kind, so a phantom gets the value that compiles.
+    let mut kinds = HashMap::new();
     for lines in &scans {
-        defined.extend(map_with(lines, &mut HashSet::new(), &labels).defined);
+        defined.extend(map_with(lines, &mut HashSet::new(), &mut kinds, &labels).defined);
     }
     // Pass 2: map each script with the project-wide declarations, carrying
     // the names the scripts themselves introduce (`$ x = …`) from script to
@@ -58,7 +62,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     let mut merged = Mapped::default();
     let mut errors = Vec::new();
     for (file, lines) in files.iter().zip(&scans) {
-        let mapped = map_with(lines, &mut known, &labels);
+        let mapped = map_with(lines, &mut known, &mut kinds, &labels);
         for mut warning in mapped.warnings {
             warning.file = Some(file.name.clone());
             merged.warnings.push(warning);
@@ -334,6 +338,25 @@ mod tests {
             Some("b.rpy"),
             "{:?}",
             result.warnings
+        );
+    }
+
+    #[test]
+    fn a_define_kind_in_one_script_reaches_a_phantom_in_another() {
+        let files = [
+            file("a.rpy", "define DRAW = 4\n"),
+            file(
+                "b.rpy",
+                "label start:\n    if _return == DRAW:\n        narrator \"x\"\n        return\n",
+            ),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // The `define` of file a gives `DRAW` its integer kind project-wide,
+        // so the phantom `_return` compared with it in file b is an integer.
+        assert!(
+            result.script.starts_with("let _return = 0\n"),
+            "{}",
+            result.script
         );
     }
 
