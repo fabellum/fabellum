@@ -93,6 +93,11 @@ pub(super) struct Mapper {
     /// `Some`, every line is part of the statement and is skipped until the
     /// balance returns to zero.
     pub(super) skip_delims: Option<i32>,
+    /// The `call screen` statement being collected across lines: its line
+    /// number, indent, and the text gathered so far. While it is `Some`,
+    /// every line is part of the call; once the joined text's delimiters
+    /// balance, the whole call maps (or is skipped with a warning).
+    pub(super) pending_call: Option<(usize, usize, String)>,
     /// Mapped translation tables (`"original" = "translation"` pairs per
     /// language), hoisted to the top like `defines`.
     pub(super) tables: Vec<(String, Vec<(String, String)>)>,
@@ -140,6 +145,9 @@ impl Mapper {
     }
 
     pub(super) fn line(&mut self, line: &Line) {
+        if self.collect_pending_call(line) {
+            return;
+        }
         // A multi-line statement swallows every line until its delimiters
         // balance; its continuation lines are never mapped.
         if let Some(balance) = self.skip_delims {
@@ -184,16 +192,7 @@ impl Mapper {
         if self.translate_block.is_some() {
             self.close_translate_block();
         }
-        // A line at or below an open menu's indentation ends that menu; the
-        // innermost menus close first.
-        while self
-            .menu_indents
-            .last()
-            .is_some_and(|&top| line.indent <= top)
-        {
-            self.menu_indents.pop();
-            self.menu_captions.pop();
-        }
+        self.close_menus(line);
         let (keyword, tail) = split_first_word(&line.text);
         match keyword {
             "define" | "default" => self.default_define(line, keyword, tail),
@@ -248,6 +247,40 @@ impl Mapper {
             keyword if keyword.starts_with('$') => self.dollar(line),
             _ => self.other(line),
         }
+    }
+
+    /// A line at or below an open menu's indentation ends that menu; the
+    /// innermost menus close first (spec §4.5).
+    fn close_menus(&mut self, line: &Line) {
+        while self
+            .menu_indents
+            .last()
+            .is_some_and(|&top| line.indent <= top)
+        {
+            self.menu_indents.pop();
+            self.menu_captions.pop();
+        }
+    }
+
+    /// Appends the next line of an open `call screen` to the statement being
+    /// collected; while the joined text's delimiters do not balance, every
+    /// line is part of the call. Returns true when the line was consumed.
+    fn collect_pending_call(&mut self, line: &Line) -> bool {
+        let Some((number, indent, text)) = self.pending_call.take() else {
+            return false;
+        };
+        let joined = format!("{text} {}", line.text);
+        if delim_balance(&joined) > 0 || quote_open(&joined) {
+            self.pending_call = Some((number, indent, joined));
+            return true;
+        }
+        let done = Line {
+            number,
+            indent,
+            text: joined,
+        };
+        self.call_screen(&done);
+        true
     }
 
     /// A line that ended inside a string literal is the first half of a
@@ -378,6 +411,16 @@ impl Mapper {
     pub(super) fn emit(&mut self, line: &Line, text: &str) {
         self.out
             .push(format!("{}{text}", " ".repeat(line.indent + self.offset)));
+    }
+
+    /// Emits a line indented `extra` columns deeper than `line`'s own
+    /// indent: the body of a synthesized block (a `call screen` menu's
+    /// caption and choices).
+    pub(super) fn emit_at(&mut self, line: &Line, extra: usize, text: &str) {
+        self.out.push(format!(
+            "{}{text}",
+            " ".repeat(line.indent + self.offset + extra)
+        ));
     }
 
     /// Emits a display statement (`scene`, `show`, `hide`) and records it

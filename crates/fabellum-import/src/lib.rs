@@ -501,6 +501,103 @@ label start:
     }
 
     #[test]
+    fn a_call_screen_dialog_maps_to_a_menu_with_an_ok_choice() {
+        // The modal message box every Ren'Py game shares: the message is the
+        // menu caption, the OK button a choice whose `Return` action
+        // continues the story (`pass`).
+        let result = imported(
+            "label start:\n    call screen dialog(\"Hello.\", ok_action=Return())\n    narrator \"after\"\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"Hello.\"\n        \"OK\":\n            pass\n    narrator \"after\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_call_screen_confirm_maps_to_a_menu_with_yes_and_no_choices() {
+        let result = imported(
+            "label start:\n    call screen confirm(\"Sure?\", Return(True), Return(False))\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"Sure?\"\n        \"Yes\":\n            pass\n        \"No\":\n            pass\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_dialog_message_may_be_a_keyword_argument() {
+        // `message=` names the text; a `Quit` action has no Fabellum
+        // equivalent, so it drops with a warning and the choice continues.
+        let result = imported(
+            "label start:\n    call screen dialog(message=\"Bye.\", ok_action=Quit(confirm=False))\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"Bye.\"\n        \"OK\":\n            pass\n"
+        );
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("action dropped"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_multiline_dialog_call_maps_once_its_parens_balance() {
+        let result = imported(
+            "label start:\n    call screen dialog(\"Hello, again.\",\n        [Hide(\"dialog\"), Return()])\n    narrator \"x\"\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"Hello, again.\"\n        \"OK\":\n            pass\n    narrator \"x\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn an_empty_dialog_message_still_maps_to_a_menu() {
+        let result =
+            imported("label start:\n    call screen confirm(\"\", Return(True), Return(True))\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"\"\n        \"Yes\":\n            pass\n        \"No\":\n            pass\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_dialog_message_that_is_not_a_string_literal_is_skipped() {
+        let result = imported(
+            "label start:\n    call screen dialog(greeting, ok_action=Return())\n    narrator \"after\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"after\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("string literal"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_dialog_action_can_jump_to_a_label() {
+        // A `Jump`/`Call` action is a transfer: the choice body becomes the
+        // jump or call instead of `pass`.
+        let result = imported(
+            "label start:\n    call screen confirm(\"Go?\", Jump(\"next\"), Call(\"end\"))\nlabel next:\n    narrator \"n\"\nlabel end:\n    pass\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"Go?\"\n        \"Yes\":\n            jump next\n        \"No\":\n            call end\nlabel next:\n    narrator \"n\"\nlabel end:\n    pass\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn show_and_hide_screen_statements_are_skipped() {
         let result = imported(
             "label start:\n    show screen ctc()\n    hide screen ctc\n    narrator \"x\"\n",
