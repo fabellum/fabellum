@@ -2228,16 +2228,41 @@ label start:
     }
 
     #[test]
-    fn keyword_call_arguments_are_dropped_but_the_parameters_stay() {
+    fn a_keyword_call_argument_carries_its_value_when_the_name_matches() {
         let result = imported(
             "label start:\n    call run(mode=\"fast\")\n\
              label run(mode=\"slow\"):\n    pass\n",
         );
-        // Fabellum calls are positional; a keyword argument drops this
-        // call's arguments, and the defaulted parameter list survives.
+        // Ren'Py keyword arguments bind by name; Fabellum calls are
+        // positional, so a keyword whose name is the parameter at its
+        // position carries its value.
         assert_eq!(
             result.script,
-            "label start:\n    call run\nlabel run(mode=\"slow\"):\n    pass\n"
+            "label start:\n    call run(\"fast\")\n\
+             label run(mode=\"slow\"):\n    pass\n"
+        );
+        assert!(
+            !result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("arguments")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_keyword_call_argument_drops_when_the_name_mismatches() {
+        let result = imported(
+            "label start:\n    call run(mode=\"fast\")\n\
+             label run(speed=\"slow\"):\n    pass\n",
+        );
+        // The keyword name is not the parameter at its position: the call
+        // cannot carry it positionally, so the arguments drop and the
+        // defaulted parameter list survives.
+        assert_eq!(
+            result.script,
+            "label start:\n    call run\nlabel run(speed=\"slow\"):\n    pass\n"
         );
         assert!(
             result

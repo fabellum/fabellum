@@ -5,13 +5,15 @@
 //! Ren'Py parameter lists and `call` argument lists survive into Fabellum.
 //!
 //! A Ren'Py parameter is a Python name with an optional Python-expression
-//! default; a call site passes Python expressions positionally. Fabellum
-//! carries a parameter list on the label (`label f(a=1):`) and positional
-//! arguments on the call (`call f(1):`), typed once per parameter. Only
-//! literals survive: a number, a string, `True`/`False` (lowercased). A
-//! parameter list survives only if every call of its label can carry its
-//! arguments — otherwise a dropped argument list would leave a required
-//! parameter unfilled, which Fabellum rejects.
+//! default; a call site passes Python expressions positionally or by name
+//! (`call f(x, flag=True)`). Fabellum carries a parameter list on the label
+//! (`label f(a=1):`) and positional arguments on the call (`call f(1):`),
+//! typed once per parameter. Only literals survive: a number, a string,
+//! `True`/`False` (lowercased) — and a keyword argument whose name is the
+//! parameter at its position carries its literal value, since Fabellum
+//! calls are positional. A parameter list survives only if every call of
+//! its label can carry its arguments — otherwise a dropped argument list
+//! would leave a required parameter unfilled, which Fabellum rejects.
 
 use std::collections::{HashMap, HashSet};
 
@@ -111,10 +113,36 @@ pub(crate) fn callable_args(line: &Line, params: &[String]) -> Option<String> {
         return None;
     }
     let mut out = Vec::with_capacity(args.len());
-    for arg in &args {
-        out.push(mappable(arg)?);
+    for (index, arg) in args.iter().enumerate() {
+        out.push(arg_value(arg, &params[index])?);
     }
     Some(out.join(", "))
+}
+
+/// The argument text to emit for the argument at position `index` of a
+/// call, given the parameter spec at that position: a Fabellum literal,
+/// or a Ren'Py keyword argument (`name=value`) whose name matches the
+/// parameter — its value carries, since Fabellum calls are positional.
+/// `None` for anything else.
+fn arg_value(arg: &str, param: &str) -> Option<String> {
+    let arg = arg.trim();
+    if let Some((name, value)) = keyword_split(arg) {
+        let param_name = param.split_once('=').map_or(param, |(name, _)| name).trim();
+        return (name == param_name).then(|| mappable(value)).flatten();
+    }
+    mappable(arg)
+}
+
+/// Splits a keyword argument `name=value`: the name is a bare label name
+/// and the value does not start with `=` — a value starting with `=` is
+/// the right half of a comparison (`x=="y"`), not an assignment.
+fn keyword_split(arg: &str) -> Option<(&str, &str)> {
+    let (name, value) = arg.split_once('=')?;
+    let name = name.trim();
+    if !is_label_name(name) || value.starts_with('=') {
+        return None;
+    }
+    Some((name, value.trim()))
 }
 
 /// Whether a candidate parameter list survives its label's call sites.
@@ -136,7 +164,11 @@ fn keeps(params: &[String], label: &str, sites: &[(String, Option<Vec<String>>)]
             if args.len() > params.len() || args.len() < required {
                 return false;
             }
-            if !args.iter().all(|arg| mappable(arg).is_some()) {
+            if !args
+                .iter()
+                .enumerate()
+                .all(|(index, arg)| arg_value(arg, &params[index]).is_some())
+            {
                 return false;
             }
         }
@@ -161,7 +193,10 @@ fn keeps(params: &[String], label: &str, sites: &[(String, Option<Vec<String>>)]
                 // This call drops its arguments; it says nothing.
                 continue;
             }
-            let Some(arg_kind) = args.get(index).and_then(|arg| kind_of(arg)) else {
+            let Some(value) = args.get(index).and_then(|arg| arg_value(arg, param)) else {
+                continue;
+            };
+            let Some(arg_kind) = kind_of(&value) else {
                 continue;
             };
             if let Some(expected) = kind
@@ -315,10 +350,12 @@ fn mappable(text: &str) -> Option<String> {
 }
 
 /// The type a literal takes in Fabellum: `bool`, `int`, `float`, or `str`.
-/// Positions must not mix them — the label function takes one type.
+/// Positions must not mix them — the label function takes one type. Both
+/// spellings of a boolean count: the Ren'Py form (`True`/`False`) in a call
+/// argument, the Fabellum form (`true`/`false`) in a parameter default.
 fn kind_of(text: &str) -> Option<&'static str> {
     let text = text.trim();
-    if text == "True" || text == "False" {
+    if text == "True" || text == "False" || text == "true" || text == "false" {
         return Some("bool");
     }
     if is_fbl_number(text) {
@@ -420,5 +457,64 @@ mod tests {
         assert_eq!(callable_args(&lines[1], &params), None);
         assert_eq!(callable_args(&lines[2], &params), None);
         assert_eq!(callable_args(&lines[3], &params), None);
+    }
+
+    #[test]
+    fn callable_args_carries_a_keyword_argument_matching_its_parameter() {
+        // Ren'Py keyword arguments bind by name; Fabellum calls are
+        // positional, so `is_h=True` at the position of parameter `is_h`
+        // carries its value.
+        let lines = scan("call f(\"x\", is_h=True)");
+        let params = ["target".to_string(), "is_h=false".to_string()];
+        assert_eq!(
+            callable_args(&lines[0], &params).as_deref(),
+            Some("\"x\", true")
+        );
+    }
+
+    #[test]
+    fn callable_args_drops_a_keyword_argument_whose_name_mismatches() {
+        // A keyword name that is not the parameter at its position cannot
+        // be carried positionally: the whole list drops.
+        let lines = scan("call f(\"x\", other=True)");
+        let params = ["target".to_string(), "is_h=false".to_string()];
+        assert_eq!(callable_args(&lines[0], &params), None);
+    }
+
+    #[test]
+    fn a_comparison_is_not_a_keyword_argument() {
+        // `x=="y"` is a boolean expression, not `x` assigned `"y"`: it
+        // stays unmappable and the list drops.
+        let lines = scan("call f(x==\"y\")");
+        let params = ["x=\"\"".to_string()];
+        assert_eq!(callable_args(&lines[0], &params), None);
+    }
+
+    #[test]
+    fn retained_keeps_a_list_whether_a_call_passes_keyword_arguments() {
+        let candidates = HashMap::from([(
+            "f".to_string(),
+            vec!["target".to_string(), "is_h=false".to_string()],
+        )]);
+        let sites = vec![
+            ("f".to_string(), Some(vec!["\"x\"".to_string()])),
+            (
+                "f".to_string(),
+                Some(vec!["\"x\"".to_string(), "is_h=True".to_string()]),
+            ),
+        ];
+        assert_eq!(
+            retained(candidates, &sites)["f"].as_slice(),
+            ["target", "is_h=false"]
+        );
+    }
+
+    #[test]
+    fn retained_demotes_on_a_keyword_argument_of_a_mixed_type() {
+        // The keyword value takes the position's type: a string at a
+        // boolean parameter mixes the position and demotes the list.
+        let candidates = HashMap::from([("f".to_string(), vec!["is_h=false".to_string()])]);
+        let sites = vec![("f".to_string(), Some(vec!["is_h=\"yes\"".to_string()]))];
+        assert!(retained(candidates, &sites).is_empty());
     }
 }
