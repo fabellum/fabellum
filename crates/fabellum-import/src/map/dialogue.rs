@@ -83,7 +83,13 @@ impl Mapper {
             self.warn(line, "line skipped; not a dialogue speaker");
             return;
         }
-        let extras: Vec<&str> = words.collect();
+        let mut extras: Vec<&str> = words.collect();
+        // Ren'Py's `speaker @ attribute "text"` syntax: `@` separates the
+        // speaker from the sprite attributes; Fabellum `show` takes the
+        // attribute directly (spec §4.3a), so the separator is dropped.
+        if extras.first().copied() == Some("@") {
+            extras.remove(0);
+        }
         let tail = line.text[end..].trim();
         if let Some(expr) = extras.first() {
             if extras.len() > 1 || !tail.is_empty() {

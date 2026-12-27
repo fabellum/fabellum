@@ -339,6 +339,43 @@ label start:
     }
 
     #[test]
+    fn a_speaker_at_attribute_shows_the_sprite_with_the_attribute() {
+        // Ren'Py's `speaker @ attribute "text"` syntax: `@` separates the
+        // speaker from the sprite attribute; Fabellum `show` takes the
+        // attribute directly (spec §4.3a).
+        let result = imported("label start:\n    annika @ laugh \"Hi.\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show annika laugh\n    annika \"Hi.\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_speaker_at_without_an_attribute_says_without_a_show() {
+        let result = imported("label start:\n    annika @ \"Hi.\"\n");
+        assert_eq!(result.script, "label start:\n    annika \"Hi.\"\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_speaker_at_with_several_attributes_keeps_the_first() {
+        let result = imported("label start:\n    annika @ laugh serious \"Hi.\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    show annika laugh\n    annika \"Hi.\"\n"
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("attributes")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
     fn project_config_is_skipped_with_warnings() {
         let source = "\
 define e = Character(\"Eileen\")
