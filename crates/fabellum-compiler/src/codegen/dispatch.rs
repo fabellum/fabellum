@@ -5,7 +5,7 @@
 //! loop both flavors run (spec §7).
 
 use super::labels;
-use super::{CodegenError, expr, line, rust_ident, ty};
+use super::{CodegenError, expr, label_ident, line, ty};
 use crate::ast::Program;
 
 /// Select the concrete scene outside the async dispatcher so the dispatcher's
@@ -50,7 +50,7 @@ pub(super) fn generate(
             &format!(
                 "            {} => Some(Box::pin({}(game, self{args}))),",
                 expr::rust_string(label.name),
-                rust_ident(label.name)
+                label_ident(label.name)
             ),
         );
     }

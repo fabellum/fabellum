@@ -6,7 +6,7 @@
 use super::expr::{rust_bool, rust_standalone, rust_string, rust_write};
 use super::labels::LabelRef;
 use super::usage::{block_usage, body_saves};
-use super::{CodegenError, error, line, rust_ident, save, transfer, ty};
+use super::{CodegenError, error, label_ident, line, rust_ident, save, transfer, ty};
 use super::{menu, pace, render};
 use crate::ast::{AssignOp, Branch, Statement};
 use std::cell::RefCell;
@@ -53,7 +53,7 @@ pub(super) fn generate_label(
     let story = if usage.story { "story" } else { "_story" };
     let mut signature = format!(
         "async fn {}<R: Renderer>({game}: &mut Game<R>, {story}: &mut Story",
-        rust_ident(label.name)
+        label_ident(label.name)
     );
     for param in label.params {
         let param_ty = ty::var_type(vars, &param.name).ok_or_else(|| {

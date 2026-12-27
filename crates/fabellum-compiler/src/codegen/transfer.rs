@@ -5,7 +5,7 @@
 
 use super::expr::{param_value, rust_string};
 use super::stmt::{Ctx, generate_block};
-use super::{CodegenError, error, line, rust_ident};
+use super::{CodegenError, error, label_ident, line, loop_ident, rust_ident};
 use crate::ast::{Expr, Param, Statement};
 
 /// A jump to the enclosing menu's label re-displays the menu, and a jump to
@@ -14,7 +14,7 @@ use crate::ast::{Expr, Param, Statement};
 pub(super) fn generate_jump(out: &mut String, label: &str, depth: usize, ctx: &Ctx) {
     let pad = "    ".repeat(depth);
     if ctx.menu_label == Some(label) || ctx.nested_label == Some(label) {
-        line(out, &format!("{pad}continue '{};", rust_ident(label)));
+        line(out, &format!("{pad}continue '{};", loop_ident(label)));
     } else {
         line(out, &format!("{pad}game.jump({});", rust_string(label)));
         line(out, &format!("{pad}return;"));
@@ -55,7 +55,7 @@ pub(super) fn generate_call(
         out,
         &format!(
             "{pad}Box::pin({}(game, story{separator}{call_args})).await;",
-            rust_ident(label)
+            label_ident(label)
         ),
     );
     line(out, &format!("{pad}if game.jump_pending() {{"));
@@ -79,7 +79,7 @@ pub(super) fn generate_nested_label(
     depth: usize,
     ctx: &Ctx,
 ) -> Result<(), CodegenError> {
-    let label = rust_ident(name);
+    let label = loop_ident(name);
     let pad = "    ".repeat(depth);
     line(out, &format!("{pad}'{label}: loop {{"));
     for param in params {

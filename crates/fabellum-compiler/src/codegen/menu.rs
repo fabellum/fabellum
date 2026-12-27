@@ -6,7 +6,7 @@
 
 use super::expr::rust_string;
 use super::stmt::{Ctx, generate_block};
-use super::{CodegenError, line, rust_ident, save};
+use super::{CodegenError, line, loop_ident, save};
 use crate::ast::Statement;
 
 pub(super) fn generate_menu(
@@ -26,7 +26,7 @@ pub(super) fn generate_menu(
     };
     let pad = "    ".repeat(depth);
     if let Some(label) = label {
-        line(out, &format!("{pad}'{}: loop {{", rust_ident(label)));
+        line(out, &format!("{pad}'{}: loop {{", loop_ident(label)));
     }
     let inner = depth + usize::from(label.is_some());
     let inner_pad = "    ".repeat(inner);
@@ -82,7 +82,7 @@ pub(super) fn generate_menu(
     if let Some(label) = label {
         // Falling off the end of the match means the choice is done with the
         // menu; `break` leaves the loop and the story continues past it.
-        line(out, &format!("{inner_pad}break '{};", rust_ident(label)));
+        line(out, &format!("{inner_pad}break '{};", loop_ident(label)));
         line(out, &format!("{pad}}}"));
     }
     Ok(())

@@ -307,29 +307,75 @@ pub(super) fn float_lit(value: f64) -> String {
 }
 
 /// Rust keywords and reserved words that cannot appear as plain identifiers
-/// in generated code.
+/// in generated code. `gen` is reserved from edition 2024, which generated
+/// projects compile under.
 const RUST_RESERVED: &[&str] = &[
     "as", "abstract", "async", "await", "become", "box", "break", "const", "continue", "crate",
-    "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "if", "impl", "in",
-    "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+    "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl",
+    "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
     "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "typeof",
     "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
-/// Escapes a `.fbl` label or variable name for use as a Rust identifier:
-/// reserved words become raw identifiers (`r#fn`), except `self`, `Self`,
-/// `super`, and `crate`, which cannot be raw and get a `_` suffix instead.
+/// The `fbl_`/`FBL_` prefix belongs to generated scaffolding (`fbl_choice`,
+/// `fbl_reset_story`, `FBL_LINES_0`, …): a user name starting with it is
+/// escaped, so no user name can ever land on a scaffolding identifier.
+fn has_engine_prefix(name: &str) -> bool {
+    name.starts_with("fbl_") || name.starts_with("FBL_")
+}
+
+/// Doubles every underscore, so an escaped name decodes back to one distinct
+/// original: `fbl_a_b` → `fbl_a__b`, `fbl_a__b` → `fbl_a____b`.
+fn escape_underscores(name: &str) -> String {
+    name.replace('_', "__")
+}
+
+/// Escapes a `.fbl` variable or parameter name for the Story-field namespace:
+/// reserved words become raw identifiers (`r#fn`); `self`, `Self`, `super`,
+/// and `crate` cannot be raw, and engine-prefixed names must stay clear of
+/// scaffolding, so both take the `fbl_` prefix, with doubled underscores
+/// keeping the whole mapping one-to-one (AUD-08).
 pub(super) fn rust_ident(name: &str) -> String {
     match name {
-        "self" | "Self" | "super" | "crate" => format!("{name}_"),
+        "self" | "Self" | "super" | "crate" => format!("fbl_{name}"),
+        _ if has_engine_prefix(name) => format!("fbl_{}", escape_underscores(name)),
         _ if RUST_RESERVED.contains(&name) => format!("r#{name}"),
         _ => name.to_string(),
     }
 }
 
+/// Identifiers the generated scaffolding owns in the function namespace: the
+/// entry point, the runtime bindings a call site can shadow a label function
+/// with (`game`, `story`, `label`), and the Graphics flavor's explicit
+/// import. A label taking any of them takes the `fbl_` prefix instead.
+const SCAFFOLDING_LABELS: [&str; 5] = ["main", "game", "story", "label", "window_conf"];
+
+/// Escapes a `.fbl` label name for the function namespace: [`rust_ident`],
+/// plus the scaffolding names a label function must not take (AUD-08).
+pub(super) fn label_ident(name: &str) -> String {
+    if SCAFFOLDING_LABELS.contains(&name) {
+        format!("fbl_{name}")
+    } else {
+        rust_ident(name)
+    }
+}
+
+/// Escapes a `.fbl` label name for a Rust loop label (`'name`): loop labels
+/// are their own namespace, so scaffolding names pass through, but reserved
+/// words take the `fbl_` prefix — a loop label cannot be a raw identifier.
+pub(super) fn loop_ident(name: &str) -> String {
+    if has_engine_prefix(name) {
+        format!("fbl_{}", escape_underscores(name))
+    } else if RUST_RESERVED.contains(&name) {
+        format!("fbl_{name}")
+    } else {
+        name.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Flavor, generate, generate_with};
+    use super::{Flavor, generate, generate_with, label_ident, loop_ident, rust_ident};
     use crate::lexer::tokenize;
     use crate::parser::parse;
     use std::fmt::Write as _;
@@ -1785,15 +1831,125 @@ label end:
     }
 
     #[test]
-    fn escapes_non_raw_keywords_with_suffix() {
+    fn maps_variable_names_one_to_one_onto_safe_identifiers() {
+        assert_eq!(rust_ident("start"), "start");
+        assert_eq!(rust_ident("fn"), "r#fn");
+        assert_eq!(rust_ident("gen"), "r#gen");
+        assert_eq!(rust_ident("self"), "fbl_self");
+        assert_eq!(rust_ident("Self"), "fbl_Self");
+        assert_eq!(rust_ident("super"), "fbl_super");
+        assert_eq!(rust_ident("crate"), "fbl_crate");
+        assert_eq!(rust_ident("fbl_choice"), "fbl_fbl__choice");
+        assert_eq!(rust_ident("fbl_a_b"), "fbl_fbl__a__b");
+        assert_eq!(rust_ident("fbl_a__b"), "fbl_fbl__a____b");
+        assert_eq!(rust_ident("FBL_LINES_0"), "fbl_FBL__LINES__0");
+    }
+
+    #[test]
+    fn maps_label_names_away_from_the_scaffolding_namespace() {
+        assert_eq!(label_ident("start"), "start");
+        assert_eq!(label_ident("main"), "fbl_main");
+        assert_eq!(label_ident("game"), "fbl_game");
+        assert_eq!(label_ident("story"), "fbl_story");
+        assert_eq!(label_ident("label"), "fbl_label");
+        assert_eq!(label_ident("window_conf"), "fbl_window_conf");
+        assert_eq!(label_ident("fn"), "r#fn");
+        assert_eq!(label_ident("gen"), "r#gen");
+        assert_eq!(label_ident("self"), "fbl_self");
+        assert_eq!(label_ident("fbl_main"), "fbl_fbl__main");
+    }
+
+    #[test]
+    fn maps_loop_labels_without_raw_identifiers() {
+        assert_eq!(loop_ident("start"), "start");
+        assert_eq!(loop_ident("main"), "main");
+        assert_eq!(loop_ident("game"), "game");
+        assert_eq!(loop_ident("fn"), "fbl_fn");
+        assert_eq!(loop_ident("gen"), "fbl_gen");
+        assert_eq!(loop_ident("self"), "fbl_self");
+        assert_eq!(loop_ident("fbl_x"), "fbl_fbl__x");
+    }
+
+    #[test]
+    fn escapes_non_raw_keywords_with_the_engine_prefix() {
         let source =
             generate_source("label self:\n    narrator \"x\"\nlabel start:\n    jump self\n");
         assert!(
-            source
-                .contains("async fn self_<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {")
+            source.contains(
+                "async fn fbl_self<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {"
+            )
         );
-        assert!(source.contains("\"self\" => Some(Box::pin(self_(game, self))),"));
+        assert!(source.contains("\"self\" => Some(Box::pin(fbl_self(game, self))),"));
         assert!(source.contains("game.jump(\"self\");"));
+    }
+
+    #[test]
+    fn escapes_a_label_named_main_away_from_the_entry_point() {
+        let source =
+            generate_source("label main:\n    narrator \"hi\"\nlabel start:\n    jump main\n");
+        assert!(
+            source.contains(
+                "async fn fbl_main<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {"
+            )
+        );
+        assert!(source.contains("\"main\" => Some(Box::pin(fbl_main(game, self))),"));
+        assert!(source.contains("game.jump(\"main\");"));
+    }
+
+    #[test]
+    fn gives_self_and_self_underscore_distinct_story_fields() {
+        // The old `self` → `self_` suffix collided with a literal `self_`
+        // variable: the two escaped names landed on the same Story field
+        // (AUD-08, E0124 duplicate field).
+        let source =
+            generate_source("let self = 0\nlet self_ = 0\nlabel start:\n    narrator \"hi\"\n");
+        assert!(source.contains("    fbl_self: i64,"));
+        assert!(source.contains("    self_: i64,"));
+        assert!(source.contains("story.fbl_self = 0;"));
+        assert!(source.contains("story.self_ = 0;"));
+    }
+
+    #[test]
+    fn makes_a_label_named_game_callable() {
+        // The dispatch parameter `game` shadowed a label function named
+        // `game` at call sites (AUD-08, E0618 expected function).
+        let source =
+            generate_source("label game:\n    narrator \"hi\"\nlabel start:\n    call game\n");
+        assert!(
+            source.contains(
+                "async fn fbl_game<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {"
+            )
+        );
+        assert!(source.contains("\"game\" => Some(Box::pin(fbl_game(game, self))),"));
+        assert!(source.contains("    Box::pin(fbl_game(game, story)).await;"));
+    }
+
+    #[test]
+    fn makes_a_gen_variable_a_raw_identifier() {
+        // `gen` is a reserved keyword from edition 2024 (AUD-08).
+        let source = generate_source("let gen = 0\nlabel start:\n    narrator \"hi\"\n");
+        assert!(source.contains("    r#gen: i64,"));
+        assert!(source.contains("story.r#gen = 0;"));
+    }
+
+    #[test]
+    fn gives_a_nested_label_named_gen_a_plain_loop_label() {
+        // Loop labels cannot be raw identifiers, so `gen` takes the engine
+        // prefix there while the hoisted function keeps `r#gen` (AUD-08).
+        let source = generate_source("label start:\n    label gen:\n        pass\n");
+        assert!(source.contains("'fbl_gen: loop {"));
+        assert!(source.contains("break 'fbl_gen;"));
+        assert!(source.contains("async fn r#gen<R: Renderer>("));
+        assert!(source.contains("\"gen\" => Some(Box::pin(r#gen(game, self))),"));
+    }
+
+    #[test]
+    fn gives_a_labeled_menu_a_plain_loop_label_for_reserved_names() {
+        let source =
+            generate_source("label start:\n    menu gen:\n        \"A\":\n            jump gen\n");
+        assert!(source.contains("'fbl_gen: loop {"));
+        assert!(source.contains("continue 'fbl_gen;"));
+        assert!(source.contains("break 'fbl_gen;"));
     }
 
     #[test]
