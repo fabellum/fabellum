@@ -527,30 +527,40 @@ fn a_load_resumes_at_the_saved_line_not_the_label_top() {
     // player back to the label's first line — the load jumped to the label
     // top instead of the saved utterance. The save records the resume point;
     // the load replays to it silently and resumes at the line the player
-    // saved on. The guard keeps the load from re-triggering forever: a
-    // top-level `let` runs once at startup (never again on load), and the
-    // save captures the guard already set, so the resumed run sails past it.
+    // saved on. The load is player-driven (a menu choice): the entry-state
+    // restore (AUD-04) makes a variable-guard `save`/`load` re-trigger
+    // forever, because the replay restores the guard to its entry value and
+    // the guard fires again on every replay.
     let scratch = Scratch::new("resume");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
     std::fs::write(
         scratch.path().join("demo/story.fbl"),
-        "let saved = 0\nlabel start:\n    narrator \"The city hums after midnight.\"\n    narrator \"You are late for the meeting — but not by much.\"\n    if saved == 0:\n        saved = 1\n        save \"s1\"\n        load \"s1\"\n    narrator \"She is already here.\"\n",
+        "label start:\n    narrator \"The city hums after midnight.\"\n    narrator \"You are late for the meeting — but not by much.\"\n    save \"s1\"\n    menu:\n        \"continue\":\n            narrator \"She is already here.\"\n        \"reload\":\n            load \"s1\"\n",
     )
     .expect("write story");
     assert!(run(scratch.path(), &["build", "demo"]).status.success());
     let binary = scratch
         .path()
         .join("demo/.fabellum/build/target/debug/demo");
-    // No input statements: the story runs to the end on its own.
-    let out = Command::new(&binary)
+    let mut child = Command::new(&binary)
         .current_dir(scratch.path().join("demo"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn game")
-        .wait_with_output()
-        .expect("game output");
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        // Pick "reload" at the menu (the load), then "continue" on the menu
+        // the replay re-displays.
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"2\n1\n")
+            .expect("write choices");
+    }
+    let out = child.wait_with_output().expect("game output");
     assert!(out.status.success());
     let played = stdout_text(&out);
     // Both lines played before the save. The load then replayed `start` to
@@ -579,6 +589,60 @@ fn a_load_resumes_at_the_saved_line_not_the_label_top() {
     assert!(save.contains("\"label\": \"start\""), "{save}");
     // The resume point is the saved utterance's index within the label.
     assert!(save.contains("\"point\": 1"), "{save}");
+}
+
+/// A label that mutates a variable at its top, then saves: loading the save
+/// must not apply the mutation twice. The save carries the label's entry
+/// state (score 0) beside the save-point state (score 1), and the load
+/// restores the entry state before replaying — so the replayed
+/// `score += 1` lands on exactly 1, not on the doubled 2.
+#[test]
+fn a_load_restores_the_label_entry_state_not_the_save_point_state() {
+    let scratch = Scratch::new("label-entry");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "let score = 0\nlabel start:\n    score += 1\n    narrator \"line one\"\n    narrator \"line two\"\n    save \"s1\"\n    menu:\n        \"continue\":\n            narrator \"fresh run\"\n        \"reload\":\n            load \"s1\"\n    if score == 1:\n        narrator \"score is exactly one\"\n    else:\n        narrator \"score is broken\"\n",
+    )
+    .expect("write story");
+    assert!(run(scratch.path(), &["build", "demo"]).status.success());
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    let mut child = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        // Pick "reload" at the first menu (the load), then "continue" on the
+        // menu the replay re-displays.
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"2\n1\n")
+            .expect("write choices");
+    }
+    let out = child.wait_with_output().expect("game output");
+    let played = stdout_text(&out);
+    // The replay suppressed `line one` and re-rendered the saved line.
+    assert_eq!(played.matches("line one").count(), 1, "{played}");
+    assert_eq!(played.matches("line two").count(), 2, "{played}");
+    // The load restored the entry state, so the replayed mutation applies
+    // exactly once — not on top of the save-point state.
+    assert!(played.contains("score is exactly one"), "{played}");
+    assert!(!played.contains("score is broken"), "{played}");
+    assert!(played.contains("fresh run"), "{played}");
+    let save =
+        std::fs::read_to_string(scratch.path().join("demo/saves/s1.json")).expect("save file");
+    // The save stores the entry state beside the save-point state.
+    assert!(save.contains("\"label_entry\""), "{save}");
+    assert!(save.contains("\"score\": 1"), "{save}");
+    assert!(save.contains("\"score\": 0"), "{save}");
 }
 
 #[test]
@@ -749,28 +813,29 @@ fn demo_load_resumes_at_the_saved_line() {
     // line: the first line never renders again after the load, and the story
     // continues live past the saved one.
     //
-    // The demo story has no save of its own on that line, so the test
-    // inserts one — guarded by a top-level `let` that runs once at startup
-    // and is captured by the save already set, so the resumed run sails past
-    // the save/load instead of looping.
+    // The demo story has no save of its own on that line, so the test inserts
+    // one plus a menu that drives the load. The load is player-driven because
+    // the entry-state restore (AUD-04) makes a variable-guard `save`/`load`
+    // re-trigger forever: the replay restores the guard to its entry value,
+    // so the guard fires again on every replay.
     let scratch = Scratch::new("demo-resume");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo-vn/story.fbl");
     let story = std::fs::read_to_string(&example).expect("read example story");
-    let story = story.replace("label start:", "let saved = 0\nlabel start:");
     let line = "    narrator \"You are late for the meeting — but not by much.\"\n";
-    let guarded = format!(
-        "{line}    if saved == 0:\n        saved = 1\n        save \"1\"\n        load \"1\"\n"
+    let resumed = format!(
+        "{line}    save \"1\"\n    menu:\n        \"continue\":\n            narrator \"She is already here.\"\n        \"reload\":\n            load \"1\"\n"
     );
-    let story = story.replace(line, &guarded);
-    assert!(story.contains("save \"1\""), "guard insertion missed");
+    let story = story.replace(line, &resumed);
+    assert!(story.contains("save \"1\""), "insertion missed");
     std::fs::write(scratch.path().join("demo/story.fbl"), story).expect("write story");
     assert!(run(scratch.path(), &["build", "demo"]).status.success());
     let binary = scratch
         .path()
         .join("demo/.fabellum/build/target/debug/demo");
-    // Title → New Game; the inserted guard saves and loads by itself. The
-    // resumed run reaches the file menu, and the exhausted stdin ends it.
+    // Title → New Game; at the inserted menu pick "reload" (the load), then
+    // "continue" on the menu the replay re-displays. The story continues past
+    // the saved line and the exhausted stdin ends it at the file menu.
     let mut child = Command::new(&binary)
         .current_dir(scratch.path().join("demo"))
         .stdin(Stdio::piped())
@@ -784,8 +849,8 @@ fn demo_load_resumes_at_the_saved_line() {
             .stdin
             .as_mut()
             .expect("piped stdin")
-            .write_all(b"1\n")
-            .expect("write choice");
+            .write_all(b"1\n2\n1\n")
+            .expect("write choices");
     }
     let out = child.wait_with_output().expect("game output");
     assert!(out.status.success());

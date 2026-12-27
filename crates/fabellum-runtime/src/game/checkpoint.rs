@@ -6,7 +6,7 @@
 use super::Game;
 use crate::journal::{Journal, JournalEntry, JournalKind, Utterance};
 use crate::render::Renderer;
-use crate::save::{Checkpoint, Resume};
+use crate::save::{Checkpoint, Resume, Variables};
 
 impl<R: Renderer> Game<R> {
     /// The rollback journal: every input statement the player saw (spec §4.15).
@@ -146,6 +146,22 @@ impl<R: Renderer> Game<R> {
             .filter(|entry| entry.kind == JournalKind::Menu)
             .filter_map(|entry| entry.choice)
             .collect()
+    }
+
+    /// Records the story state at the moment `label` begins. Generated code
+    /// calls this at a label's top when the label saves, so a save written
+    /// inside the label can carry the entry state beside its save-point
+    /// variables.
+    pub fn remember_label_entry(&mut self, label: &str, variables: Variables) {
+        self.label_entries.insert(label.to_string(), variables);
+    }
+
+    /// The entry state `label` marked, if any; a save written inside `label`
+    /// stores it beside the save-point variables, and a load restores it
+    /// before replaying the label.
+    #[must_use]
+    pub fn label_entry(&self, label: &str) -> Option<&Variables> {
+        self.label_entries.get(label)
     }
 
     /// Takes the renderer's pending save request (the slot its overlay asked

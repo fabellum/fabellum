@@ -10,6 +10,7 @@ mod stage;
 
 use crate::journal::{Journal, JournalEntry};
 use crate::render::{GalleryItem, Renderer, Style, TerminalRenderer, Transform};
+use crate::save::Variables;
 use std::collections::HashMap;
 
 /// Drives a transpiled story: dispatches labels, renders text, reads choices.
@@ -36,6 +37,11 @@ pub struct Game<R> {
     /// Journal entry count when the current label began; the label's own
     /// entries are `[label_base ..]`, which is where its menu picks live.
     label_base: usize,
+    /// Story state captured at each label's entry, so a save written inside
+    /// the label can carry the state the load's replay starts from: the
+    /// save-point variables alone would double-apply the replayed prefix's
+    /// side effects.
+    label_entries: HashMap<String, Variables>,
     main_menu: bool,
     main_menu_choice: Option<usize>,
     renderer: R,
@@ -73,6 +79,7 @@ impl<R: Renderer> Game<R> {
             pre_rollback_sprites: Vec::new(),
             label_utterances: 0,
             label_base: 0,
+            label_entries: HashMap::new(),
             main_menu: false,
             main_menu_choice: None,
             renderer,

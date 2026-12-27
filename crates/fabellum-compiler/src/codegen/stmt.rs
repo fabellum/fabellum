@@ -5,7 +5,7 @@
 
 use super::expr::{rust_bool, rust_standalone, rust_string, rust_write};
 use super::labels::LabelRef;
-use super::usage::block_usage;
+use super::usage::{block_usage, body_saves};
 use super::{CodegenError, error, line, rust_ident, save, transfer, ty};
 use super::{menu, pace, render};
 use crate::ast::{AssignOp, Branch, Statement};
@@ -79,6 +79,18 @@ pub(super) fn generate_label(
                 "    story.{} = {};",
                 rust_ident(&param.name),
                 rust_ident(&param.name)
+            ),
+        );
+    }
+    // A label that saves marks its entry state at the top: the save stores
+    // it beside the save-point variables, and a load restores it before
+    // replaying, so the replayed prefix's side effects apply exactly once.
+    if !vars.is_empty() && body_saves(label.body) {
+        line(
+            out,
+            &format!(
+                "    fabellum_runtime::save::mark_label_entry({game}, {}, {story});",
+                rust_string(label.name)
             ),
         );
     }

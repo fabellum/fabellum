@@ -11,19 +11,27 @@
 //! label and replays to the [`Resume`] point: the utterance the player saved
 //! on renders again and the story continues from there. Saves written before
 //! resume points existed (and saves taken before the label's first utterance)
-//! carry no point, so the load runs the label from the top. Slots live in
+//! carry no point, so the load runs the label from the top.
+//!
+//! A save also carries the label's entry state — the variables as of the
+//! label's top — and the load restores that before replaying, so the
+//! replayed prefix's side effects apply exactly once instead of on top of the
+//! save-point state. Saves written before entry marks existed restore the
+//! save-point variables, the legacy behaviour. Slots live in
 //! `saves/<slot>.json` under the game's working directory, stamped with
 //! `saved_at` (Unix seconds) and paired with an optional `saves/<slot>.png`
 //! thumbnail of the frame at save time.
 
+mod listing;
 mod naming;
 
-use std::cmp::Ordering;
+pub use listing::{SlotMeta, has, slots};
+
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{game::Game, render::Renderer};
-use naming::{read_path, slot_path, thumbnail_for_stem, thumbnail_path};
+use naming::{read_path, slot_path, thumbnail_path};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -48,6 +56,27 @@ impl CheckpointStory for () {
     fn reset(&mut self) {}
 }
 
+/// What a save extracts from the story: the variables as of the save, and —
+/// when the label marked one at its entry — the entry state the load restores
+/// before replaying.
+pub struct Capture {
+    /// Variables as of the save.
+    pub variables: Variables,
+    /// Story state as of the label's entry, if the label marked one.
+    pub entry: Option<Variables>,
+}
+
+/// Records the story state at the moment `label` begins. Generated code
+/// calls this at a label's top when the label saves: a save written inside
+/// the label then stores this entry state beside the save-point variables,
+/// and a load restores it before replaying, so the replayed prefix's side
+/// effects apply exactly once.
+pub fn mark_label_entry(game: &mut Game<impl Renderer>, label: &str, story: &impl CheckpointStory) {
+    let mut variables = Map::new();
+    story.capture(&mut variables);
+    game.remember_label_entry(label, variables);
+}
+
 /// Saves the current story and display state in the given slot.
 pub fn write_story(
     game: &Game<impl Renderer>,
@@ -55,13 +84,17 @@ pub fn write_story(
     slot: &str,
     story: &impl CheckpointStory,
 ) {
+    let entry = game.label_entry(label).cloned();
     write(
         label,
         slot,
         &game.snapshot(),
         game.journal().base(),
         game.label_resume().as_ref(),
-        |variables| story.capture(variables),
+        |payload| {
+            story.capture(&mut payload.variables);
+            payload.entry = entry;
+        },
         game.screenshot(),
     );
 }
@@ -173,10 +206,11 @@ pub struct SaveState {
     pub resume: Option<Resume>,
 }
 
-/// Writes checkpoint `slot`: captures the variables through `capture` and
-/// stores them together with `label`, the display `checkpoint`, the journal
-/// position `journal_base`, the [`Resume`] point the load replays to, and a
-/// `saved_at` timestamp. `thumbnail` (PNG bytes) lands beside the slot as
+/// Writes checkpoint `slot`: captures the variables through `capture` —
+/// together with the label's entry state when the label marked one — and
+/// stores them with `label`, the display `checkpoint`, the journal position
+/// `journal_base`, the [`Resume`] point the load replays to, and a `saved_at`
+/// timestamp. `thumbnail` (PNG bytes) lands beside the slot as
 /// `saves/<slot>.png` for the overlay's pictures.
 ///
 /// Failures (unwritable slot, full disk) warn on stderr and leave the story
@@ -187,18 +221,29 @@ pub fn write(
     checkpoint: &Checkpoint,
     journal_base: usize,
     resume: Option<&Resume>,
-    capture: impl FnOnce(&mut Variables),
+    capture: impl FnOnce(&mut Capture),
     thumbnail: Option<Vec<u8>>,
 ) {
-    let mut variables = Map::new();
-    capture(&mut variables);
+    let mut payload = Capture {
+        variables: Map::new(),
+        entry: None,
+    };
+    capture(&mut payload);
     let mut save = serde_json::json!({
         "label": label,
         "saved_at": now_secs(),
         "journal_base": journal_base,
         "checkpoint": checkpoint,
-        "variables": variables,
+        "variables": payload.variables,
     });
+    // The entry state rides beside the save-point variables when the label
+    // marked one: the load restores it before replaying, so the replayed
+    // prefix's side effects apply exactly once.
+    if let Some(entry) = payload.entry
+        && let Ok(value) = serde_json::to_value(&entry)
+    {
+        save["label_entry"] = value;
+    }
     // A save with no resume point keeps the exact shape legacy saves had: the
     // load runs the label from the top.
     if let Some(resume) = resume
@@ -232,9 +277,10 @@ pub fn write(
     }
 }
 
-/// Reads checkpoint `slot`: restores variables through `restore` and returns
-/// its state. A missing or corrupt slot warns on stderr and returns `None`,
-/// leaving the story running.
+/// Reads checkpoint `slot`: restores the label's entry state when the save
+/// carries one — else the save-point variables — through `restore`, and
+/// returns its state. A missing or corrupt slot warns on stderr and returns
+/// `None`, leaving the story running.
 pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
     let path = read_path(slot);
     let text = match fs::read_to_string(&path) {
@@ -260,6 +306,10 @@ pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
         .get("variables")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
+    // The load restores the entry state when the save carries one: the
+    // replay then re-derives the save-point state exactly once. Absent means
+    // a save from before entry marks existed — restore the save-point state.
+    let entry = parsed.get("label_entry").and_then(Value::as_object);
     let checkpoint = parsed
         .get("checkpoint")
         .and_then(|value| serde_json::from_value::<Checkpoint>(value.clone()).ok())
@@ -275,7 +325,7 @@ pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
     let resume = parsed
         .get("resume")
         .and_then(|value| serde_json::from_value::<Resume>(value.clone()).ok());
-    restore(variables);
+    restore(entry.unwrap_or(variables));
     eprintln!("fabellum: loaded {slot}");
     Some(SaveState {
         label: label.to_string(),
@@ -283,84 +333,6 @@ pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
         journal_base,
         resume,
     })
-}
-
-/// Whether checkpoint `slot` exists and reads back: valid JSON with a label.
-/// Stories gate their load menus on this so empty slots say so instead of
-/// failing silently.
-#[must_use]
-pub fn has(slot: &str) -> bool {
-    let Ok(text) = fs::read_to_string(read_path(slot)) else {
-        return false;
-    };
-    serde_json::from_str::<Value>(&text)
-        .is_ok_and(|parsed| parsed.get("label").and_then(Value::as_str).is_some())
-}
-
-/// One listed checkpoint: the slot's name, the label it resumes at, when it
-/// was written, and its thumbnail file.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SlotMeta {
-    /// The slot name, decoded from the file stem under `saves/`.
-    pub slot: String,
-    /// The label the checkpoint resumes at.
-    pub label: String,
-    /// When the save was written (Unix seconds); `None` for saves written
-    /// before stamps existed.
-    pub saved_at: Option<u64>,
-    /// Path to the thumbnail PNG beside the slot; `None` when absent.
-    pub thumbnail: Option<String>,
-}
-
-/// Lists the checkpoints on disk: every readable `saves/*.json` with a label,
-/// sorted numerically where the slot names allow it. Corrupt, unlabeled, and
-/// non-JSON files are skipped — the overlay uses this to fill its slot list.
-#[must_use]
-pub fn slots() -> Vec<SlotMeta> {
-    let Ok(entries) = fs::read_dir("saves") else {
-        return Vec::new();
-    };
-    let mut listed = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_json = path
-            .extension()
-            .is_some_and(|ext| ext.to_str() == Some("json"));
-        if !is_json {
-            continue;
-        }
-        let Some(stem) = path.file_stem() else {
-            continue;
-        };
-        let Ok(text) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        let Some(label) = parsed.get("label").and_then(Value::as_str) else {
-            continue;
-        };
-        let saved_at = parsed.get("saved_at").and_then(Value::as_u64);
-        let stem = stem.to_string_lossy();
-        let thumb = thumbnail_for_stem(&stem);
-        let thumbnail = thumb.exists().then(|| thumb.to_string_lossy().to_string());
-        listed.push(SlotMeta {
-            slot: naming::decode(&stem),
-            label: label.to_string(),
-            saved_at,
-            thumbnail,
-        });
-    }
-    listed.sort_by(
-        |a, b| match (a.slot.parse::<u64>(), b.slot.parse::<u64>()) {
-            (Ok(x), Ok(y)) => x.cmp(&y),
-            (Ok(_), Err(_)) => Ordering::Less,
-            (Err(_), Ok(_)) => Ordering::Greater,
-            (Err(_), Err(_)) => a.slot.cmp(&b.slot),
-        },
-    );
-    listed
 }
 
 /// Seconds since the Unix epoch; 0 when the clock predates 1970.
@@ -377,7 +349,12 @@ mod tests {
 
     use serde_json::{Map, Value};
 
-    use super::{Checkpoint, Resume, has, naming, read, slots, write};
+    use crate::game::Game;
+
+    use super::{
+        Checkpoint, CheckpointStory, Resume, Variables, has, mark_label_entry, naming, read, slots,
+        write, write_story,
+    };
 
     /// Tests share the crate's working directory, so slots stay unique.
     fn cleanup(slot: &str) {
@@ -393,11 +370,13 @@ mod tests {
             &Checkpoint::default(),
             0,
             None,
-            |vars| {
-                vars.insert("trust".into(), Value::from(5));
-                vars.insert("rate".into(), Value::from(1.5));
-                vars.insert("ready".into(), Value::from(true));
-                vars.insert("title".into(), Value::from("Act I"));
+            |payload| {
+                payload.variables.insert("trust".into(), Value::from(5));
+                payload.variables.insert("rate".into(), Value::from(1.5));
+                payload.variables.insert("ready".into(), Value::from(true));
+                payload
+                    .variables
+                    .insert("title".into(), Value::from("Act I"));
             },
             None,
         );
@@ -567,8 +546,8 @@ mod tests {
             &Checkpoint::default(),
             0,
             None,
-            |vars| {
-                vars.insert("x".into(), Value::from(1));
+            |payload| {
+                payload.variables.insert("x".into(), Value::from(1));
             },
             None,
         );
@@ -594,8 +573,8 @@ mod tests {
             &Checkpoint::default(),
             0,
             None,
-            |vars| {
-                vars.insert("who".into(), Value::from("yes"));
+            |payload| {
+                payload.variables.insert("who".into(), Value::from("yes"));
             },
             Some(vec![1u8; 16]),
         );
@@ -605,8 +584,8 @@ mod tests {
             &Checkpoint::default(),
             0,
             None,
-            |vars| {
-                vars.insert("who".into(), Value::from("ok"));
+            |payload| {
+                payload.variables.insert("who".into(), Value::from("ok"));
             },
             Some(vec![2u8; 16]),
         );
@@ -768,5 +747,96 @@ mod tests {
         assert_eq!(meta.saved_at, None);
         assert_eq!(meta.thumbnail, None);
         cleanup("unit-legacy-list");
+    }
+
+    /// A story whose only variable is a score, so entry-state tests can move
+    /// it between marking the label and writing the save.
+    #[derive(Default)]
+    struct ScoreStory {
+        score: i64,
+    }
+
+    impl CheckpointStory for ScoreStory {
+        fn capture(&self, variables: &mut Variables) {
+            variables.insert("score".into(), Value::from(self.score));
+        }
+        fn restore(&mut self, variables: &Variables) {
+            self.score = variables
+                .get("score")
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
+        }
+        fn reset(&mut self) {
+            self.score = 0;
+        }
+    }
+
+    /// A save stores the label's entry state beside the save-point variables,
+    /// and the load restores the entry state: the replay re-derives the save
+    /// point from it, so the replayed prefix applies exactly once.
+    #[test]
+    fn a_save_stores_the_label_entry_beside_the_save_point_variables() {
+        write(
+            "start",
+            "unit-entry",
+            &Checkpoint::default(),
+            0,
+            None,
+            |payload| {
+                payload.variables.insert("score".into(), Value::from(1));
+                payload.entry = serde_json::json!({"score": 0}).as_object().cloned();
+            },
+            None,
+        );
+        let text = fs::read_to_string("saves/unit-entry.json").expect("save exists");
+        let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
+        assert_eq!(parsed["variables"]["score"], Value::from(1));
+        assert_eq!(parsed["label_entry"]["score"], Value::from(0));
+        let mut restored = Map::new();
+        let state = read("unit-entry", |vars| restored = vars.clone()).expect("checkpoint exists");
+        assert_eq!(state.label, "start");
+        assert_eq!(restored.get("score"), Some(&Value::from(0)));
+        cleanup("unit-entry");
+    }
+
+    /// A save without an entry snapshot restores the save-point variables —
+    /// the legacy load behaviour for saves written before entry marks.
+    #[test]
+    fn a_save_without_an_entry_snapshot_restores_the_save_point_variables() {
+        write(
+            "start",
+            "unit-no-entry",
+            &Checkpoint::default(),
+            0,
+            None,
+            |payload| {
+                payload.variables.insert("score".into(), Value::from(1));
+            },
+            None,
+        );
+        let text = fs::read_to_string("saves/unit-no-entry.json").expect("save exists");
+        let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
+        assert!(parsed.get("label_entry").is_none(), "unexpected entry key");
+        let mut restored = Map::new();
+        read("unit-no-entry", |vars| restored = vars.clone()).expect("checkpoint exists");
+        assert_eq!(restored.get("score"), Some(&Value::from(1)));
+        cleanup("unit-no-entry");
+    }
+
+    /// Marking a label records the story state at its top; a save written
+    /// inside the label carries that entry state beside the save-point
+    /// variables (entry 0, save point 1 — the AUD-04 pair).
+    #[test]
+    fn a_marked_label_entry_rides_along_in_the_save() {
+        let mut game = Game::new();
+        let mut story = ScoreStory::default();
+        mark_label_entry(&mut game, "start", &story);
+        story.score = 1;
+        write_story(&game, "start", "unit-marked", &story);
+        let text = fs::read_to_string("saves/unit-marked.json").expect("save exists");
+        let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
+        assert_eq!(parsed["label_entry"]["score"], Value::from(0));
+        assert_eq!(parsed["variables"]["score"], Value::from(1));
+        cleanup("unit-marked");
     }
 }

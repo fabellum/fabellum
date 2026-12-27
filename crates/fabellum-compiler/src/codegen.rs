@@ -827,6 +827,56 @@ fn main() {
         );
     }
 
+    /// A label that saves marks its entry state at the function top: the
+    /// save stores the state the load's replay starts from beside the
+    /// save-point state, so replayed side effects apply exactly once.
+    #[test]
+    fn a_label_that_saves_marks_its_entry_state() {
+        let source = generate_source(
+            "let score = 0\nlabel start:\n    score += 1\n    save \"s1\"\nlabel quiet:\n    narrator \"hi\"\n",
+        );
+        assert!(
+            source.contains("fabellum_runtime::save::mark_label_entry(game, \"start\", story);"),
+            "{source}"
+        );
+        assert!(
+            !source.contains("mark_label_entry(game, \"quiet\""),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn a_label_saving_without_variables_marks_nothing() {
+        let source = generate_source("label start:\n    save \"s1\"\n");
+        assert!(!source.contains("mark_label_entry"), "{source}");
+    }
+
+    #[test]
+    fn a_save_inside_a_branch_still_marks_the_label() {
+        let source =
+            generate_source("let x = 0\nlabel start:\n    if x == 0:\n        save \"s1\"\n");
+        assert!(
+            source.contains("fabellum_runtime::save::mark_label_entry(game, \"start\", story);"),
+            "{source}"
+        );
+    }
+
+    /// A save inside a nested label checkpoints the nested label (spec
+    /// §4.1), so the nested label marks its entry — the parent does not.
+    #[test]
+    fn a_save_in_a_nested_label_marks_the_nested_label_only() {
+        let source =
+            generate_source("let x = 0\nlabel start:\n    label inner:\n        save \"s1\"\n");
+        assert!(
+            source.contains("fabellum_runtime::save::mark_label_entry(game, \"inner\", story);"),
+            "{source}"
+        );
+        assert!(
+            !source.contains("mark_label_entry(game, \"start\""),
+            "{source}"
+        );
+    }
+
     #[test]
     fn emits_overlay_check_after_narrator() {
         let source = generate_source("label start:\n    narrator \"Hi.\"\n");

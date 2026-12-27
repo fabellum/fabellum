@@ -25,6 +25,30 @@ pub(super) fn block_usage(stmts: &[Statement], has_vars: bool) -> Usage {
     usage
 }
 
+/// Whether a label body saves directly. A `save` checkpoints the label it
+/// sits in, but a save inside a nested label checkpoints the nested label
+/// (spec §4.1), so the walk stops at nested labels — menu choices and
+/// branches belong to the label itself.
+pub(super) fn body_saves(stmts: &[Statement]) -> bool {
+    stmts.iter().any(statement_saves)
+}
+
+fn statement_saves(stmt: &Statement) -> bool {
+    match stmt {
+        Statement::Save { .. } => true,
+        Statement::If {
+            branches,
+            else_body,
+        } => {
+            branches.iter().any(|branch| body_saves(&branch.body))
+                || else_body.as_deref().is_some_and(body_saves)
+        }
+        Statement::While { body, .. } => body_saves(body),
+        Statement::Menu { choices, .. } => choices.iter().any(|choice| body_saves(&choice.body)),
+        _ => false,
+    }
+}
+
 fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
     match stmt {
         Statement::Scene { .. }
