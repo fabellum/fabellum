@@ -214,12 +214,18 @@ impl Mapper {
 
     /// `call screen …` — the two modal message boxes every Ren'Py game
     /// shares (`dialog`, `confirm`) map onto a Fabellum `menu` (see
-    /// [`screen`]); any other screen is skipped with a warning. A call whose
+    /// [`screen`]), as do static button screens. A call whose
     /// arguments span lines is collected until its delimiters balance, then
     /// mapped as a whole.
     pub(super) fn call_screen(&mut self, line: &Line) {
         if delim_balance(&line.text) > 0 || quote_open(&line.text) {
             self.pending_call = Some((line.number, line.indent, line.text.clone()));
+            return;
+        }
+        let (_, tail) = crate::text::split_first_word(&line.text);
+        let (_, expression) = crate::text::split_first_word(tail);
+        if let Some(menu) = self.screens.get(expression) {
+            menu.emit(self, line);
             return;
         }
         match screen::parse_call_screen(&line.text) {

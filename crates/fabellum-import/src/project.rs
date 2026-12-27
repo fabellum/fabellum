@@ -16,13 +16,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::map::merge_pairs;
 use crate::map::{
     Mapped, arg_value, call_sites, candidates, declare_phantoms, declare_stub_labels, kind_of,
     label_names, map_with, retained,
 };
+use crate::map::{Screens, merge_pairs};
 use crate::scan;
 use crate::{Diagnostic, Import};
+use std::rc::Rc;
 
 /// One script of a Ren'Py project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // The label names the whole project defines — a transfer to a name
     // outside the set gets a stub label (decompiled sources can reference
     // labels they never define).
+    let screens = Rc::new(Screens::collect(scans.iter().map(Vec::as_slice)));
     let labels: HashSet<String> = scans.iter().flat_map(|lines| label_names(lines)).collect();
     // The label parameter lists and call sites of the whole project: a
     // parameter list survives only if every call of its label can carry its
@@ -64,7 +66,17 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // kind takes that kind, so a phantom gets the value that compiles.
     let mut kinds = HashMap::new();
     for lines in &scans {
-        defined.extend(map_with(lines, &mut HashSet::new(), &mut kinds, &labels, &params).defined);
+        defined.extend(
+            map_with(
+                lines,
+                &mut HashSet::new(),
+                &mut kinds,
+                &labels,
+                &params,
+                &screens,
+            )
+            .defined,
+        );
     }
     // Pass 2: map each script with the project-wide declarations, carrying
     // the names the scripts themselves introduce (`$ x = …`) from script to
@@ -75,7 +87,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     let mut merged = Mapped::default();
     let mut errors = Vec::new();
     for (file, lines) in files.iter().zip(&scans) {
-        let mapped = map_with(lines, &mut known, &mut kinds, &labels, &params);
+        let mapped = map_with(lines, &mut known, &mut kinds, &labels, &params, &screens);
         for mut warning in mapped.warnings {
             warning.file = Some(file.name.clone());
             merged.warnings.push(warning);

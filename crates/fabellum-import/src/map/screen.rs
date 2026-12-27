@@ -9,8 +9,11 @@
 //! continues the story (`pass`), a `Jump`/`Call` action is a transfer, and
 //! anything else (a `Quit`, say) drops with a warning.
 
+mod static_menu;
+
 use crate::scan::Line;
 use crate::text::{find_string_span, is_label_name, normalize_string, strip_translation_wrapper};
+pub(crate) use static_menu::Screens;
 
 use super::Mapper;
 

@@ -40,6 +40,8 @@ use mapper::Mapper;
 pub(crate) use labels::label_names;
 pub(crate) use mapped::Mapped;
 pub(crate) use params::{arg_value, call_sites, candidates, kind_of, retained};
+pub(crate) use screen::Screens;
+use std::rc::Rc;
 pub(crate) use translate::merge_pairs;
 
 /// Words that introduce a position or transition, never a sprite expression.
@@ -56,6 +58,7 @@ pub(super) fn map(lines: &[Line]) -> Mapped {
         &mut HashMap::new(),
         &labels,
         &params,
+        &Rc::new(Screens::collect([lines])),
     )
 }
 
@@ -78,6 +81,7 @@ pub(super) fn map_with(
     kinds: &mut HashMap<String, condition::ReadKind>,
     labels: &HashSet<String>,
     params: &HashMap<String, Vec<String>>,
+    screens: &Rc<Screens>,
 ) -> Mapped {
     // Which transforms `show ... at …` may reference is decided before the
     // mapping starts, so a reference is never left dangling when its block
@@ -85,6 +89,7 @@ pub(super) fn map_with(
     let emitted_transforms = transform::emitted_transform_names(lines);
     let flat = flat::flat_labels(lines);
     let mut mapper = Mapper {
+        screens: Rc::clone(screens),
         emitted_transforms,
         flat,
         declared: std::mem::take(known),

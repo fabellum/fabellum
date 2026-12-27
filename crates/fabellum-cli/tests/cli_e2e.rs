@@ -2139,3 +2139,63 @@ fn the_fbl_alias_behaves_like_fabellum() {
     assert!(out.status.success(), "{}", stderr_text(&out));
     assert!(scratch.path().join("demo/story.fbl").is_file());
 }
+
+#[test]
+fn an_imported_screen_in_another_file_runs_the_selected_button() {
+    use std::io::Write;
+
+    let scratch = Scratch::new("screen-project");
+    let dir = scratch.path();
+    assert!(run(dir, &["new", "demo"]).status.success());
+    std::fs::create_dir(dir.join("game")).unwrap();
+    std::fs::write(
+        dir.join("game/main.rpy"),
+        r#"label start:
+    call screen routes()
+    "Stayed here"
+    return
+label road:
+    "On the road"
+    return
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("game/screens.rpy"),
+        r#"screen routes():
+    frame:
+        vbox:
+            text "Choose a route"
+            textbutton "Stay" action Return()
+            textbutton "Go" action Jump("road")
+"#,
+    )
+    .unwrap();
+    let imported = run(dir, &["import", "game"]);
+    assert!(imported.status.success(), "{}", stderr_text(&imported));
+    std::fs::copy(dir.join("game.fbl"), dir.join("demo/story.fbl")).unwrap();
+    let built = run(dir, &["build", "demo"]);
+    assert!(built.status.success(), "{}", stderr_text(&built));
+    for (input, expected, excluded) in [
+        ("1\n", "Stayed here", "On the road"),
+        ("2\n", "On the road", "Stayed here"),
+    ] {
+        let mut game = Command::new(dir.join("demo/.fabellum/build/target/debug/demo"))
+            .current_dir(dir.join("demo"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        game.stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = game.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let played = stdout_text(&out);
+        assert!(played.contains("Choose a route"), "{played}");
+        assert!(played.contains(expected), "{played}");
+        assert!(!played.contains(excluded), "{played}");
+    }
+}
