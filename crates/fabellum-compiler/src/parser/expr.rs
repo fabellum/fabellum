@@ -165,15 +165,31 @@ impl Parser<'_> {
                 self.expect(&Token::RParen, "`)`")?;
                 Ok(expr)
             }
-            Some(Token::Ident(name)) => {
-                if self.peek() == Some(&Token::LParen) {
-                    let args = self.parse_args()?;
-                    Ok(Expr::Call { name, args })
-                } else {
-                    Ok(Expr::Var(name))
-                }
-            }
-            _ => Err(Self::error("expected an expression")),
+            Some(Token::Ident(name)) => self.finish_name(name),
+            // Statement keywords double as variable names: an imported
+            // `define save = ...` or DDLC's `music` flag is declared with
+            // `let` and read back in conditions (spec §4.3a). Transition
+            // keywords (`at`, `with`), operators, and literals stay reserved.
+            Some(token) => match token.as_name_word() {
+                Some(word) => self.finish_name(word.to_owned()),
+                None => Err(Self::error("expected an expression")),
+            },
+            None => Err(Self::error("expected an expression")),
+        }
+    }
+
+    /// Builds the variable-or-call expression for a name just consumed:
+    /// `name` or `name(args)` (spec §5).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] when a call's argument list is malformed.
+    fn finish_name(&mut self, name: String) -> Result<Expr, ParseError> {
+        if self.peek() == Some(&Token::LParen) {
+            let args = self.parse_args()?;
+            Ok(Expr::Call { name, args })
+        } else {
+            Ok(Expr::Var(name))
         }
     }
 }

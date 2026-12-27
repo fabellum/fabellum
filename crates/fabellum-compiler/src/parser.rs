@@ -634,6 +634,47 @@ mod tests {
     }
 
     #[test]
+    fn parses_keyword_named_variable_in_expression() {
+        // DDLC's poems.rpy reads the `music` flag (`if music:`) — an
+        // imported variable whose name collides with a statement keyword
+        // must work in expression positions too, like every other name
+        // position already does (spec §4.3a).
+        assert_eq!(
+            ast("label start:\n    let music = false\n    if music:\n        pass\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![
+                    Statement::Let {
+                        name: "music".to_owned(),
+                        ty: None,
+                        value: Expr::Bool(false),
+                    },
+                    Statement::If {
+                        branches: vec![Branch {
+                            condition: Expr::Var("music".to_owned()),
+                            body: vec![Statement::Pass],
+                        }],
+                        else_body: None,
+                    },
+                ],
+            }]
+        );
+        // The name also composes in larger expressions.
+        assert_eq!(
+            ast("let total = music + 1"),
+            vec![Statement::Let {
+                name: "total".to_owned(),
+                ty: None,
+                value: Expr::Binary {
+                    op: BinOp::Add,
+                    left: Box::new(Expr::Var("music".to_owned())),
+                    right: Box::new(Expr::Int(1)),
+                },
+            }]
+        );
+    }
+
+    #[test]
     fn parses_pause_statement() {
         assert_eq!(
             ast("label start:\n    pause"),
