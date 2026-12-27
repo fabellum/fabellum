@@ -188,6 +188,110 @@ label start:
     }
 
     #[test]
+    fn an_else_branch_whose_only_statement_is_dropped_gets_a_pass() {
+        // `$ replay_end()` is a call: the `$` mapper drops it, leaving the
+        // `else` body empty. Fabellum rejects an empty block, so the importer
+        // backfills `pass` (the imachine_replay shape: a dedented statement
+        // follows the empty branch).
+        let source = "\
+label start:
+    if trust == 1:
+        narrator \"a\"
+    else:
+        $ replay_end()
+    narrator \"done\"
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+label start:
+    if trust == 1:
+        narrator \"a\"
+    else:
+        pass
+    narrator \"done\"
+"
+        );
+    }
+
+    #[test]
+    fn an_if_chain_with_empty_branches_backfills_each() {
+        // Both the `if` and the `elif` bodies are a single dropped `$` call;
+        // each empty branch gets its own `pass`, the `else` keeps its body.
+        let source = "\
+label start:
+    if a:
+        $ replay_end()
+    elif b:
+        $ replay_end()
+    else:
+        narrator \"c\"
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+label start:
+    if a:
+        pass
+    elif b:
+        pass
+    else:
+        narrator \"c\"
+"
+        );
+    }
+
+    #[test]
+    fn an_empty_while_body_gets_a_pass() {
+        let source = "\
+label start:
+    while count < 3:
+        $ replay_end()
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "label start:\n    while count < 3:\n        pass\n"
+        );
+    }
+
+    #[test]
+    fn a_label_whose_body_is_entirely_dropped_gets_a_pass() {
+        // A non-flat label (indented body) whose only statement is dropped:
+        // the flat-region mechanism does not cover it, so the backfill does.
+        let source = "\
+label start:
+    narrator \"x\"
+label lonely:
+    $ replay_end()
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "label start:\n    narrator \"x\"\nlabel lonely:\n    pass\n"
+        );
+    }
+
+    #[test]
+    fn nested_empty_bodies_backfill_at_their_own_depth() {
+        // The outer `if` keeps its body (the inner `if`); only the inner,
+        // empty `if` gets a `pass`, at the inner header's depth.
+        let source = "\
+label start:
+    if a:
+        if b:
+            $ replay_end()
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "label start:\n    if a:\n        if b:\n            pass\n"
+        );
+    }
+
+    #[test]
     fn multiline_dialogue_strings_join_into_one_line() {
         let result = imported("label start:\n    mei \"\"\"\n    Hello.\n    \"\"\"\n");
         assert_eq!(
@@ -1124,7 +1228,8 @@ label start:
         // keyword argument whose first token runs past the opening quote.
         // The speaker/attribute split must not slice by token length.
         let result = imported("label start:\n    yes_action=ShowMenu('save')\n");
-        assert_eq!(result.script, "label start:\n");
+        // The dropped body leaves the label empty; backfill makes it valid.
+        assert_eq!(result.script, "label start:\n    pass\n");
         assert!(!result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
@@ -1380,7 +1485,7 @@ label start:
         );
         assert_eq!(
             result.script,
-            "label start:\n    let trust = 0\n    show mei with dissolve\n    label later:\n"
+            "label start:\n    let trust = 0\n    show mei with dissolve\n    label later:\n        pass\n"
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }

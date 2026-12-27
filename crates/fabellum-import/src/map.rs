@@ -13,6 +13,7 @@
 //! (reusable placements).
 
 mod audio;
+mod backfill;
 mod define;
 mod dialogue;
 mod flat;
@@ -51,6 +52,9 @@ pub(super) fn map(lines: &[Line]) -> (Vec<String>, Vec<Diagnostic>, Vec<Diagnost
     mapper.close_transform_block();
     mapper.close_scene_block();
     mapper.close_translate_block();
+    // A branch whose body was entirely skipped would be an empty block,
+    // which Fabellum rejects; backfill `pass` before assembling.
+    backfill::backfill_empty_bodies(&mut mapper.out);
     // Hoisted definitions come first: Fabellum requires them at the top
     // level regardless of where Ren'Py allowed them.
     let tables = mapper.translate_tables();
