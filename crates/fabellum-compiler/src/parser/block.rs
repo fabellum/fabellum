@@ -20,7 +20,8 @@ impl Parser<'_> {
     /// Returns [`ParseError`] on malformed labels or blocks.
     pub(super) fn parse_label(&mut self) -> Result<Statement, ParseError> {
         self.bump();
-        let name = self.expect_ident()?;
+        // Labels may collide with statement keywords (`label main_menu:`).
+        let name = self.expect_name()?;
         self.expect(&Token::Colon, "`:`")?;
         let body = self.parse_indented_block(Self::parse_statement)?;
         Ok(Statement::Label { name, body })

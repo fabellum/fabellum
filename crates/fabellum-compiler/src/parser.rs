@@ -412,14 +412,14 @@ impl Parser<'_> {
 
     fn parse_jump(&mut self) -> Result<Statement, ParseError> {
         self.bump();
-        let label = self.expect_ident()?;
+        let label = self.expect_name()?;
         self.end_statement()?;
         Ok(Statement::Jump { label })
     }
 
     fn parse_call(&mut self) -> Result<Statement, ParseError> {
         self.bump();
-        let label = self.expect_ident()?;
+        let label = self.expect_name()?;
         self.end_statement()?;
         Ok(Statement::Call { label })
     }
@@ -495,7 +495,7 @@ impl Parser<'_> {
 
     fn parse_let(&mut self) -> Result<Statement, ParseError> {
         self.bump();
-        let name = self.expect_ident()?;
+        let name = self.expect_name()?;
         let ty = if self.peek() == Some(&Token::Colon) {
             self.pos += 1;
             Some(self.parse_type()?)
@@ -595,6 +595,42 @@ mod tests {
     #[test]
     fn parses_empty_program() {
         assert_eq!(ast(""), Vec::new());
+    }
+
+    #[test]
+    fn parses_keyword_named_labels_and_transfers() {
+        // Ren'Py labels may collide with statement keywords — real games have
+        // `label main_menu:`. Jump/call targets accept the same names, and
+        // transition keywords (`at`) are still not names (spec §4.3a).
+        assert_eq!(
+            ast("label main_menu:\n    jump main_menu\n    call pause"),
+            vec![Statement::Label {
+                name: "main_menu".to_owned(),
+                body: vec![
+                    Statement::Jump {
+                        label: "main_menu".to_owned(),
+                    },
+                    Statement::Call {
+                        label: "pause".to_owned(),
+                    },
+                ],
+            }]
+        );
+        assert!(error("label start:\n    jump at").contains("expected a name"));
+    }
+
+    #[test]
+    fn parses_keyword_named_let() {
+        // An imported `define save = ...` becomes a variable whose name
+        // collides with a statement keyword.
+        assert_eq!(
+            ast("let save = 1"),
+            vec![Statement::Let {
+                name: "save".to_owned(),
+                ty: None,
+                value: Expr::Int(1),
+            }]
+        );
     }
 
     #[test]
