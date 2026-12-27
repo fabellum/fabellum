@@ -573,6 +573,46 @@ fn a_pass_menu_choice_runs_in_the_terminal() {
 }
 
 #[test]
+fn a_menu_caption_prints_above_the_choices() {
+    let scratch = Scratch::new("caption");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    menu:\n        \"What now?\"\n        \"say hi\":\n            narrator \"greeting\"\n        \"say nothing\":\n            pass\n    narrator \"the end\"\n",
+    )
+    .expect("write story");
+    assert!(run(scratch.path(), &["build", "demo"]).status.success());
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    let mut child = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"2\n")
+            .expect("write choice");
+    }
+    let out = child.wait_with_output().expect("game output");
+    assert!(out.status.success());
+    let played = String::from_utf8_lossy(&out.stdout).into_owned();
+    // The caption prints once, above the numbered choices (spec §4.5).
+    assert_eq!(played.matches("What now?").count(), 1, "{played}");
+    let caption = played.find("What now?").expect("the caption");
+    let first_choice = played.find("1. say hi").expect("the first choice");
+    assert!(caption < first_choice, "{played}");
+    assert!(played.contains("the end"), "{played}");
+}
+
+#[test]
 fn demo_example_showcases_menu_gallery_and_saves() {
     let scratch = Scratch::new("demo-vn");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

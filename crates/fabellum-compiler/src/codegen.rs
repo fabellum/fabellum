@@ -778,7 +778,7 @@ fn main() {
             "label start:\n    menu:\n        \"Open.\":\n            jump door\n        \"Wait.\":\n            narrator \"You wait.\"\nlabel door:\n    return\n",
         );
         assert!(
-            source.contains("let fbl_choice = game.menu(&[\"Open.\", \"Wait.\"]).await;"),
+            source.contains("let fbl_choice = game.menu(None, &[\"Open.\", \"Wait.\"]).await;"),
             "{source}"
         );
         assert!(
@@ -814,6 +814,19 @@ fn main() {
         );
         assert!(source.contains("game.jump(\"elsewhere\");"), "{source}");
         assert!(!source.contains("continue 'elsewhere"), "{source}");
+    }
+
+    #[test]
+    fn emits_the_menu_caption() {
+        // A bare string in the menu becomes the caption argument (spec §4.5);
+        // a menu without one passes `None`.
+        let source = generate_source(
+            "label start:\n    menu:\n        \"What now?\"\n        \"Open.\":\n            jump door\nlabel door:\n    return\n",
+        );
+        assert!(
+            source.contains("game.menu(Some(\"What now?\"), &[\"Open.\"]).await;"),
+            "{source}"
+        );
     }
 
     #[test]
@@ -1389,7 +1402,7 @@ use fabellum_runtime::prelude::*;
 struct Story {}
 
 async fn start<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {
-    let fbl_choice = game.menu(&["Open the door.", "Walk away."]).await;
+    let fbl_choice = game.menu(None, &["Open the door.", "Walk away."]).await;
     if fabellum_runtime::save::handle_overlay(game, "start", &mut ()).await {
         return;
     }

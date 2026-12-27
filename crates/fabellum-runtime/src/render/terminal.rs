@@ -118,8 +118,8 @@ impl Renderer for TerminalRenderer {
         line.push(']');
         println!("{line}");
     }
-    async fn choose(&mut self, prompts: &[&str]) -> usize {
-        read_choice(prompts).await
+    async fn choose(&mut self, caption: Option<&str>, prompts: &[&str]) -> usize {
+        read_choice(caption, prompts).await
     }
     /// The terminal overlay is a text slot list: pick a slot to load from,
     /// or back out without loading (spec §4.12). The picked slot becomes
@@ -132,7 +132,7 @@ impl Renderer for TerminalRenderer {
             prompts.push(format!("Load slot {}", slot.slot));
         }
         let refs: Vec<&str> = prompts.iter().map(String::as_str).collect();
-        let picked = read_choice(&refs).await;
+        let picked = read_choice(None, &refs).await;
         if picked > 0 {
             self.pending_load = Some(slots[picked - 1].slot.clone());
         }
@@ -192,8 +192,12 @@ async fn read_stdin_line() -> Option<String> {
 }
 
 /// Prints the menu and reads one choice from stdin, re-prompting on bad input.
-/// EOF or an I/O error means the player closed the game, so it exits.
-async fn read_choice(prompts: &[&str]) -> usize {
+/// The optional caption (spec §4.5) prints as a line above the choices. EOF
+/// or an I/O error means the player closed the game, so it exits.
+async fn read_choice(caption: Option<&str>, prompts: &[&str]) -> usize {
+    if let Some(caption) = caption {
+        println!("{caption}");
+    }
     for (index, prompt) in prompts.iter().enumerate() {
         println!("{}. {prompt}", index + 1);
     }

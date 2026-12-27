@@ -59,6 +59,7 @@ impl Mapper {
             return;
         }
         self.menu_indents.push(line.indent);
+        self.menu_captions.push(false);
     }
 
     pub(super) fn branch(&mut self, line: &Line, keyword: &str, tail: &str) {

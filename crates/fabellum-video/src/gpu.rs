@@ -57,6 +57,9 @@ pub struct Gpu {
     text: String,
     sprites: Vec<Sprite>,
     menu: Vec<String>,
+    /// The optional caption above the menu choices (spec §4.5); cleared with
+    /// the menu whenever dialogue resumes.
+    menu_caption: Option<String>,
     hover: Option<usize>,
     overlay: Option<Overlay>,
     save_request: Option<String>,
@@ -115,6 +118,7 @@ impl Gpu {
             text: String::new(),
             sprites: Vec::new(),
             menu: Vec::new(),
+            menu_caption: None,
             hover: None,
             overlay: None,
             save_request: None,

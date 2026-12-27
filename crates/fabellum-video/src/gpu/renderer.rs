@@ -14,6 +14,7 @@ use std::future::Future;
 impl Renderer for Gpu {
     async fn narrate(&mut self, text: &str) {
         self.menu.clear();
+        self.menu_caption = None;
         self.hover = None;
         self.speaker.clear();
         self.text = text.to_string();
@@ -22,6 +23,7 @@ impl Renderer for Gpu {
 
     async fn say(&mut self, speaker: &str, text: &str) {
         self.menu.clear();
+        self.menu_caption = None;
         self.hover = None;
         self.speaker = speaker.to_string();
         self.text = text.to_string();
@@ -77,8 +79,9 @@ impl Renderer for Gpu {
         self.pump(4).await;
     }
 
-    async fn choose(&mut self, prompts: &[&str]) -> usize {
+    async fn choose(&mut self, caption: Option<&str>, prompts: &[&str]) -> usize {
         self.menu = prompts.iter().map(|prompt| (*prompt).to_string()).collect();
+        self.menu_caption = caption.map(str::to_string);
         self.hover = None;
         self.wait_choice().await
     }

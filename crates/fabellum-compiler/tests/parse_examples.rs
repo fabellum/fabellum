@@ -71,6 +71,7 @@ fn hello_start_label_is_complete() {
             },
             Statement::Menu {
                 label: None,
+                caption: None,
                 say: None,
                 choices: vec![
                     Choice {

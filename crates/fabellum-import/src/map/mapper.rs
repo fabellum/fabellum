@@ -98,8 +98,12 @@ pub(super) struct Mapper {
     pub(super) tables: Vec<(String, Vec<(String, String)>)>,
     /// Indentation of the open `menu` headers; a line at or below the
     /// innermost one ends that menu, and a bare string inside an open menu
-    /// is a caption the importer skips.
+    /// is its caption (spec §4.5).
     pub(super) menu_indents: Vec<usize>,
+    /// Whether the innermost open menu already got its caption, stacked with
+    /// `menu_indents`: a menu carries at most one caption, like the say
+    /// menuitem, so a second bare string is dropped with a warning.
+    pub(super) menu_captions: Vec<bool>,
     /// Text of a string literal left open at the end of a line: the next
     /// line continues it, and the pair is joined with a space and mapped
     /// as one statement.
@@ -188,6 +192,7 @@ impl Mapper {
             .is_some_and(|&top| line.indent <= top)
         {
             self.menu_indents.pop();
+            self.menu_captions.pop();
         }
         let (keyword, tail) = split_first_word(&line.text);
         match keyword {

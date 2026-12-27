@@ -26,11 +26,9 @@ fn hello_example_generates_complete_source() {
     assert!(
         source.contains("async fn start<R: Renderer>(game: &mut Game<R>, _story: &mut Story) {")
     );
-    assert!(
-        source.contains(
-            "    let fbl_choice = game.menu(&[\"Ask her name.\", \"Stay silent.\"]).await;"
-        )
-    );
+    assert!(source.contains(
+        "    let fbl_choice = game.menu(None, &[\"Ask her name.\", \"Stay silent.\"]).await;"
+    ));
     assert!(source.contains("            game.jump(\"ask\");\n            return;"));
     assert!(source.contains("\"ask\" => Some(Box::pin(ask(game, self))),"));
     assert!(source.contains("\"end\" => Some(Box::pin(end(game, self))),"));
@@ -65,7 +63,7 @@ fn demo_vn_compiles_through_the_full_pipeline() {
     assert!(rust.contains("save::handle_overlay(game, \"start\", story).await"));
     assert!(rust.contains("save::write_story(game, \"wrap_up\", \"auto\", story)"));
     assert!(rust.contains(
-        "    let fbl_choice = game.menu(&[\"Hand it over.\", \"Deflect with a joke.\"]).await;"
+        "    let fbl_choice = game.menu(None, &[\"Hand it over.\", \"Deflect with a joke.\"]).await;"
     ));
     assert!(rust.contains("\"good_end\" => Some(Box::pin(good_end(game, self))),"));
     assert!(rust.contains("\"bad_end\" => Some(Box::pin(bad_end(game, self))),"));
@@ -85,6 +83,6 @@ fn branching_example_generates_variables_and_branches() {
     assert!(source.contains("    } else {"));
     assert!(source.contains("        game.say(\"mei\", \"Something feels off.\").await;"));
     assert!(source.contains(
-        "    let fbl_choice = game.menu(&[\"Open the letter.\", \"Ask about the noise.\"]).await;"
+        "    let fbl_choice = game.menu(None, &[\"Open the letter.\", \"Ask about the noise.\"]).await;"
     ));
 }

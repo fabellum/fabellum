@@ -1472,13 +1472,28 @@ label start:
     }
 
     #[test]
-    fn a_menu_caption_is_skipped_with_a_warning() {
+    fn a_menu_caption_is_mapped() {
+        // A bare string inside a menu is the caption (spec §4.5): it maps
+        // straight through, like any other menu statement.
         let result = imported(
             "label start:\n    menu:\n        \"Pick one.\"\n        \"go\":\n            pass\n",
         );
         assert_eq!(
             result.script,
-            "label start:\n    menu:\n        \"go\":\n            pass\n"
+            "label start:\n    menu:\n        \"Pick one.\"\n        \"go\":\n            pass\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn an_extra_menu_caption_is_dropped_with_a_warning() {
+        // A menu carries at most one caption, like the say menuitem.
+        let result = imported(
+            "label start:\n    menu:\n        \"One.\"\n        \"Two.\"\n        \"go\":\n            pass\n",
+        );
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"One.\"\n        \"go\":\n            pass\n"
         );
         assert!(
             result

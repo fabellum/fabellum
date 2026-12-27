@@ -7,7 +7,7 @@ use super::expr::{rust_standalone, rust_string, rust_write};
 use super::render;
 use super::usage::block_usage;
 use super::{CodegenError, error, line, rust_ident, save, ty};
-use crate::ast::{AssignOp, Branch, Choice, Statement};
+use crate::ast::{AssignOp, Branch, Statement};
 
 /// What every statement emission needs beyond the statement itself.
 #[derive(Clone, Copy)]
@@ -145,13 +145,7 @@ fn generate_statement(
         } => {
             generate_if(out, branches, else_body.as_deref(), depth, ctx)?;
         }
-        Statement::Menu {
-            label,
-            say,
-            choices,
-        } => {
-            generate_menu(out, label.as_deref(), say.as_ref(), choices, depth, ctx)?;
-        }
+        Statement::Menu { .. } => generate_menu(out, stmt, depth, ctx)?,
         Statement::While { condition, body } => {
             line(
                 out,
@@ -260,12 +254,19 @@ fn generate_if(
 
 fn generate_menu(
     out: &mut String,
-    label: Option<&str>,
-    say: Option<&(String, String)>,
-    choices: &[Choice],
+    stmt: &Statement,
     depth: usize,
     ctx: &Ctx,
 ) -> Result<(), CodegenError> {
+    let Statement::Menu {
+        label,
+        caption,
+        say,
+        choices,
+    } = stmt
+    else {
+        return Ok(());
+    };
     let pad = "    ".repeat(depth);
     if let Some(label) = label {
         line(out, &format!("{pad}'{}: loop {{", rust_ident(label)));
@@ -292,7 +293,11 @@ fn generate_menu(
             ),
         );
     }
-    let mut call = format!("{inner_pad}let fbl_choice = game.menu(&[");
+    let caption = match caption {
+        Some(caption) => format!("Some({})", rust_string(caption)),
+        None => "None".to_owned(),
+    };
+    let mut call = format!("{inner_pad}let fbl_choice = game.menu({caption}, &[");
     for (index, choice) in choices.iter().enumerate() {
         if index > 0 {
             call.push_str(", ");

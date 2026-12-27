@@ -39,10 +39,16 @@ impl Mapper {
         let string = normalize_string(string);
         let after = normalize_strings(line.text[end..].trim());
         if after.is_empty() {
-            if !self.menu_indents.is_empty() {
-                // A bare string inside a menu is a caption above the choices;
-                // Fabellum Script has no menu captions yet.
-                self.warn(line, "menu caption skipped; not in Fabellum Script");
+            if let Some(taken) = self.menu_captions.last_mut() {
+                // A bare string inside a menu is its caption above the
+                // choices (spec §4.5); a menu carries at most one, like the
+                // say menuitem, so a second one is dropped with a warning.
+                if *taken {
+                    self.warn(line, "extra menu caption dropped; a menu has one caption");
+                    return;
+                }
+                *taken = true;
+                self.emit(line, &string);
                 return;
             }
             self.clear_last_display();

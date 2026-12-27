@@ -45,6 +45,24 @@ pub(crate) fn baseline_in_row(row_top: f32, row_height: f32, ascent: f32, descen
     row_top + row_height / 2.0 + (ascent - descent) / 2.0
 }
 
+/// Vertical gap between a menu caption's ink and the top of the choice band.
+const CAPTION_GAP: f32 = 28.0;
+
+/// Baseline of the caption above a `count`-row band, or `None` when the
+/// caption's ink would run off the top of the screen. The caption is
+/// decoration: when it does not fit, the choices draw without it.
+#[must_use]
+pub(crate) fn caption_baseline(
+    screen_height: f32,
+    count: usize,
+    ascent: f32,
+    descent: f32,
+) -> Option<f32> {
+    let baseline = band_top(screen_height, count) - CAPTION_GAP - descent;
+    let ink_top = baseline - ascent;
+    if ink_top < 0.0 { None } else { Some(baseline) }
+}
+
 /// Row under `y` within a centered `count`-row block, or `None` on a miss.
 ///
 /// Walks down row by row in `f32` space: std has no float→integer
@@ -107,6 +125,21 @@ mod tests {
         assert_eq!(row_index_at(100.0, SCREEN_H, 3), None);
         assert_eq!(row_index_at(390.0, SCREEN_H, 3), None);
         assert_eq!(row_index_at(300.0, SCREEN_H, 0), None);
+    }
+
+    #[test]
+    fn the_caption_sits_above_the_band() {
+        // Three rows start at 210; the caption's ink bottom sits 28px above
+        // the band top, so its baseline is 210 - 28 - 6.6 = 175.4.
+        let baseline = super::caption_baseline(SCREEN_H, 3, 26.0, 6.6).expect("the caption fits");
+        assert!((baseline - 175.4).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_caption_yields_when_it_would_leave_the_screen() {
+        // A twelve-row band clamps to the top; a caption above it would run
+        // off the screen, so it is dropped and the choices still draw.
+        assert_eq!(super::caption_baseline(SCREEN_H, 12, 26.0, 6.6), None);
     }
 
     #[test]

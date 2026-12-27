@@ -1787,6 +1787,7 @@ mod tests {
             ),
             vec![Statement::Menu {
                 label: None,
+                caption: None,
                 say: None,
                 choices: vec![
                     Choice {
@@ -1943,6 +1944,7 @@ mod tests {
             ast("menu:\n    \"quiet\":\n        pass\n"),
             vec![Statement::Menu {
                 label: None,
+                caption: None,
                 say: None,
                 choices: vec![Choice {
                     prompt: "quiet".to_owned(),
@@ -1962,6 +1964,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Menu {
                     label: Some("again".to_owned()),
+                    caption: None,
                     say: None,
                     choices: vec![Choice {
                         prompt: "go".to_owned(),
@@ -1982,6 +1985,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Menu {
                     label: None,
+                    caption: None,
                     say: Some(("mei".to_owned(), "Again?".to_owned())),
                     choices: vec![Choice {
                         prompt: "go".to_owned(),
@@ -1989,6 +1993,48 @@ mod tests {
                     }],
                 }],
             }]
+        );
+    }
+
+    #[test]
+    fn parses_a_menu_caption() {
+        // A bare string inside a menu is the caption above the choices
+        // (spec §4.5); a string followed by `:` opens a choice instead.
+        assert_eq!(
+            ast("menu:\n    \"What now?\"\n    \"go\":\n        pass\n"),
+            vec![Statement::Menu {
+                label: None,
+                caption: Some("What now?".to_owned()),
+                say: None,
+                choices: vec![Choice {
+                    prompt: "go".to_owned(),
+                    body: vec![Statement::Pass],
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_a_caption_alongside_the_say_menuitem() {
+        assert_eq!(
+            ast("menu:\n    mei \"Again?\"\n    \"Pick one.\"\n    \"go\":\n        pass\n"),
+            vec![Statement::Menu {
+                label: None,
+                caption: Some("Pick one.".to_owned()),
+                say: Some(("mei".to_owned(), "Again?".to_owned())),
+                choices: vec![Choice {
+                    prompt: "go".to_owned(),
+                    body: vec![Statement::Pass],
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_a_second_caption() {
+        assert_eq!(
+            error("menu:\n    \"One.\"\n    \"Two.\"\n    \"go\":\n        pass\n"),
+            "a menu can have at most one caption"
         );
     }
 

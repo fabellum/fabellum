@@ -172,8 +172,8 @@ impl Parser<'_> {
         Ok(items)
     }
 
-    /// Parses a `menu [label]:` header with an optional say menuitem and
-    /// `"prompt":` choice blocks (spec §4.5).
+    /// Parses a `menu [label]:` header with an optional caption, an optional
+    /// say menuitem, and `"prompt":` choice blocks (spec §4.5).
     ///
     /// # Errors
     ///
@@ -190,11 +190,23 @@ impl Parser<'_> {
         self.expect(&Token::Colon, "`:`")?;
         self.expect(&Token::Newline, "a newline after the menu header")?;
         self.expect(&Token::Indent, "an indented block")?;
+        let mut caption = None;
         let mut say = None;
         let mut choices = Vec::new();
         while !self.at_end() && self.peek() != Some(&Token::Dedent) {
             match self.peek() {
-                Some(Token::Str(_)) => choices.push(self.parse_choice()?),
+                Some(Token::Str(_)) => {
+                    // A string followed by `:` opens a choice; a bare string
+                    // is the caption above the choices (spec §4.5).
+                    if self.tokens.get(self.pos + 1) == Some(&Token::Colon) {
+                        choices.push(self.parse_choice()?);
+                    } else if caption.is_some() {
+                        return Err(Self::error("a menu can have at most one caption"));
+                    } else {
+                        caption = Some(self.expect_str()?);
+                        self.end_statement()?;
+                    }
+                }
                 Some(Token::Ident(_)) => {
                     if say.is_some() {
                         return Err(Self::error("a menu can have at most one say menuitem"));
@@ -217,6 +229,7 @@ impl Parser<'_> {
         }
         Ok(Statement::Menu {
             label,
+            caption,
             say,
             choices,
         })

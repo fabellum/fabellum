@@ -222,24 +222,28 @@ impl<R: Renderer> Game<R> {
     }
 
     /// Presents the menu and returns the player's choice index; prompts are
-    /// translated through the active table. A rewind replay answers a menu
-    /// with the choice it originally recorded, so replay lands on its target.
+    /// translated through the active table. `caption` is the optional bare
+    /// string above the choices (spec §4.5): it is translated too, but it is
+    /// UI text, not story text, so it is never journaled. A rewind replay
+    /// answers a menu with the choice it originally recorded, so replay lands
+    /// on its target.
     ///
     /// The main menu is the exception: it is not story text, so its choice is
     /// remembered but never journaled. A rewind replay passes the main menu
     /// silently, returning the original choice — a rollback can never land on
     /// (or re-ask) the title screen.
-    pub async fn menu(&mut self, prompts: &[&str]) -> usize {
+    pub async fn menu(&mut self, caption: Option<&str>, prompts: &[&str]) -> usize {
         let translated: Vec<String> = prompts
             .iter()
             .map(|prompt| self.translate(prompt))
             .collect();
+        let caption = caption.map(|caption| self.translate(caption));
         if self.main_menu {
             if self.replaying() {
                 return self.main_menu_choice.unwrap_or(0);
             }
             let refs: Vec<&str> = translated.iter().map(String::as_str).collect();
-            let chosen = self.renderer.choose(&refs).await;
+            let chosen = self.renderer.choose(caption.as_deref(), &refs).await;
             self.main_menu_choice = Some(chosen);
             return chosen;
         }
@@ -248,7 +252,7 @@ impl<R: Renderer> Game<R> {
             return self.journal.recorded_choice().unwrap_or(0);
         }
         let refs: Vec<&str> = translated.iter().map(String::as_str).collect();
-        let chosen = self.renderer.choose(&refs).await;
+        let chosen = self.renderer.choose(caption.as_deref(), &refs).await;
         self.journal.set_last_choice(chosen);
         self.renderer
             .update_journal(self.journal.entries(), self.journal.len() - 1);
@@ -457,7 +461,7 @@ mod tests {
         Hide(String, Option<String>),
         PreloadScene(String, Option<String>, Option<String>),
         PreloadCharacter(String, Option<String>, Option<String>),
-        Choose(Vec<String>),
+        Choose(Option<String>, Vec<String>),
         Music(Option<String>),
         Sound(String),
         Voice(String),
@@ -574,9 +578,14 @@ mod tests {
             ));
             std::future::ready(())
         }
-        fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize> {
+        fn choose(
+            &mut self,
+            caption: Option<&str>,
+            prompts: &[&str],
+        ) -> impl Future<Output = usize> {
             std::future::ready({
                 self.events.borrow_mut().push(Event::Choose(
+                    caption.map(str::to_string),
                     prompts.iter().map(|prompt| (*prompt).to_string()).collect(),
                 ));
                 self.picks.pop_front().unwrap_or(0)
@@ -951,14 +960,30 @@ mod tests {
     #[test]
     fn menu_passes_prompts_and_returns_choice() {
         let (mut game, events) = record(&[1]);
-        let picked = block_on(game.menu(&["Ask her name.", "Stay silent."]));
+        let picked = block_on(game.menu(None, &["Ask her name.", "Stay silent."]));
         assert_eq!(picked, 1);
         assert_eq!(
             *events.borrow(),
-            vec![Event::Choose(vec![
-                "Ask her name.".to_string(),
-                "Stay silent.".to_string(),
-            ])]
+            vec![Event::Choose(
+                None,
+                vec!["Ask her name.".to_string(), "Stay silent.".to_string()],
+            )]
+        );
+    }
+
+    #[test]
+    fn a_menu_caption_reaches_the_renderer() {
+        // The caption is UI text above the choices, not a journal entry: it
+        // reaches the renderer but never the journal (spec §4.5).
+        let (mut game, events) = record(&[0]);
+        let picked = block_on(game.menu(Some("What now?"), &["Ask."]));
+        assert_eq!(picked, 0);
+        assert_eq!(
+            *events.borrow(),
+            vec![Event::Choose(
+                Some("What now?".to_string()),
+                vec!["Ask.".to_string()]
+            )]
         );
     }
 
@@ -1193,11 +1218,11 @@ mod tests {
         let (mut game, events) = record(&[0]);
         game.define_table("ru", &[("Go.", "Идти.")]);
         game.set_language("ru");
-        let picked = block_on(game.menu(&["Go."]));
+        let picked = block_on(game.menu(None, &["Go."]));
         assert_eq!(picked, 0);
         assert_eq!(
             *events.borrow(),
-            vec![Event::Choose(vec!["Идти.".to_string()])]
+            vec![Event::Choose(None, vec!["Идти.".to_string()])]
         );
     }
 
@@ -1344,7 +1369,7 @@ mod tests {
             for _ in 0..1024 {
                 game.narrator("One.").await;
             }
-            assert_eq!(game.menu(&["Go.", "Stay."]).await, 1);
+            assert_eq!(game.menu(None, &["Go.", "Stay."]).await, 1);
         });
         assert_eq!(*journal.borrow(), game.journal().entries());
         assert_eq!(journal.borrow().last().expect("menu").choice, Some(1));
@@ -1373,7 +1398,7 @@ mod tests {
         block_on(game.narrator("One."));
         block_on(game.say("mei", "Two."));
         block_on(game.pause());
-        let picked = block_on(game.menu(&["Go.", "Stay."]));
+        let picked = block_on(game.menu(None, &["Go.", "Stay."]));
         assert_eq!(picked, 1);
         let journal = game.journal();
         assert_eq!(journal.len(), 4);
@@ -1430,17 +1455,20 @@ mod tests {
     fn a_rolled_back_menu_asks_again_and_records_the_new_choice() {
         let (mut game, events) = record(&[0, 1]);
         block_on(game.narrator("Intro."));
-        let first = block_on(game.menu(&["Go.", "Stay."]));
+        let first = block_on(game.menu(None, &["Go.", "Stay."]));
         assert_eq!(first, 0);
         block_on(game.narrator("End."));
         game.rollback_to(1);
         events.borrow_mut().clear();
         block_on(game.narrator("Intro."));
-        let picked = block_on(game.menu(&["Go.", "Stay."]));
+        let picked = block_on(game.menu(None, &["Go.", "Stay."]));
         assert_eq!(picked, 1);
         assert_eq!(
             *events.borrow(),
-            vec![Event::Choose(vec!["Go.".to_string(), "Stay.".to_string()])]
+            vec![Event::Choose(
+                None,
+                vec!["Go.".to_string(), "Stay.".to_string()],
+            )]
         );
         assert_eq!(game.journal().len(), 2);
         assert_eq!(game.journal().entries()[1].choice, Some(1));
@@ -1510,7 +1538,7 @@ mod tests {
     #[test]
     fn a_menu_records_its_choice_in_the_renderer_mirror() {
         let (mut game, mirror) = record_journal(&[1]);
-        let picked = block_on(game.menu(&["Go.", "Stay."]));
+        let picked = block_on(game.menu(None, &["Go.", "Stay."]));
         assert_eq!(picked, 1);
         let entries = mirror.borrow();
         assert_eq!(entries.len(), 1);
@@ -1585,7 +1613,7 @@ mod tests {
         let (mut game, _events) = record(&[0]);
         block_on(async {
             game.set_main_menu(true);
-            game.menu(&["New Game", "Gallery", "Load Game"]).await;
+            game.menu(None, &["New Game", "Gallery", "Load Game"]).await;
             game.set_main_menu(false);
             game.narrator("The story begins.").await;
         });
@@ -1605,7 +1633,7 @@ mod tests {
         let (mut game, events) = record(&[0]);
         block_on(async {
             game.set_main_menu(true);
-            game.menu(&["New Game", "Gallery", "Load Game"]).await;
+            game.menu(None, &["New Game", "Gallery", "Load Game"]).await;
             game.set_main_menu(false);
             game.narrator("The story begins.").await;
         });
@@ -1613,7 +1641,7 @@ mod tests {
         events.borrow_mut().clear();
         block_on(async {
             game.set_main_menu(true);
-            let choice = game.menu(&["New Game", "Gallery", "Load Game"]).await;
+            let choice = game.menu(None, &["New Game", "Gallery", "Load Game"]).await;
             assert_eq!(choice, 0, "the replay answers with the original choice");
             game.set_main_menu(false);
             game.narrator("The story begins.").await;
@@ -1622,7 +1650,7 @@ mod tests {
             !events
                 .borrow()
                 .iter()
-                .any(|event| matches!(event, Event::Choose(_))),
+                .any(|event| matches!(event, Event::Choose(_, _))),
             "the replay does not re-ask the main menu"
         );
         assert_eq!(

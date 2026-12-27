@@ -22,7 +22,7 @@ use crate::layout::{
     LINE_HEIGHT, SPRITE_SLOT, TEXTBOX_HEIGHT, first_line_baseline, placement, speaker_baseline,
     textbox_top, textbox_visible,
 };
-use crate::menu::{ROW_HEIGHT, band_top, baseline_in_row, row_index_at};
+use crate::menu::{ROW_HEIGHT, band_top, baseline_in_row, caption_baseline, row_index_at};
 use crate::overlay::{Overlay, Row, Screen, footer};
 use crate::textbox::wrap_text;
 
@@ -158,6 +158,14 @@ impl Gpu {
         // centering each prompt's ink band in its hit-test row so the hover
         // highlight matches what the player sees.
         let (ascent, descent) = metrics(MENU_TEXT_SIZE);
+        // The caption (spec §4.5) sits above the band on the prompts' left
+        // edge; it is dropped when it would run off the top of the screen.
+        if let (Some(caption), Some(baseline)) = (
+            self.menu_caption.as_ref(),
+            caption_baseline(screen_height(), self.menu.len(), ascent, descent),
+        ) {
+            self.draw_line(caption, 40.0, baseline, MENU_TEXT_SIZE, WHITE);
+        }
         let mut row_top = band_top(screen_height(), self.menu.len());
         for (index, prompt) in self.menu.iter().enumerate() {
             let color = if self.hover == Some(index) {

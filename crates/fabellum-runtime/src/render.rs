@@ -127,8 +127,9 @@ pub trait Renderer {
     }
     /// Takes `character` off stage, optionally through `transition`.
     fn hide(&mut self, character: &str, transition: Option<&str>) -> impl Future<Output = ()>;
-    /// Presents the menu and returns the chosen index.
-    fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize>;
+    /// Presents the menu and returns the chosen index. `caption` is the
+    /// optional text above the choices (spec §4.5).
+    fn choose(&mut self, caption: Option<&str>, prompts: &[&str]) -> impl Future<Output = usize>;
     /// Opens the save/load overlay and waits until the player closes it or
     /// requests a load or rollback (spec §4.12); renderers without an overlay
     /// complete immediately (default).

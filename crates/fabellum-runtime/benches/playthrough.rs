@@ -38,7 +38,7 @@ impl Renderer for Noop {
 
     async fn hide(&mut self, _character: &str, _transition: Option<&str>) {}
 
-    fn choose(&mut self, _prompts: &[&str]) -> impl Future<Output = usize> {
+    fn choose(&mut self, _caption: Option<&str>, _prompts: &[&str]) -> impl Future<Output = usize> {
         ready(0)
     }
 }
@@ -50,7 +50,9 @@ struct Bench {
 }
 
 async fn start<R: Renderer>(game: &mut Game<R>, _bench: &mut Bench) {
-    let choice = game.menu(&["Continue", "Look around", "Give up"]).await;
+    let choice = game
+        .menu(None, &["Continue", "Look around", "Give up"])
+        .await;
     if choice == 2 {
         game.jump("fin");
         return;

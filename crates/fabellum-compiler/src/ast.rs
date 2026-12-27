@@ -79,9 +79,11 @@ pub enum Statement {
     /// `menu [label]:` — the optional label turns the menu into a loop that a
     /// choice body can `jump` back to; the optional say menuitem is
     /// `(speaker, text)` shown before the choices every time the menu
-    /// displays (spec §4.5).
+    /// displays; the optional caption is a bare string above the choices
+    /// (spec §4.5).
     Menu {
         label: Option<String>,
+        caption: Option<String>,
         say: Option<(String, String)>,
         choices: Vec<Choice>,
     },

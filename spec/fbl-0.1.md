@@ -295,6 +295,21 @@ The label turns the menu into a loop: a `jump` to the menu's own label re-displa
 (say menuitem included) instead of leaving it; falling off the end of the menu breaks the loop
 and the story continues past it. Menu labels are project-wide unique, like other labels.
 
+A menu may also carry at most one caption — a bare string (no `:`) shown above the choices:
+
+```fbl
+menu:
+    "What now?"
+    "Open the letter.":
+        jump letter
+    "Ask about the noise.":
+        jump noise
+```
+
+The caption is interface text, not story text: it is translated with the prompts but never
+entered in the journal, and a rewind replay redraws it from the script rather than from a
+recorded entry. A string followed by `:` opens a choice; a bare string is the caption.
+
 ### 4.6 `if` / `elif` / `else`
 
 Conditional branching.
