@@ -165,6 +165,11 @@ pub fn build(game_dir: &Path, release: bool, graphics: bool) -> Result<(), Build
     if release {
         cargo.arg("--release");
     }
+    // The generated game owns its artifacts: pin the target dir (relative to
+    // cargo's cwd — the generated dir — this is gen_dir/target) so an
+    // inherited CARGO_TARGET_DIR cannot move the binary away from where
+    // `project::binary` looks for it.
+    cargo.arg("--target-dir").arg("target");
     cargo.current_dir(&generated_dir);
     let status = cargo
         .status()

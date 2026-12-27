@@ -105,7 +105,10 @@ pub fn gen_dir(game_dir: &Path) -> PathBuf {
 pub fn binary(game_dir: &Path, release: bool) -> Result<PathBuf, ProjectError> {
     let package = package_name(game_dir)?;
     let profile = if release { "release" } else { "debug" };
-    Ok(gen_dir(game_dir).join("target").join(profile).join(package))
+    // Cargo names the executable with the platform suffix (`.exe` on
+    // Windows, empty elsewhere).
+    let exe = format!("{package}{}", std::env::consts::EXE_SUFFIX);
+    Ok(gen_dir(game_dir).join("target").join(profile).join(exe))
 }
 
 /// The cargo package name for `game_dir`: its resolved final path component.
@@ -217,15 +220,16 @@ mod tests {
         let scratch = Scratch::new("binary");
         let game = scratch.path().join("demo");
         scaffold(&game).expect("scaffold");
+        let suffix = std::env::consts::EXE_SUFFIX;
         let debug = binary(&game, false).expect("debug binary path");
         assert!(
-            debug.ends_with(".fabellum/build/target/debug/demo"),
+            debug.ends_with(format!(".fabellum/build/target/debug/demo{suffix}").as_str()),
             "{}",
             debug.display()
         );
         let release = binary(&game, true).expect("release binary path");
         assert!(
-            release.ends_with(".fabellum/build/target/release/demo"),
+            release.ends_with(format!(".fabellum/build/target/release/demo{suffix}").as_str()),
             "{}",
             release.display()
         );

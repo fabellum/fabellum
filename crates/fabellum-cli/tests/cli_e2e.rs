@@ -92,6 +92,29 @@ fn build_compiles_the_story() {
 }
 
 #[test]
+fn run_finds_the_binary_when_cargo_target_dir_is_set() {
+    let scratch = Scratch::new("target-dir");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    // A user environment may point cargo at a shared target dir; the
+    // generated game must still own its binary where the CLI looks (AUD-12).
+    let shared = scratch.path().join("shared");
+    std::fs::create_dir_all(&shared).expect("shared target dir");
+    let out = fabellum()
+        .current_dir(scratch.path())
+        .env("CARGO_TARGET_DIR", &shared)
+        .args(["run", "demo"])
+        .output()
+        .expect("run fabellum");
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("Welcome to Fabellum."), "{played}");
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    assert!(binary.is_file(), "missing binary {}", binary.display());
+}
+
+#[test]
 fn run_plays_the_story_to_the_end() {
     let scratch = Scratch::new("run");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
