@@ -207,6 +207,7 @@ impl Mapper {
         };
         if props.is_empty() {
             self.warnings.push(Diagnostic {
+                file: None,
                 line: number,
                 message: format!(
                     "`transform {name}` skipped; no supported properties \

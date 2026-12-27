@@ -579,6 +579,64 @@ fn an_imported_script_builds_and_runs() {
 }
 
 #[test]
+fn import_merges_a_directory_of_scripts() {
+    let scratch = Scratch::new("import-project");
+    std::fs::create_dir_all(scratch.path().join("game")).expect("create game dir");
+    std::fs::write(
+        scratch.path().join("game/a.rpy"),
+        "default trust = 0\nlabel start:\n    scene bg street\n    jump finish\n",
+    )
+    .expect("write a.rpy");
+    std::fs::write(
+        scratch.path().join("game/b.rpy"),
+        "label finish:\n    $ trust += 1\n    if trust > 0:\n        narrator \"trust rises\"\n    narrator \"the end\"\n    return\n",
+    )
+    .expect("write b.rpy");
+    // A translation script repeats the originals: it must not be imported.
+    std::fs::create_dir_all(scratch.path().join("game/tl/en")).expect("create tl dir");
+    std::fs::write(
+        scratch.path().join("game/tl/en/script.rpy"),
+        "label tl_marker:\n    narrator \"translation\"\n    return\n",
+    )
+    .expect("write tl script");
+    let out = run(scratch.path(), &["import", "game"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let script = std::fs::read_to_string(scratch.path().join("game.fbl")).expect("read fbl");
+    assert!(script.contains("let trust = 0"), "{script}");
+    // The `$ trust += 1` in b.rpy maps because the project merge knows the
+    // `default` of the whole game.
+    assert!(script.contains("trust = trust + 1"), "{script}");
+    assert!(script.contains("label finish:"), "{script}");
+    assert!(!script.contains("tl_marker"), "{script}");
+}
+
+#[test]
+fn an_imported_project_builds_and_runs() {
+    let scratch = Scratch::new("import-project-build");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::create_dir_all(scratch.path().join("game")).expect("create game dir");
+    std::fs::write(
+        scratch.path().join("game/a.rpy"),
+        "default trust = 0\nlabel start:\n    narrator \"opening\"\n    jump middle\n",
+    )
+    .expect("write a.rpy");
+    std::fs::write(
+        scratch.path().join("game/b.rpy"),
+        "label middle:\n    $ trust += 1\n    if trust > 0:\n        narrator \"trust rises\"\n    jump finish\nlabel finish:\n    narrator \"the end\"\n    return\n",
+    )
+    .expect("write b.rpy");
+    assert!(run(scratch.path(), &["import", "game"]).status.success());
+    let script = std::fs::read_to_string(scratch.path().join("game.fbl")).expect("read fbl");
+    std::fs::write(scratch.path().join("demo/story.fbl"), &script).expect("write story");
+    let out = run(scratch.path(), &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    let played = stdout_text(&out);
+    assert!(played.contains("opening"), "{played}");
+    assert!(played.contains("trust rises"), "{played}");
+    assert!(played.contains("the end"), "{played}");
+}
+
+#[test]
 fn a_top_level_let_initializes_before_the_first_label() {
     let scratch = Scratch::new("toplevel-init");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

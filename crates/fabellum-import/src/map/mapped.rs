@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! The parts of one mapped Ren'Py script, kept separate so a project import
+//! can hoist every script's definitions to the top of the merged script
+//! before concatenating the statements.
+
+use std::collections::HashSet;
+
+use crate::Diagnostic;
+
+/// The result of mapping one Ren'Py script: hoisted definition blocks, the
+/// statement lines, and diagnostics. The parts stay separate so a project
+/// import can hoist every script's definitions to the top of the merged
+/// script before concatenating the statements.
+#[derive(Default)]
+pub(crate) struct Mapped {
+    /// Mapped `image` definitions, in source order.
+    pub defines: Vec<String>,
+    /// Mapped `transform` definitions, in source order.
+    pub transforms: Vec<String>,
+    /// Translation tables as `(language, pairs)`, in first-appearance order.
+    pub tables: Vec<(String, Vec<(String, String)>)>,
+    /// `let` lines from `define`/`default` inside `init` blocks.
+    pub init_defines: Vec<String>,
+    /// The mapped statement lines, labels and blocks included.
+    pub statements: Vec<String>,
+    /// Names this script introduced with `define`/`default`: project-wide,
+    /// because the merged script hoists every `let` to the top.
+    pub defined: HashSet<String>,
+    pub warnings: Vec<Diagnostic>,
+    pub errors: Vec<Diagnostic>,
+}
+
+impl Mapped {
+    /// Joins the parts into one `.fbl` script. Hoisted definitions come
+    /// first: Fabellum requires them at the top level regardless of where
+    /// Ren'Py allowed them (spec §4.3a, §4.3b).
+    pub(crate) fn script(&self) -> String {
+        let mut out: Vec<String> = Vec::new();
+        out.extend(self.defines.iter().cloned());
+        out.extend(self.transforms.iter().cloned());
+        out.extend(format_tables(&self.tables));
+        out.extend(self.init_defines.iter().cloned());
+        out.extend(self.statements.iter().cloned());
+        if out.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", out.join("\n"))
+        }
+    }
+}
+
+/// The hoisted `table <lang>:` blocks, one per language, in the order the
+/// languages first appeared.
+fn format_tables(tables: &[(String, Vec<(String, String)>)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (lang, entries) in tables {
+        out.push(format!("table {lang}:"));
+        for (old, new) in entries {
+            out.push(format!("    {old} = {new}"));
+        }
+    }
+    out
+}

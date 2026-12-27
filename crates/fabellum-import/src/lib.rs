@@ -12,12 +12,18 @@
 //! (spec §4.3a, §4.3b).
 
 mod map;
+mod project;
 mod scan;
 mod text;
+
+pub use project::{ProjectFile, import_project};
 
 /// One problem found in a Ren'Py script, anchored at a 1-based line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
+    /// The script the diagnostic points at, when it came from a project
+    /// import of several scripts; `None` for a single-script import.
+    pub file: Option<String>,
     /// 1-based line the diagnostic points at.
     pub line: usize,
     /// Human-readable explanation.
@@ -26,7 +32,10 @@ pub struct Diagnostic {
 
 impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "line {}: {}", self.line, self.message)
+        match &self.file {
+            Some(file) => write!(f, "{file}:{}: {}", self.line, self.message),
+            None => write!(f, "line {}: {}", self.line, self.message),
+        }
     }
 }
 
@@ -47,16 +56,14 @@ pub struct Import {
 /// the caller decides whether to abort (the CLI does).
 pub fn import(source: &str) -> Result<Import, Vec<Diagnostic>> {
     let lines = scan::scan(source);
-    let (out, warnings, errors) = map::map(&lines);
-    if !errors.is_empty() {
-        return Err(errors);
+    let mapped = map::map(&lines);
+    if !mapped.errors.is_empty() {
+        return Err(mapped.errors);
     }
-    let script = if out.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", out.join("\n"))
-    };
-    Ok(Import { script, warnings })
+    Ok(Import {
+        script: mapped.script(),
+        warnings: mapped.warnings,
+    })
 }
 
 #[cfg(test)]

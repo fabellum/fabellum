@@ -83,8 +83,10 @@ impl Mapper {
             );
             return None;
         };
+        let line = format!("let {name} = {value}");
         self.declared.insert(name.clone());
-        Some(format!("let {name} = {value}"))
+        self.defined.insert(name);
+        Some(line)
     }
 
     /// `image NAME [words...] = "path"` — an image definition. The `bg`/`cg`

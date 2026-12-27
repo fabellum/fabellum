@@ -161,19 +161,6 @@ impl Mapper {
         }
     }
 
-    /// The hoisted `table <lang>:` blocks, one per language, in the order the
-    /// languages first appeared.
-    pub(super) fn translate_tables(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for (lang, entries) in &self.tables {
-            out.push(format!("table {lang}:"));
-            for (old, new) in entries {
-                out.push(format!("    {old} = {new}"));
-            }
-        }
-        out
-    }
-
     /// `language <name>` activates a translation table; only plain names map,
     /// dynamic expressions like `gui.language` are skipped.
     pub(super) fn language(&mut self, line: &Line, tail: &str) {
@@ -205,7 +192,7 @@ impl Mapper {
 
 /// Merges `pairs` into `entries`, replacing the value of a repeated key while
 /// keeping its first position.
-fn merge_pairs(entries: &mut Vec<(String, String)>, pairs: Vec<(String, String)>) {
+pub(crate) fn merge_pairs(entries: &mut Vec<(String, String)>, pairs: Vec<(String, String)>) {
     for (old, new) in pairs {
         match entries.iter_mut().find(|(key, _)| *key == old) {
             Some(slot) => slot.1 = new,

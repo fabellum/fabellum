@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Project import: many Ren'Py scripts of one game merged into a single
+//! Fabellum Script, so cross-file labels and variables resolve.
+//!
+//! Each script is mapped on its own (Ren'Py state — flat labels, open
+//! blocks, menus — is per-file), then the parts are merged: definitions
+//! hoist to the top in file order, translation tables merge per language,
+//! and statements concatenate in file order. A name introduced by
+//! `define`/`default` in any script is declared in every script, so a
+//! `$ x += 1` in one file sees the `default x` of another.
+
+use std::collections::HashSet;
+
+use crate::map::merge_pairs;
+use crate::map::{Mapped, map_with};
+use crate::scan;
+use crate::{Diagnostic, Import};
+
+/// One script of a Ren'Py project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFile {
+    /// Name shown in diagnostics, e.g. `game/script.rpy`.
+    pub name: String,
+    /// The Ren'Py script text.
+    pub source: String,
+}
+
+/// Converts a whole Ren'Py project to one Fabellum Script.
+///
+/// # Errors
+///
+/// Returns every diagnostic of every script, each tagged with its file;
+/// the caller decides whether to abort (the CLI does).
+pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> {
+    let scans: Vec<Vec<scan::Line>> = files.iter().map(|f| scan::scan(&f.source)).collect();
+    // Pass 1: the names the whole project introduces with `define`/`default`
+    // — every script maps knowing them, so a `$ x += 1` in one script sees
+    // the `default x` of another.
+    let mut defined = HashSet::new();
+    for lines in &scans {
+        defined.extend(map_with(lines, &HashSet::new()).defined);
+    }
+    // Pass 2: map each script with the project-wide declarations, tag every
+    // diagnostic with its file, and merge the parts in file order.
+    let mut merged = Mapped::default();
+    let mut errors = Vec::new();
+    for (file, lines) in files.iter().zip(&scans) {
+        let mapped = map_with(lines, &defined);
+        for mut warning in mapped.warnings {
+            warning.file = Some(file.name.clone());
+            merged.warnings.push(warning);
+        }
+        for mut error in mapped.errors {
+            error.file = Some(file.name.clone());
+            errors.push(error);
+        }
+        merged.defines.extend(mapped.defines);
+        merged.transforms.extend(mapped.transforms);
+        merged.init_defines.extend(mapped.init_defines);
+        merged.statements.extend(mapped.statements);
+        merge_tables(&mut merged.tables, mapped.tables);
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(Import {
+        script: merged.script(),
+        warnings: merged.warnings,
+    })
+}
+
+/// Merges one script's tables into the project tables: the same language
+/// combines, a repeated key keeps the last value at the first position
+/// (Fabellum rejects duplicate keys).
+fn merge_tables(
+    into: &mut Vec<(String, Vec<(String, String)>)>,
+    tables: Vec<(String, Vec<(String, String)>)>,
+) {
+    for (lang, entries) in tables {
+        match into.iter_mut().find(|(name, _)| *name == lang) {
+            Some((_, existing)) => merge_pairs(existing, entries),
+            None => into.push((lang, entries)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProjectFile, import_project};
+    use crate::Diagnostic;
+
+    fn file(name: &str, source: &str) -> ProjectFile {
+        ProjectFile {
+            name: name.to_string(),
+            source: source.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_default_in_one_file_declares_a_variable_in_another() {
+        let files = [
+            file("a.rpy", "default trust = 0\n"),
+            file("b.rpy", "label start:\n    $ trust += 1\n    return\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // The `default` of file a makes `trust` declared in file b, so the
+        // compound assignment maps instead of being skipped.
+        assert_eq!(
+            result.script,
+            "let trust = 0\nlabel start:\n    trust = trust + 1\n    return\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn definitions_from_every_file_are_hoisted_above_all_statements() {
+        let files = [
+            file(
+                "a.rpy",
+                "label start:\n    narrator \"opening\"\n    return\n",
+            ),
+            file(
+                "b.rpy",
+                "image park = \"park.png\"\nlabel later:\n    narrator \"later\"\n    return\n",
+            ),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        assert_eq!(
+            result.script,
+            "image park = \"park.png\"\n\
+             label start:\n    narrator \"opening\"\n    return\n\
+             label later:\n    narrator \"later\"\n    return\n"
+        );
+    }
+
+    #[test]
+    fn errors_carry_the_file_they_came_from() {
+        let files = [
+            file("a.rpy", "label start:\n    narrator \"ok\"\n    return\n"),
+            file("b.rpy", "label later:\n    play\n"),
+        ];
+        let errors = import_project(&files).expect_err("b.rpy cannot map `play`");
+        assert_eq!(
+            errors,
+            [Diagnostic {
+                file: Some("b.rpy".to_string()),
+                line: 2,
+                message: "`play` needs music or sound".to_string(),
+            }]
+        );
+        assert_eq!(
+            errors[0].to_string(),
+            "b.rpy:2: `play` needs music or sound"
+        );
+    }
+
+    #[test]
+    fn warnings_carry_the_file_they_came_from() {
+        let files = [
+            file("a.rpy", "define e = Character(\"Eileen\")\n"),
+            file("b.rpy", "label start:\n    narrator \"x\"\n    return\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert_eq!(result.warnings[0].file.as_deref(), Some("a.rpy"));
+        assert!(
+            result.warnings[0].message.contains("Character"),
+            "{:?}",
+            result.warnings[0]
+        );
+    }
+
+    #[test]
+    fn translation_tables_merge_across_files() {
+        let files = [
+            file(
+                "a.rpy",
+                "translate english strings:\n    old \"Hi.\"\n    new \"Hello.\"\n",
+            ),
+            file(
+                "b.rpy",
+                "translate english strings:\n    old \"Hi.\"\n    new \"Salut.\"\n    old \"Bye.\"\n    new \"Poka.\"\n",
+            ),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // Same language merges into one table; a repeated key keeps the last
+        // value at the first position (Fabellum rejects duplicate keys).
+        assert_eq!(
+            result.script,
+            "table english:\n    \"Hi.\" = \"Salut.\"\n    \"Bye.\" = \"Poka.\"\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_project_imports_to_an_empty_script() {
+        let result = import_project(&[]).expect("import succeeds");
+        assert_eq!(result.script, "");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+}
