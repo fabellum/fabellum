@@ -91,6 +91,9 @@ struct Mapper {
     emitted_transforms: HashSet<String>,
     /// Mapped `transform` definitions, hoisted to the top like `defines`.
     transforms: Vec<String>,
+    /// Built-in placements (`left`, `truecenter`, …) whose definition this
+    /// file has already hoisted, so a repeated reference reuses it.
+    placed_builtins: HashSet<String>,
     /// The `transform NAME:` block being collected: header indent, header
     /// line number, name, and the property lines mapped so far.
     transform_block: Option<(usize, usize, String, Vec<String>)>,

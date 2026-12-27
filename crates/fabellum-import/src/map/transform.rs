@@ -17,14 +17,38 @@ use super::Mapper;
 /// The transform properties Fabellum Script v0.1 supports (spec §4.3b).
 const SUPPORTED_PROPS: [&str; 5] = ["xalign", "yalign", "zoom", "rotate", "alpha"];
 
+/// Ren'Py's built-in placements (`game/common/placements.rpy`): the eight
+/// static positions, as (name, xalign, yalign) pairs. Fabellum's `xalign`
+/// and `yalign` follow Ren'Py semantics (spec §4.3b), so each placement has
+/// an exact equivalent as a static `transform` block; [`Mapper::place_builtin`]
+/// hoists one the first time a statement references the name.
+const BUILTIN_PLACEMENTS: [(&str, f64, f64); 8] = [
+    ("left", 0.0, 0.5),
+    ("right", 1.0, 0.5),
+    ("center", 0.5, 0.5),
+    ("truecenter", 0.5, 0.5),
+    ("topleft", 0.0, 0.0),
+    ("topright", 1.0, 0.0),
+    ("bottomleft", 0.0, 1.0),
+    ("bottomright", 1.0, 1.0),
+];
+
+/// True when `name` is one of Ren'Py's eight built-in placements.
+pub(super) fn is_builtin_placement(name: &str) -> bool {
+    BUILTIN_PLACEMENTS
+        .iter()
+        .any(|(placed, _, _)| *placed == name)
+}
+
 /// Names of the `transform` blocks that emit at least one property.
 ///
-/// `show ... at NAME` maps only names from this set: Ren'Py's built-in
-/// placements (`left`, `truecenter`, …) have no Fabellum equivalent, and a
-/// block whose properties are all unsupported is skipped, so referencing it
-/// would leave a dangling name. The scan mirrors [`Mapper::line`]: config
-/// bodies that Mapper skips (python, screen, style, `init python`) are not
-/// scanned either, while plain `init` bodies are.
+/// `show ... at NAME` maps only names from this set: a block whose properties
+/// are all unsupported is skipped, so referencing it would leave a dangling
+/// name. (Ren'Py's built-in placements are not in this set — they are not
+/// project blocks; [`Mapper::place_builtin`] covers them at reference time.)
+/// The scan mirrors [`Mapper::line`]: config bodies that Mapper skips
+/// (python, screen, style, `init python`) are not scanned either, while
+/// plain `init` bodies are.
 pub(super) fn emitted_transform_names(lines: &[Line]) -> HashSet<String> {
     let mut names = HashSet::new();
     let mut skip_from: Option<usize> = None;
@@ -101,6 +125,25 @@ fn is_supported_prop(keyword: &str, tail: &str) -> bool {
 }
 
 impl Mapper {
+    /// Hoists a built-in placement the first time a statement references it:
+    /// later references reuse the definition. A name that is not a built-in
+    /// placement does nothing — a project-defined transform of the same name
+    /// never reaches this method, because its own block already emits.
+    pub(super) fn place_builtin(&mut self, name: &str) {
+        let Some((_, xalign, yalign)) = BUILTIN_PLACEMENTS
+            .iter()
+            .find(|(placed, _, _)| *placed == name)
+        else {
+            return;
+        };
+        if !self.placed_builtins.insert(name.to_string()) {
+            return;
+        }
+        self.transforms.push(format!("transform {name}:"));
+        self.transforms.push(format!("    xalign {xalign}"));
+        self.transforms.push(format!("    yalign {yalign}"));
+    }
+
     /// `transform NAME:` — a reusable placement (spec §4.3b). Property lines
     /// are collected into a buffer; the block is hoisted with the image
     /// definitions when at least one property maps. Malformed headers and

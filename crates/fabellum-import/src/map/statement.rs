@@ -7,6 +7,7 @@
 use crate::scan::Line;
 use crate::text::{delim_balance, is_definition_name, is_label_name, take_transition};
 
+use super::transform::is_builtin_placement;
 use super::{Mapper, POSITION_WORDS};
 
 /// Lowercases Ren'Py's capitalized `None` instant-switch transition to
@@ -83,6 +84,15 @@ impl Mapper {
             match rest[index] {
                 "at" => {
                     at = rest.get(index + 1).copied();
+                    // A built-in placement (`scene bg at left`) resolves
+                    // like on `show`: hoist its static definition. A
+                    // project-defined transform is already hoisted by its
+                    // own block, so it must not be replaced here.
+                    if let Some(word) = at
+                        && !self.emitted_transforms.contains(word)
+                    {
+                        self.place_builtin(word);
+                    }
                     index += 2;
                 }
                 "with" => {
@@ -198,12 +208,17 @@ impl Mapper {
         let mut dropped: Vec<&str> = head.iter().copied().skip(1).collect();
         let mut transform = None;
         if let Some(index) = at {
-            // Only user-defined transforms map: Ren'Py's built-in placements
-            // (`left`, `truecenter`, …) and placement expressions (`Move(1,
-            // 2)`) have no Fabellum equivalent, and a block whose properties
-            // were all skipped must not be referenced.
+            // A user-defined transform maps when its block emitted at least
+            // one property; Ren'Py's built-in placements (`left`,
+            // `truecenter`, …) map by hoisting their static equivalent.
+            // Placement expressions (`Move(1, 2)`) have no equivalent, and a
+            // block whose properties were all skipped must not be referenced.
             match after_at {
                 [only] if is_definition_name(only) && self.emitted_transforms.contains(*only) => {
+                    transform = Some(only);
+                }
+                [only] if is_definition_name(only) && is_builtin_placement(only) => {
+                    self.place_builtin(only);
                     transform = Some(only);
                 }
                 _ => dropped.extend_from_slice(&rest[index..]),

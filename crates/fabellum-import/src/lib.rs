@@ -683,10 +683,75 @@ label start:
     }
 
     #[test]
-    fn renpy_builtin_transforms_are_dropped_with_a_warning() {
+    fn renpy_builtin_placements_are_hoisted_as_transforms() {
         let result = imported("label start:\n    show mei at left\n    show mei at Move(1, 2)\n");
-        assert_eq!(result.script, "label start:\n    show mei\n    show mei\n");
-        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
+        assert_eq!(
+            result.script,
+            "transform left:\n    xalign 0\n    yalign 0.5\n\
+             label start:\n    show mei at left\n    show mei\n"
+        );
+        // A placement expression still has no equivalent: only `Move(1, 2)`
+        // is dropped.
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_builtin_placement_is_hoisted_once() {
+        let result = imported(
+            "label start:\n    show mei at left\n    show mei happy at left\n    show mei at right\n",
+        );
+        assert_eq!(
+            result.script,
+            "transform left:\n    xalign 0\n    yalign 0.5\n\
+             transform right:\n    xalign 1\n    yalign 0.5\n\
+             label start:\n    show mei at left\n    show mei happy at left\n    show mei at right\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_user_transform_with_a_builtin_name_wins() {
+        let result =
+            imported("transform left:\n    xalign 0.25\nlabel start:\n    show mei at left\n");
+        assert_eq!(
+            result.script,
+            "transform left:\n    xalign 0.25\nlabel start:\n    show mei at left\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn every_builtin_placement_maps_to_its_renpy_position() {
+        let result = imported(
+            "label start:\n    show a at topleft\n    show b at topright\n\
+             show c at bottomleft\n    show d at bottomright\n\
+             show e at center\n    show f at truecenter\n    show g at right\n",
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        assert_eq!(
+            result.script,
+            "transform topleft:\n    xalign 0\n    yalign 0\n\
+             transform topright:\n    xalign 1\n    yalign 0\n\
+             transform bottomleft:\n    xalign 0\n    yalign 1\n\
+             transform bottomright:\n    xalign 1\n    yalign 1\n\
+             transform center:\n    xalign 0.5\n    yalign 0.5\n\
+             transform truecenter:\n    xalign 0.5\n    yalign 0.5\n\
+             transform right:\n    xalign 1\n    yalign 0.5\n\
+             label start:\n    show a at topleft\n    show b at topright\n\
+             show c at bottomleft\n    show d at bottomright\n\
+             show e at center\n    show f at truecenter\n    show g at right\n"
+        );
+    }
+
+    #[test]
+    fn a_builtin_placement_on_scene_is_hoisted() {
+        let result = imported("label start:\n    scene street at left with dissolve\n");
+        assert_eq!(
+            result.script,
+            "transform left:\n    xalign 0\n    yalign 0.5\n\
+             label start:\n    scene street at left with dissolve\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]
