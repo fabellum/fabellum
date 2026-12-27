@@ -376,6 +376,19 @@ label start:
     }
 
     #[test]
+    fn markup_tags_pass_verbatim_into_strings() {
+        // Ren'Py markup (`{b}`, `{color=…}`, …) has no Fabellum Script
+        // equivalent yet — rendering it is a separate engine feature — so
+        // the tags pass through into the fbl string verbatim.
+        let result = imported("label start:\n    narrator \"Hi {b}there{/b}.\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    narrator \"Hi {b}there{/b}.\"\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn project_config_is_skipped_with_warnings() {
         let source = "\
 define e = Character(\"Eileen\")
