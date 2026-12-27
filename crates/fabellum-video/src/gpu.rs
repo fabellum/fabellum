@@ -74,7 +74,8 @@ pub struct Gpu {
     quit_request: bool,
     journal: Vec<JournalEntry>,
     smoke_load: Option<String>,
-    smoke_save: Option<String>,
+    /// A save requested on the first drawn frame (`FBL_SMOKE_SAVE` or
+    /// `FBL_SMOKE_SAVE_AT`).
     smoke_save_at: Option<String>,
     smoke_rollback: Option<usize>,
     smoke_quit: Option<String>,
@@ -128,12 +129,18 @@ impl Gpu {
             smoke_load: std::env::var("FBL_SMOKE_LOAD")
                 .ok()
                 .filter(|slot| !slot.is_empty()),
-            smoke_save: std::env::var("FBL_SMOKE_SAVE")
+            // `FBL_SMOKE_SAVE` and `FBL_SMOKE_SAVE_AT` both request a save
+            // once the first frame has been drawn and its textures polled —
+            // firing earlier would capture a scene whose backdrop has not
+            // loaded yet (a black or half-drawn thumbnail).
+            smoke_save_at: std::env::var("FBL_SMOKE_SAVE")
                 .ok()
-                .filter(|slot| !slot.is_empty()),
-            smoke_save_at: std::env::var("FBL_SMOKE_SAVE_AT")
-                .ok()
-                .filter(|slot| !slot.is_empty()),
+                .filter(|slot| !slot.is_empty())
+                .or_else(|| {
+                    std::env::var("FBL_SMOKE_SAVE_AT")
+                        .ok()
+                        .filter(|s| !s.is_empty())
+                }),
             smoke_rollback: std::env::var("FBL_SMOKE_ROLLBACK")
                 .ok()
                 .and_then(|value| value.parse().ok()),

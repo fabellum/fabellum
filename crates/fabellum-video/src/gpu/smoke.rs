@@ -15,16 +15,14 @@ use super::Gpu;
 const SMOKE_PHASE_FRAMES: u64 = 10;
 
 impl Gpu {
-    /// The scripted smoke takeover (`FBL_SMOKE_LOAD`, `FBL_SMOKE_SAVE`, or
-    /// `FBL_SMOKE_ROLLBACK`); returns `true` when the wait ended through it.
+    /// The scripted smoke takeover (`FBL_SMOKE_LOAD` or `FBL_SMOKE_ROLLBACK`);
+    /// returns `true` when the wait ended through it. Saves are requested on
+    /// the first drawn frame by the wait loop instead (`FBL_SMOKE_SAVE`,
+    /// `FBL_SMOKE_SAVE_AT`), so the capture sees a fully loaded scene.
     pub(super) async fn smoke_takeover(&mut self) -> bool {
         if let Some(slot) = self.smoke_load.take() {
             self.smoke_overlay_cycle().await;
             self.load_request = Some(slot);
-            return true;
-        }
-        if let Some(slot) = self.smoke_save.take() {
-            self.save_request = Some(slot);
             return true;
         }
         if let Some(target) = self.smoke_rollback.take() {

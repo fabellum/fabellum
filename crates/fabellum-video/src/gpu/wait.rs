@@ -112,24 +112,13 @@ impl Gpu {
             self.preload_overlay_thumbnails();
             self.frames += 1;
             self.exit_if_quitting();
-            if self.autoclose {
-                if self.frames.is_multiple_of(20) {
-                    self.frames = 0;
-                    return;
-                }
-                if self.frames > SMOKE_FRAME_CAP {
-                    std::process::exit(1);
-                }
-                continue;
-            }
-            // Smoke injection (`FBL_SMOKE_QUIT`): main-menu mode only — the
-            // hook proves the whole `main_menu on` → renderer → wait chain.
-            if self.frames == 1 && self.main_menu && self.smoke_quit.take().is_some() {
-                self.quit_request = true;
-            }
-            // Smoke injection (`FBL_SMOKE_SAVE_AT`): request a save mid-way
-            // through a dialogue wait — the bug-#1 scenario where the player
-            // saves without advancing the story.
+            // Smoke injection (`FBL_SMOKE_SAVE`, `FBL_SMOKE_SAVE_AT`):
+            // request a save once the first frame has been drawn and its
+            // textures polled — the bug-#1 scenario where the player saves
+            // without advancing the story, and the thumbnail must show the
+            // loaded scene, not an empty framebuffer. These checks run before
+            // the autoclose branch so smoke saves fire even under
+            // `FBL_AUTOCLOSE=1`, which the e2e tests set.
             if self.frames == 1
                 && let Some(slot) = self.smoke_save_at.take()
             {
@@ -141,6 +130,21 @@ impl Gpu {
             if self.save_request.is_some() {
                 self.frames = 0;
                 return;
+            }
+            // Smoke injection (`FBL_SMOKE_QUIT`): main-menu mode only — the
+            // hook proves the whole `main_menu on` → renderer → wait chain.
+            if self.frames == 1 && self.main_menu && self.smoke_quit.take().is_some() {
+                self.quit_request = true;
+            }
+            if self.autoclose {
+                if self.frames.is_multiple_of(20) {
+                    self.frames = 0;
+                    return;
+                }
+                if self.frames > SMOKE_FRAME_CAP {
+                    std::process::exit(1);
+                }
+                continue;
             }
             if self.overlay.is_some() {
                 if self.step_overlay() {

@@ -36,9 +36,10 @@
 //! jumps to the checkpoint the slot holds.
 //!
 //! Setting `FBL_SMOKE_SAVE` to a slot name makes the first dialogue wait
-//! request that slot instead: the generated overlay check writes the
-//! checkpoint — with its timestamp and screenshot thumbnail — so tests can
-//! assert a real save lands on disk.
+//! request that slot once its first frame has been drawn and its textures
+//! polled: the generated overlay check writes the checkpoint — with its
+//! timestamp and screenshot thumbnail — so tests can assert a real save
+//! lands on disk and the thumbnail shows the loaded scene.
 
 mod assets;
 mod audio;
