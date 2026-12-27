@@ -5,7 +5,7 @@
 //! and transitions (spec §4.3, §6).
 
 use crate::scan::Line;
-use crate::text::{delim_balance, is_definition_name, take_transition};
+use crate::text::{delim_balance, is_definition_name, normalize_display_name, take_transition};
 
 use super::transform::is_builtin_placement;
 use super::{Mapper, POSITION_WORDS};
@@ -33,11 +33,19 @@ impl Mapper {
             } else {
                 first
             };
-            let Some(image) = image.map(|word| word.trim_end_matches(':')) else {
+            let Some(word) = image.map(|word| word.trim_end_matches(':')) else {
                 self.error(line, "`scene` needs an image");
                 return;
             };
-            self.scene_block = Some((line.number, line.indent, image.to_string(), Vec::new()));
+            let Some(image) = normalize_display_name(word) else {
+                self.warn(
+                    line,
+                    "`scene` block skipped; the image name must be plain identifier words",
+                );
+                self.skip_from = Some(line.indent);
+                return;
+            };
+            self.scene_block = Some((line.number, line.indent, image, Vec::new()));
             return;
         }
         let mut words = tail.split_whitespace();
@@ -47,8 +55,15 @@ impl Mapper {
         } else {
             first
         };
-        let Some(image) = image else {
+        let Some(word) = image else {
             self.error(line, "`scene` needs an image");
+            return;
+        };
+        let Some(image) = normalize_display_name(word) else {
+            self.warn(
+                line,
+                "`scene` skipped; the image name must be plain identifier words",
+            );
             return;
         };
         let rest: Vec<&str> = words.collect();
@@ -148,6 +163,13 @@ impl Mapper {
             }
             return;
         }
+        let Some(character) = normalize_display_name(character) else {
+            self.warn(
+                line,
+                "`show` skipped; the sprite name must be plain identifier words",
+            );
+            return;
+        };
         let mut rest: Vec<&str> = words.collect();
         // The `with` clause is kept: Fabellum Script carries transitions on
         // `show` and `hide` as well (spec §4.3). A parameterized transition
@@ -190,40 +212,9 @@ impl Mapper {
             );
         }
         let mut dropped: Vec<&str> = head.iter().copied().skip(1).collect();
-        let mut transform = None;
-        if let Some(index) = at {
-            // A placement is a name or a parameterized call
-            // (`Fullpan(15.0)`); the call is captured whole as one opaque
-            // string, like a parameterized transition (spec §6).
-            let after = rest[index + 1..].join(" ");
-            let mut extra_from = index;
-            match take_transition(&after) {
-                // A parameterized call has no static equivalent: it passes
-                // through as one opaque string and the runtime shows the
-                // sprite at the default placement.
-                Some(captured) if captured.contains('(') => {
-                    transform = Some(captured.to_string());
-                    extra_from = index + 1 + captured.split_whitespace().count();
-                }
-                // A user-defined transform maps when its block emitted at
-                // least one property; Ren'Py's built-in placements (`left`,
-                // `truecenter`, …) map by hoisting their static equivalent.
-                Some(captured) if self.emitted_transforms.contains(captured) => {
-                    transform = Some(captured.to_string());
-                    extra_from = index + 2;
-                }
-                Some(captured) if is_builtin_placement(captured) => {
-                    self.place_builtin(captured);
-                    transform = Some(captured.to_string());
-                    extra_from = index + 2;
-                }
-                // A dynamic placement (`foo[1]`) or the name of a skipped
-                // block has no equivalent — the compiler rejects a dangling
-                // bare name — so the whole clause is a dropped extra.
-                _ => {}
-            }
-            dropped.extend_from_slice(&rest[extra_from..]);
-        }
+        let (transform, extra_from) =
+            at.map_or((None, rest.len()), |index| self.placement(&rest, index));
+        dropped.extend_from_slice(&rest[extra_from..]);
         if !dropped.is_empty() {
             self.warn(line, "extra `show` details dropped");
         }
@@ -236,6 +227,42 @@ impl Mapper {
             &format!("show {character}{expr}{placed}{with_clause}"),
             has_with,
         );
+    }
+
+    /// Resolves the `at` clause starting at `index` in `rest` into a
+    /// placement and the index where dropped extras resume.
+    ///
+    /// A placement is a name or a parameterized call (`Fullpan(15.0)`); the
+    /// call is captured whole as one opaque string, like a parameterized
+    /// transition (spec §6). A user-defined transform maps when its block
+    /// emitted at least one property; Ren'Py's built-in placements (`left`,
+    /// `truecenter`, …) map by hoisting their static equivalent. A dynamic
+    /// placement (`foo[1]`) or the name of a skipped block has no
+    /// equivalent — the compiler rejects a dangling bare name — so the
+    /// whole clause becomes a dropped extra.
+    fn placement(&mut self, rest: &[&str], index: usize) -> (Option<String>, usize) {
+        let after = rest[index + 1..].join(" ");
+        let mut extra_from = index;
+        let transform = match take_transition(&after) {
+            // A parameterized call has no static equivalent: it passes
+            // through as one opaque string and the runtime shows the
+            // sprite at the default placement.
+            Some(captured) if captured.contains('(') => {
+                extra_from = index + 1 + captured.split_whitespace().count();
+                Some(captured.to_string())
+            }
+            Some(captured) if self.emitted_transforms.contains(captured) => {
+                extra_from = index + 2;
+                Some(captured.to_string())
+            }
+            Some(captured) if is_builtin_placement(captured) => {
+                self.place_builtin(captured);
+                extra_from = index + 2;
+                Some(captured.to_string())
+            }
+            _ => None,
+        };
+        (transform, extra_from)
     }
 
     pub(super) fn hide(&mut self, line: &Line, tail: &str) {
@@ -251,6 +278,13 @@ impl Mapper {
             );
             return;
         }
+        let Some(character) = normalize_display_name(character) else {
+            self.warn(
+                line,
+                "`hide` skipped; the sprite name must be plain identifier words",
+            );
+            return;
+        };
         let mut extras: Vec<&str> = words.collect();
         // The `with` clause is kept: Fabellum Script carries transitions on
         // `show` and `hide` as well (spec §4.3). A parameterized transition

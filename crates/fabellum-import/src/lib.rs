@@ -1288,6 +1288,33 @@ label start:
     }
 
     #[test]
+    fn hyphenated_display_names_become_underscore_identifiers() {
+        // DDLC's ch30 uses glitch-style image tags with hyphens
+        // (`splash-glitch2`). Hyphens are not identifier characters in
+        // Fabellum, so the definition and every reference map to the
+        // underscore name, keeping the lookup keys matching.
+        let source = "\
+image splash-glitch2 = \"art/splash.png\"
+label start:
+    scene splash-glitch2
+    show splash-glitch2 with Dissolve(0.5)
+    hide splash-glitch2
+";
+        let result = imported(source);
+        assert_eq!(
+            result.script,
+            "\
+image splash_glitch2 = \"art/splash.png\"
+label start:
+    scene splash_glitch2
+    show splash_glitch2 with Dissolve(0.5)
+    hide splash_glitch2
+"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn image_inside_an_init_block_is_mapped() {
         let source = "\
 init:

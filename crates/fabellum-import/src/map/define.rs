@@ -6,8 +6,8 @@
 
 use crate::scan::Line;
 use crate::text::{
-    AssignOp, delim_balance, find_string_span, is_character_call, is_definition_name,
-    map_expression, map_literal_value, simple_assign, split_assign, split_image_assign,
+    AssignOp, delim_balance, find_string_span, is_character_call, map_expression,
+    map_literal_value, normalize_display_name, simple_assign, split_assign, split_image_assign,
     strip_priority, strip_translation_wrapper,
 };
 
@@ -148,16 +148,25 @@ impl Mapper {
         {
             words.remove(0);
         }
-        // Every word must be a plain identifier: Fabellum's lexer cannot lex a
-        // word that starts with a digit (`4p`), so such a name is skipped
-        // rather than emitted as output that would not compile.
-        if words.is_empty() || !words.iter().all(|word| is_definition_name(word)) {
+        // Every word must map to a plain identifier: Fabellum's lexer cannot
+        // lex a word that starts with a digit (`4p`), so such a name is
+        // skipped rather than emitted as output that would not compile.
+        // Hyphens (`splash-glitch2`) map to underscores.
+        let words: Option<Vec<String>> = if words.is_empty() {
+            None
+        } else {
+            words
+                .iter()
+                .map(|word| normalize_display_name(word))
+                .collect()
+        };
+        let Some(words) = words else {
             self.warn(
                 line,
                 "`image` skipped; the name must be plain identifier words",
             );
             return;
-        }
+        };
         if !value.starts_with(['"', '\'']) {
             self.warn(
                 line,

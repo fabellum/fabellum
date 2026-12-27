@@ -724,6 +724,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `default x = 0`       | `let x = 0`                | top-level initialization (§4.9)       |
 | `define MAX = 3`      | `let MAX = 3`              | `Character(...)` definitions are skipped — character names are implicit |
 | `image bg x = "..."`  | `image x = "..."`          | `bg`/`cg` stripped; definitions hoisted to the top (§4.3a) |
+| `image splash-glitch2 = "..."` | `image splash_glitch2 = "..."` | hyphens are not identifier characters (§2.3); declarations and every reference map `-` to `_`, so lookup keys keep matching |
 | `transform x:` block  | `transform x:`             | static properties only (xalign, yalign, zoom, rotate, alpha); hoisted (§4.3b) |
 | `style x:` block      | — (skipped)                | Ren'Py style classes don't map to Fabellum's positional `style` (§4.3c) |
 | `show mei at x`       | `show mei at x`            | user-defined transforms map; built-in placements hoist a static block; parameterized calls (`Move(1, 2)`) pass through as opaque strings (§4.3b, §6) |

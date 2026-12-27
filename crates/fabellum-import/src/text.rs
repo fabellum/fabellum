@@ -58,6 +58,18 @@ pub(super) fn is_definition_name(name: &str) -> bool {
     is_ident_start(name) && is_label_name(name)
 }
 
+/// Maps a Ren'Py display name to a Fabellum identifier word. Hyphenated
+/// tags (`splash-glitch2`) are common in glitch-style images, but a
+/// Fabellum identifier cannot contain a hyphen, so each `-` becomes `_`;
+/// the definition and every reference go through the same mapping, so
+/// the lookup keys keep matching. Returns `None` when the result is not
+/// a plain identifier (a digit-leading tag, an expression such as
+/// `Move(1, 2)`).
+pub(super) fn normalize_display_name(word: &str) -> Option<String> {
+    let normalized = word.replace('-', "_");
+    is_definition_name(&normalized).then_some(normalized)
+}
+
 /// Splits `text` (everything after `image`) at the first `=` outside string
 /// literals, returning the trimmed name and value parts. Backslash escapes
 /// inside strings are skipped. Returns `None` when there is no unquoted `=`.
@@ -158,8 +170,9 @@ fn is_transition_char(byte: u8) -> bool {
 ///
 /// Returns `None` when `text` does not start with an identifier, when the
 /// argument list never closes, or when it contains something Fabellum
-/// cannot lex (a subscript, a comparison, …); the caller then reports the
-/// clause instead of emitting output Fabellum would reject. Quotes are
+/// cannot lex (a subscript, a comparison, a member-access dot, …); the
+/// caller then reports the clause instead of emitting output Fabellum
+/// would reject. Quotes are
 /// tracked, so a parenthesis inside a string literal does not end the list.
 pub(super) fn take_transition(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
@@ -203,6 +216,11 @@ pub(super) fn take_transition(text: &str) -> Option<&str> {
             if depth == 0 {
                 return Some(&text[..=end]);
             }
+        } else if byte == b'.' && !bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+            // A dot is part of a transition only inside a number (`3.5`,
+            // `.5`); member access (`datetime.datetime.now()`) is not
+            // lexable in Fabellum.
+            return None;
         } else if !is_transition_char(byte) {
             return None;
         }
@@ -457,6 +475,22 @@ mod tests {
         assert_eq!(take_transition("1abc"), None);
         assert_eq!(take_transition(""), None);
         assert_eq!(take_transition("\"dissolve\""), None);
+    }
+
+    #[test]
+    fn a_dot_is_a_transition_only_as_part_of_a_number() {
+        // DDLC's splash.rpy computes a duration at runtime; the member-access
+        // dot (`datetime.datetime`) is not lexable in Fabellum, so the clause
+        // is rejected instead of emitted as output that would not compile.
+        assert_eq!(
+            take_transition(
+                "Dissolve(max(0, 3.5 - (datetime.datetime.now() - starttime).total_seconds()), alpha=True)"
+            ),
+            None
+        );
+        // Float dots still pass: between digits, and leading (`.5`).
+        assert_eq!(take_transition("Dissolve(3.5)"), Some("Dissolve(3.5)"));
+        assert_eq!(take_transition("Dissolve(.5)"), Some("Dissolve(.5)"));
     }
 
     #[test]
