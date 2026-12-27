@@ -15,18 +15,35 @@ use super::Mapper;
 
 impl Mapper {
     /// `default x = expr` and `define NAME = expr` introduce game-wide
-    /// variables — the counterpart is a top-level `let` (spec §8). A Ren'Py
-    /// init priority (`define -2 …`) is dropped: Fabellum Script has no init
-    /// priorities. Ren'Py translation wrappers (`_(…)`, `_p(…)`) around the
-    /// value are dropped with a warning: Fabellum Script has no translation
-    /// wrapper. A `define` of a `Character(...)` is a character definition;
-    /// character names are implicit in Fabellum, so it is skipped with a
-    /// warning. Only literal values map — a list, dict, call, `None`, or
-    /// variable reference is skipped with a warning rather than emitted
-    /// verbatim, because Fabellum Script has no such `let` value. A value
-    /// that spans several lines (a dict/list comprehension, …) is skipped
-    /// whole: multi-line expressions are not in Fabellum Script.
+    /// variables — the counterpart is a top-level `let` (spec §8).
     pub(super) fn default_define(&mut self, line: &Line, keyword: &str, tail: &str) {
+        if let Some(text) = self.mapped_define(line, keyword, tail) {
+            self.emit(line, &text);
+        }
+    }
+
+    /// `define`/`default` inside an `init` block: the definition maps like a
+    /// top-level one, but is hoisted to the top of the output — Fabellum has
+    /// no init phase, and a top-level `let` runs once at startup (spec §4.9).
+    pub(super) fn init_define(&mut self, line: &Line, keyword: &str, tail: &str) {
+        if let Some(text) = self.mapped_define(line, keyword, tail) {
+            self.init_defines.push(text);
+        }
+    }
+
+    /// Maps `define`/`default` to a top-level `let` line; `None` when the
+    /// form does not map (each failure warns here). A Ren'Py init priority
+    /// (`define -2 …`) is dropped: Fabellum Script has no init priorities.
+    /// Ren'Py translation wrappers (`_(…)`, `_p(…)`) around the value are
+    /// dropped with a warning: Fabellum Script has no translation wrapper. A
+    /// `define` of a `Character(...)` is a character definition; character
+    /// names are implicit in Fabellum, so it is skipped with a warning. Only
+    /// literal values map — a list, dict, call, `None`, or variable reference
+    /// is skipped with a warning rather than emitted verbatim, because
+    /// Fabellum Script has no such `let` value. A value that spans several
+    /// lines (a dict/list comprehension, …) is skipped whole: multi-line
+    /// expressions are not in Fabellum Script.
+    fn mapped_define(&mut self, line: &Line, keyword: &str, tail: &str) -> Option<String> {
         let balance = delim_balance(&line.text);
         if balance > 0 {
             self.warn(
@@ -34,14 +51,14 @@ impl Mapper {
                 &format!("`{keyword}` skipped; multi-line expressions are not in Fabellum Script"),
             );
             self.skip_delims = Some(balance);
-            return;
+            return None;
         }
         let Some((name, rhs)) = simple_assign(strip_priority(tail)) else {
             self.warn(
                 line,
                 &format!("`{keyword}` skipped; only simple `name = value` forms map to `let`"),
             );
-            return;
+            return None;
         };
         let (rhs, wrapped) = strip_translation_wrapper(&rhs);
         if wrapped {
@@ -55,7 +72,7 @@ impl Mapper {
                 line,
                 "`define` of a Character skipped; character names are implicit in Fabellum Script",
             );
-            return;
+            return None;
         }
         let Some(value) = map_literal_value(&rhs) else {
             self.warn(
@@ -64,10 +81,10 @@ impl Mapper {
                     "`{keyword}` skipped; only literal values (numbers, strings, true/false) map to `let`"
                 ),
             );
-            return;
+            return None;
         };
         self.declared.insert(name.clone());
-        self.emit(line, &format!("let {name} = {value}"));
+        Some(format!("let {name} = {value}"))
     }
 
     /// `image NAME [words...] = "path"` — an image definition. The `bg`/`cg`

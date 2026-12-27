@@ -49,8 +49,18 @@ pub(super) fn map(lines: &[Line]) -> (Vec<String>, Vec<Diagnostic>, Vec<Diagnost
     let mut out = mapper.defines;
     out.extend(mapper.transforms);
     out.extend(tables);
+    out.extend(mapper.init_defines);
     out.extend(mapper.out);
     (out, mapper.warnings, mapper.errors)
+}
+
+/// The keyword an `init` line wraps, if any: `init -501 screen …` →
+/// `screen`, `init python:` → `python`, `init offset = N` → `offset`.
+/// Priorities (`-1`, `499`) are not keywords.
+fn init_sub_keyword(tail: &str) -> Option<&str> {
+    tail.split_whitespace()
+        .map(|word| word.trim_end_matches([':', '=']))
+        .find(|word| !word.is_empty() && !word.chars().all(|c| c.is_ascii_digit() || c == '-'))
 }
 
 #[derive(Default)]
@@ -68,6 +78,10 @@ struct Mapper {
     declared: HashSet<String>,
     /// Mapped `image` definitions, hoisted to the top of the output.
     defines: Vec<String>,
+    /// `let` lines from `define`/`default` inside `init` blocks, hoisted to
+    /// the top like `defines`: Fabellum has no init phase, and a top-level
+    /// `let` runs once at startup (spec §4.9).
+    init_defines: Vec<String>,
     /// Names of the `transform` blocks that emit at least one property;
     /// `show ... at NAME` maps only names from this set.
     emitted_transforms: HashSet<String>,
@@ -126,6 +140,7 @@ impl Mapper {
                 match keyword {
                     "image" => self.image(line, tail),
                     "transform" => self.transform(line, tail),
+                    "define" | "default" => self.init_define(line, keyword, tail),
                     _ => {}
                 }
             }
@@ -156,9 +171,10 @@ impl Mapper {
             "transform" => self.transform(line, tail),
             "translate" => self.translate(line, tail),
             "language" => self.language(line, tail),
-            "style" | "screen" | "python" | "init" => {
-                self.skip_config(line, keyword, tail);
+            "style" | "screen" | "python" => {
+                self.skip_config(line, keyword);
             }
+            "init" => self.init(line, tail),
             "for" | "try" | "except" | "finally" => {
                 self.skip_python(line, keyword);
             }
@@ -237,34 +253,43 @@ impl Mapper {
         }
     }
 
-    fn skip_config(&mut self, line: &Line, keyword: &str, tail: &str) {
+    fn skip_config(&mut self, line: &Line, keyword: &str) {
         let message: String = match keyword {
             "style" => {
                 "`style` skipped; Ren'Py style classes don't map to Fabellum Script styles".into()
             }
             "screen" => "`screen` skipped; presentation is not in Fabellum Script yet".into(),
-            "python" => "`python` skipped; arbitrary code is not in Fabellum Script".into(),
-            _ => {
-                let sub = tail
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .trim_end_matches(':');
-                if sub == "python" {
-                    "`python` block skipped; arbitrary code is not in Fabellum Script".into()
-                } else {
-                    "`init` block skipped; not in Fabellum Script yet".into()
-                }
-            }
+            _ => "`python` skipped; arbitrary code is not in Fabellum Script".into(),
         };
         self.warn(line, &message);
         if line.text.ends_with(':') {
             self.skip_from = Some(line.indent);
-            self.skip_init = keyword == "init"
-                && tail
-                    .split_whitespace()
-                    .next()
-                    .is_none_or(|sub| sub != "python");
+        }
+    }
+
+    /// `init [priority] [keyword]:` — a Ren'Py init-phase block. The phase
+    /// itself is not in Fabellum Script, so the header always warns; a plain
+    /// block's `image`/`transform`/`define`/`default` lines still map (the
+    /// definitions are hoisted to the top, spec §4.9), while a `python`,
+    /// `screen`, or `style` body holds no Fabellum definitions. `init
+    /// offset = N` only shifts Ren'Py priorities and is skipped quietly.
+    fn init(&mut self, line: &Line, tail: &str) {
+        let sub = init_sub_keyword(tail);
+        if sub == Some("offset") {
+            return;
+        }
+        let message = match sub {
+            Some("python") => "`python` block skipped; arbitrary code is not in Fabellum Script",
+            Some("screen") => "`screen` skipped; presentation is not in Fabellum Script yet",
+            Some("style") => {
+                "`style` skipped; Ren'Py style classes don't map to Fabellum Script styles"
+            }
+            _ => "`init` block skipped; not in Fabellum Script yet",
+        };
+        self.warn(line, message);
+        if line.text.ends_with(':') {
+            self.skip_from = Some(line.indent);
+            self.skip_init = !matches!(sub, Some("python" | "screen" | "style"));
         }
     }
 

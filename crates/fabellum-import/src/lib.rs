@@ -639,6 +639,81 @@ label start:
     }
 
     #[test]
+    fn a_define_inside_init_is_hoisted_to_the_top() {
+        let result = imported(
+            "init:\n    define trust = 0\nlabel start:\n    $ trust += 1\n    narrator \"x\"\n",
+        );
+        // The definition maps like a top-level one and is hoisted: Fabellum
+        // has no init phase, and a top-level `let` runs once at startup.
+        assert_eq!(
+            result.script,
+            "let trust = 0\nlabel start:\n    trust = trust + 1\n    narrator \"x\"\n"
+        );
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(
+            result.warnings[0].message.contains("init"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_default_inside_init_is_hoisted_to_the_top() {
+        let result =
+            imported("init -1:\n    default quick = True\nlabel start:\n    narrator \"x\"\n");
+        assert_eq!(
+            result.script,
+            "let quick = true\nlabel start:\n    narrator \"x\"\n"
+        );
+    }
+
+    #[test]
+    fn a_define_inside_init_after_a_label_is_still_hoisted() {
+        let result = imported("label start:\n    narrator \"x\"\ninit:\n    define a = 1\n");
+        assert_eq!(
+            result.script,
+            "let a = 1\nlabel start:\n    narrator \"x\"\n"
+        );
+    }
+
+    #[test]
+    fn an_init_screen_block_reports_as_screen() {
+        let result = imported(
+            "init -501 screen menu():\n    add \"bg.png\"\nlabel start:\n    narrator \"x\"\n",
+        );
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("screen")),
+            "{:?}",
+            result.warnings
+        );
+        assert!(
+            !result.warnings.iter().any(|w| w.message.contains("init")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn an_init_style_block_reports_as_style() {
+        let result =
+            imported("init -1 style foo:\n    xalign 0.5\nlabel start:\n    narrator \"x\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("style")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn an_init_offset_is_skipped_quietly() {
+        let result = imported("init offset = 10\nlabel start:\n    narrator \"x\"\n");
+        assert_eq!(result.script, "label start:\n    narrator \"x\"\n");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
     fn image_with_a_non_string_value_is_skipped() {
         let source = "image bg menu = Composite((200, 200), im.FactorScale(\"btn.png\", 0.5))\n\
 label start:\n    narrator \"x\"\n";
