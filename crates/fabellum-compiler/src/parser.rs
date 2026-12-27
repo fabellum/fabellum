@@ -9,6 +9,7 @@ mod expr;
 use crate::ast::{AssignOp, Expr, Program, Statement, Type};
 use crate::lexer::Token;
 use std::fmt;
+use std::fmt::Write as _;
 
 /// A syntax error found while parsing.
 #[derive(Debug, Clone, PartialEq)]
@@ -235,11 +236,67 @@ impl Parser<'_> {
             if self.bump() == Some(&Token::At) {
                 at = Some(self.expect_ident()?);
             } else {
-                with = Some(self.expect_ident()?);
+                with = Some(self.parse_transition()?);
             }
         }
         self.end_statement()?;
         Ok(Statement::Scene { image, at, with })
+    }
+
+    /// Parses a transition clause: a name with an optional balanced
+    /// parenthesized argument list, kept as one opaque string
+    /// (`Dissolve(0.1)`). The renderer resolves the name; parameterized
+    /// transitions from Ren'Py games pass through unchanged.
+    fn parse_transition(&mut self) -> Result<String, ParseError> {
+        let mut name = self.expect_ident()?;
+        if self.peek() != Some(&Token::LParen) {
+            return Ok(name);
+        }
+        self.bump();
+        let mut args = String::from("(");
+        let mut depth = 1usize;
+        while depth > 0 {
+            match self
+                .bump()
+                .ok_or_else(|| Self::error("unterminated transition arguments"))?
+            {
+                Token::LParen => {
+                    depth += 1;
+                    args.push('(');
+                }
+                Token::RParen => {
+                    depth -= 1;
+                    if depth > 0 {
+                        args.push(')');
+                    }
+                }
+                Token::Comma => args.push_str(", "),
+                Token::Int(value) => {
+                    args.push_str(&value.to_string());
+                }
+                Token::Float(value) => {
+                    args.push_str(&value.to_string());
+                }
+                Token::Ident(word) => args.push_str(word),
+                Token::Str(text) => {
+                    let _ = write!(args, "{text:?}");
+                }
+                // Ren'Py transitions take keyword arguments (`color="#fff"`)
+                // and signed numbers (`Move(-1, 2)`); the whole argument list
+                // stays one opaque string the runtime maps to an instant
+                // switch (spec §6), so the source spelling is kept.
+                Token::Assign => args.push('='),
+                Token::Minus => args.push('-'),
+                Token::Plus => args.push('+'),
+                Token::True => args.push_str("true"),
+                Token::False => args.push_str("false"),
+                Token::Null => args.push_str("null"),
+                _ => return Err(Self::error("unsupported transition argument")),
+            }
+        }
+        args.push(')');
+        name.push_str(&args);
+        Ok(name)
     }
 
     /// Parses `image name [words...] = "path"`. The name words are joined
@@ -269,25 +326,34 @@ impl Parser<'_> {
         } else {
             None
         };
-        let transform = if self.peek() == Some(&Token::At) {
-            self.bump();
-            Some(self.expect_ident()?)
-        } else {
-            None
-        };
+        let mut transform = None;
+        let mut with = None;
+        while matches!(self.peek(), Some(Token::At | Token::With)) {
+            if self.bump() == Some(&Token::At) {
+                transform = Some(self.expect_ident()?);
+            } else {
+                with = Some(self.parse_transition()?);
+            }
+        }
         self.end_statement()?;
         Ok(Statement::Show {
             character,
             expression,
             transform,
+            with,
         })
     }
 
     fn parse_hide(&mut self) -> Result<Statement, ParseError> {
         self.bump();
         let character = self.expect_name()?;
+        let mut with = None;
+        if self.peek() == Some(&Token::With) {
+            self.bump();
+            with = Some(self.parse_transition()?);
+        }
         self.end_statement()?;
-        Ok(Statement::Hide { character })
+        Ok(Statement::Hide { character, with })
     }
 
     fn parse_narrator(&mut self) -> Result<Statement, ParseError> {
@@ -653,6 +719,7 @@ mod tests {
                     character: "menu".to_owned(),
                     expression: None,
                     transform: Some("left".to_owned()),
+                    with: None,
                 }],
             }]
         );
@@ -668,6 +735,7 @@ mod tests {
                     character: "mei".to_owned(),
                     expression: Some("menu".to_owned()),
                     transform: None,
+                    with: None,
                 }],
             }]
         );
@@ -681,6 +749,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Hide {
                     character: "pause".to_owned(),
+                    with: None,
                 }],
             }]
         );
@@ -792,6 +861,97 @@ mod tests {
     }
 
     #[test]
+    fn parses_scene_with_parameterized_transition() {
+        assert_eq!(
+            ast("label start:\n    scene bg at dusk with Dissolve(0.1)\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Scene {
+                    image: "bg".to_owned(),
+                    at: Some("dusk".to_owned()),
+                    with: Some("Dissolve(0.1)".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_show_with_transition() {
+        assert_eq!(
+            ast("label start:\n    show kenji happy with charachange\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Show {
+                    character: "kenji".to_owned(),
+                    expression: Some("happy".to_owned()),
+                    transform: None,
+                    with: Some("charachange".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_show_with_transform_and_transition() {
+        assert_eq!(
+            ast("label start:\n    show kenji at center with fade\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Show {
+                    character: "kenji".to_owned(),
+                    expression: None,
+                    transform: Some("center".to_owned()),
+                    with: Some("fade".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_hide_with_transition() {
+        assert_eq!(
+            ast("label start:\n    hide kenji with charaexit\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Hide {
+                    character: "kenji".to_owned(),
+                    with: Some("charaexit".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_keyword_and_signed_transition_arguments() {
+        // Ren'Py transitions take keyword and signed arguments
+        // (`Fade(0.5, color="#fff")`, `Move(-1, 2)`); the argument list is
+        // kept as one opaque string (spec §6). The float spelling is the
+        // lexer's `f64` rendering, not the source's (`3.0` becomes `3`).
+        assert_eq!(
+            ast("label start:\n    scene bg at dusk with Fade(0.5, 0.2, 3.0, color=\"#fff\")\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Scene {
+                    image: "bg".to_owned(),
+                    at: Some("dusk".to_owned()),
+                    with: Some("Fade(0.5, 0.2, 3, color=\"#fff\")".to_owned()),
+                }],
+            }]
+        );
+        assert_eq!(
+            ast("label start:\n    scene bg with Move(-1, 2)\n"),
+            vec![Statement::Label {
+                name: "start".to_owned(),
+                body: vec![Statement::Scene {
+                    image: "bg".to_owned(),
+                    at: None,
+                    with: Some("Move(-1, 2)".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
     fn parses_preload_scene_with_variant() {
         assert_eq!(
             ast("label start:\n    preload scene study at dusk\n"),
@@ -874,9 +1034,11 @@ mod tests {
                         character: "mei".to_owned(),
                         expression: Some("happy".to_owned()),
                         transform: None,
+                        with: None,
                     },
                     Statement::Hide {
                         character: "mei".to_owned(),
+                        with: None,
                     },
                 ],
             }]
@@ -893,6 +1055,7 @@ mod tests {
                     character: "mei".to_owned(),
                     expression: None,
                     transform: None,
+                    with: None,
                 }],
             }]
         );
@@ -908,6 +1071,7 @@ mod tests {
                     character: "mei".to_owned(),
                     expression: Some("happy".to_owned()),
                     transform: Some("center".to_owned()),
+                    with: None,
                 }],
             }]
         );
@@ -923,6 +1087,7 @@ mod tests {
                     character: "mei".to_owned(),
                     expression: None,
                     transform: Some("center".to_owned()),
+                    with: None,
                 }],
             }]
         );

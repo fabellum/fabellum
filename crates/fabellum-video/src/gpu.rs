@@ -255,11 +255,14 @@ impl Renderer for Gpu {
         .await;
     }
 
+    /// Sprite transitions (character change/exit animations) are not animated
+    /// yet: the transition is accepted and the sprite switches instantly.
     async fn show(
         &mut self,
         character: &str,
         expression: Option<&str>,
         transform: Option<&Transform>,
+        _transition: Option<&str>,
     ) {
         self.place_sprite(
             character,
@@ -281,12 +284,13 @@ impl Renderer for Gpu {
         path: &str,
         expression: Option<&str>,
         transform: Option<&Transform>,
+        _transition: Option<&str>,
     ) {
         self.place_sprite(character, &[path.to_string()], expression, transform)
             .await;
     }
 
-    async fn hide(&mut self, character: &str) {
+    async fn hide(&mut self, character: &str, _transition: Option<&str>) {
         self.sprites.retain(|sprite| sprite.name != character);
         self.pump(4).await;
     }

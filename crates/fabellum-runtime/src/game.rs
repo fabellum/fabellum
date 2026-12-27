@@ -203,14 +203,15 @@ impl<R: Renderer> Game<R> {
         self.language = Some(lang.to_string());
     }
 
-    /// Puts `character` on stage with an optional expression and transform
-    /// name; a matching image definition overrides the conventional asset
-    /// lookup. An unknown transform name is ignored.
+    /// Puts `character` on stage with an optional expression, transform name,
+    /// and transition; a matching image definition overrides the conventional
+    /// asset lookup. An unknown transform name is ignored.
     pub async fn show(
         &mut self,
         character: &str,
         expression: Option<&str>,
         transform: Option<&str>,
+        transition: Option<&str>,
     ) {
         let transform = transform
             .and_then(|name| {
@@ -220,17 +221,17 @@ impl<R: Renderer> Game<R> {
                     .find(|known| known.name == name)
             })
             .cloned();
-        self.present(character, expression, transform.as_ref())
+        self.present(character, expression, transform.as_ref(), transition)
             .await;
     }
 
-    /// Takes `character` off stage.
-    pub async fn hide(&mut self, character: &str) {
+    /// Takes `character` off stage, optionally through `transition`.
+    pub async fn hide(&mut self, character: &str, transition: Option<&str>) {
         self.sprites.retain(|(known, _)| known != character);
         if self.replaying() {
             return;
         }
-        self.renderer.hide(character).await;
+        self.renderer.hide(character, transition).await;
     }
 
     /// Presents the menu and returns the player's choice index; prompts are
@@ -384,11 +385,12 @@ impl<R: Renderer> Game<R> {
             }
             self.sprites.retain(|(known, _)| *known != name);
             if !self.replaying() {
-                self.renderer.hide(&name).await;
+                self.renderer.hide(&name, None).await;
             }
         }
         for (character, expression) in &checkpoint.sprites {
-            self.present(character, expression.as_deref(), None).await;
+            self.present(character, expression.as_deref(), None, None)
+                .await;
         }
     }
 
@@ -491,14 +493,17 @@ impl<R: Renderer> Game<R> {
         character: &str,
         expression: Option<&str>,
         transform: Option<&Transform>,
+        transition: Option<&str>,
     ) {
         if !self.replaying() {
             if let Some(path) = self.resolve_image(character, expression) {
                 self.renderer
-                    .show_defined(character, &path, expression, transform)
+                    .show_defined(character, &path, expression, transform, transition)
                     .await;
             } else {
-                self.renderer.show(character, expression, transform).await;
+                self.renderer
+                    .show(character, expression, transform, transition)
+                    .await;
             }
         }
         self.sprites.retain(|(known, _)| known != character);
@@ -535,10 +540,11 @@ impl<R: Renderer> Game<R> {
         }
         let stale = std::mem::take(&mut self.pre_rollback_sprites);
         for (character, _) in &stale {
-            self.renderer.hide(character).await;
+            self.renderer.hide(character, None).await;
         }
         for (character, expression) in &target {
-            self.present(character, expression.as_deref(), None).await;
+            self.present(character, expression.as_deref(), None, None)
+                .await;
         }
     }
 
@@ -644,9 +650,15 @@ mod tests {
             transition: Option<String>,
         },
         SceneDefined(String, String, Option<String>),
-        Show(String, Option<String>, Option<String>),
-        ShowDefined(String, String, Option<String>, Option<String>),
-        Hide(String),
+        Show(String, Option<String>, Option<String>, Option<String>),
+        ShowDefined(
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ),
+        Hide(String, Option<String>),
         PreloadScene(String, Option<String>, Option<String>),
         PreloadCharacter(String, Option<String>, Option<String>),
         Choose(Vec<String>),
@@ -701,11 +713,13 @@ mod tests {
             character: &str,
             expression: Option<&str>,
             transform: Option<&Transform>,
+            transition: Option<&str>,
         ) {
             self.events.borrow_mut().push(Event::Show(
                 character.to_string(),
                 expression.map(str::to_string),
                 transform.map(|transform| transform.name.clone()),
+                transition.map(str::to_string),
             ));
         }
         async fn scene_defined(&mut self, name: &str, path: &str, transition: Option<&str>) {
@@ -721,18 +735,21 @@ mod tests {
             path: &str,
             expression: Option<&str>,
             transform: Option<&Transform>,
+            transition: Option<&str>,
         ) {
             self.events.borrow_mut().push(Event::ShowDefined(
                 character.to_string(),
                 path.to_string(),
                 expression.map(str::to_string),
                 transform.map(|transform| transform.name.clone()),
+                transition.map(str::to_string),
             ));
         }
-        async fn hide(&mut self, character: &str) {
-            self.events
-                .borrow_mut()
-                .push(Event::Hide(character.to_string()));
+        async fn hide(&mut self, character: &str, transition: Option<&str>) {
+            self.events.borrow_mut().push(Event::Hide(
+                character.to_string(),
+                transition.map(str::to_string),
+            ));
         }
         fn preload_scene(
             &mut self,
@@ -1000,19 +1017,40 @@ mod tests {
     }
 
     #[test]
-    fn show_and_hide_render_events() {
+    fn show_and_hide_carry_their_transition() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.show("mei", Some("neutral"), None).await;
-            game.show("mei", None, None).await;
-            game.hide("mei").await;
+            game.show("mei", None, None, Some("charachange")).await;
+            game.hide("mei", Some("charaexit")).await;
         });
         assert_eq!(
             *events.borrow(),
             vec![
-                Event::Show("mei".to_string(), Some("neutral".to_string()), None),
-                Event::Show("mei".to_string(), None, None),
-                Event::Hide("mei".to_string()),
+                Event::Show(
+                    "mei".to_string(),
+                    None,
+                    None,
+                    Some("charachange".to_string()),
+                ),
+                Event::Hide("mei".to_string(), Some("charaexit".to_string())),
+            ]
+        );
+    }
+
+    #[test]
+    fn show_and_hide_render_events() {
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.show("mei", Some("neutral"), None, None).await;
+            game.show("mei", None, None, None).await;
+            game.hide("mei", None).await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                Event::Show("mei".to_string(), Some("neutral".to_string()), None, None,),
+                Event::Show("mei".to_string(), None, None, None),
+                Event::Hide("mei".to_string(), None),
             ]
         );
     }
@@ -1023,8 +1061,8 @@ mod tests {
         game.define_image("eileen happy", "art/happy.png");
         game.define_image("street", "art/street.png");
         block_on(async {
-            game.show("eileen", Some("happy"), None).await;
-            game.show("eileen", None, None).await;
+            game.show("eileen", Some("happy"), None, None).await;
+            game.show("eileen", None, None, None).await;
             game.scene("street").play().await;
             game.scene("hall").play().await;
         });
@@ -1036,8 +1074,9 @@ mod tests {
                     "art/happy.png".to_string(),
                     Some("happy".to_string()),
                     None,
+                    None,
                 ),
-                Event::Show("eileen".to_string(), None, None),
+                Event::Show("eileen".to_string(), None, None, None),
                 Event::SceneDefined("street".to_string(), "art/street.png".to_string(), None,),
                 Event::Scene {
                     image: "hall".to_string(),
@@ -1183,7 +1222,7 @@ mod tests {
         let (mut game, _events) = record(&[]);
         block_on(async {
             game.scene("street").at("night").play().await;
-            game.show("mei", Some("happy"), None).await;
+            game.show("mei", Some("happy"), None, None).await;
             game.play_music("theme.ogg").await;
         });
         let snapshot = game.snapshot();
@@ -1203,7 +1242,7 @@ mod tests {
         let (mut game, events) = record(&[]);
         block_on(async {
             game.scene("menu").play().await;
-            game.show("rin", None, None).await;
+            game.show("rin", None, None, None).await;
         });
         let checkpoint = Checkpoint {
             music: Some("theme.ogg".to_string()),
@@ -1224,6 +1263,7 @@ mod tests {
                 "mei".to_string(),
                 Some("happy".to_string()),
                 None,
+                None,
             )),
             "the saved sprite comes back"
         );
@@ -1240,10 +1280,12 @@ mod tests {
     #[test]
     fn restore_clears_sprites_when_the_save_had_none() {
         let (mut game, events) = record(&[]);
-        block_on(game.show("rin", None, None));
+        block_on(game.show("rin", None, None, None));
         block_on(game.restore(Checkpoint::default()));
         assert!(
-            events.borrow().contains(&Event::Hide("rin".to_string())),
+            events
+                .borrow()
+                .contains(&Event::Hide("rin".to_string(), None)),
             "the stage empties to match the save"
         );
     }
@@ -1262,22 +1304,23 @@ mod tests {
             ..Transform::default()
         });
         block_on(async {
-            game.show("mei", None, Some("center")).await;
-            game.show("mei", Some("happy"), Some("big")).await;
-            game.show("mei", None, Some("nowhere")).await;
-            game.show("mei", None, None).await;
+            game.show("mei", None, Some("center"), None).await;
+            game.show("mei", Some("happy"), Some("big"), None).await;
+            game.show("mei", None, Some("nowhere"), None).await;
+            game.show("mei", None, None, None).await;
         });
         assert_eq!(
             *events.borrow(),
             vec![
-                Event::Show("mei".to_string(), None, Some("center".to_string()),),
+                Event::Show("mei".to_string(), None, Some("center".to_string()), None),
                 Event::Show(
                     "mei".to_string(),
                     Some("happy".to_string()),
                     Some("big".to_string()),
+                    None,
                 ),
-                Event::Show("mei".to_string(), None, None),
-                Event::Show("mei".to_string(), None, None),
+                Event::Show("mei".to_string(), None, None, None),
+                Event::Show("mei".to_string(), None, None, None),
             ]
         );
     }
@@ -1484,7 +1527,7 @@ mod tests {
     fn rollback_replays_silently_and_syncs_at_the_target() {
         let (mut game, events) = record(&[]);
         block_on(game.scene("room").play());
-        block_on(game.show("mei", Some("happy"), None));
+        block_on(game.show("mei", Some("happy"), None, None));
         block_on(game.narrator("One."));
         block_on(game.say("mei", "Two."));
         block_on(game.narrator("Three."));
@@ -1492,7 +1535,7 @@ mod tests {
         game.rollback_to(1);
         events.borrow_mut().clear();
         block_on(game.scene("room").play());
-        block_on(game.show("mei", Some("happy"), None));
+        block_on(game.show("mei", Some("happy"), None, None));
         block_on(game.narrator("One."));
         block_on(game.say("mei", "Two."));
         block_on(game.narrator("Three."));
@@ -1504,8 +1547,8 @@ mod tests {
                     variant: None,
                     transition: None,
                 },
-                Event::Hide("mei".to_string()),
-                Event::Show("mei".to_string(), Some("happy".to_string()), None),
+                Event::Hide("mei".to_string(), None),
+                Event::Show("mei".to_string(), Some("happy".to_string()), None, None,),
                 Event::Say("mei".to_string(), "Two.".to_string()),
                 Event::Narrate("Three.".to_string()),
             ]
@@ -1553,8 +1596,8 @@ mod tests {
         game.rollback_to(0);
         events.borrow_mut().clear();
         block_on(game.scene("room").play());
-        block_on(game.show("mei", None, None));
-        block_on(game.hide("rin"));
+        block_on(game.show("mei", None, None, None));
+        block_on(game.hide("rin", None));
         block_on(game.narrator("Two."));
         assert_eq!(
             *events.borrow(),
@@ -1564,7 +1607,7 @@ mod tests {
                     variant: None,
                     transition: None,
                 },
-                Event::Show("mei".to_string(), None, None),
+                Event::Show("mei".to_string(), None, None, None),
                 Event::Narrate("Two.".to_string()),
             ]
         );
@@ -1611,7 +1654,7 @@ mod tests {
         // it feeds) must not keep a character the new scene removed.
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.show("mei", None, None).await;
+            game.show("mei", None, None, None).await;
             game.scene("office").play().await;
         });
         assert_eq!(
@@ -1639,7 +1682,7 @@ mod tests {
         block_on(async {
             game.scene("street").play().await;
             game.narrator("intro").await; // entry 0
-            game.show("mei", None, None).await;
+            game.show("mei", None, None, None).await;
             game.narrator("with mei").await; // entry 1
         });
         game.rollback_to(0);
@@ -1653,7 +1696,7 @@ mod tests {
         );
         // Past the target the story shows mei again, live.
         block_on(async {
-            game.show("mei", None, None).await;
+            game.show("mei", None, None, None).await;
             game.narrator("with mei").await;
         });
         assert_eq!(

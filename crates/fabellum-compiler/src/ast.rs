@@ -17,14 +17,18 @@ pub enum Statement {
         at: Option<String>,
         with: Option<String>,
     },
-    /// `show character [expression] [at transform]`.
+    /// `show character [expression] [at transform] [with transition]`.
     Show {
         character: String,
         expression: Option<String>,
         transform: Option<String>,
+        with: Option<String>,
     },
-    /// `hide character`.
-    Hide { character: String },
+    /// `hide character [with transition]`.
+    Hide {
+        character: String,
+        with: Option<String>,
+    },
     /// `preload scene <image> [at <variant>]` — warms the asset cache in the
     /// background (spec §4.3d).
     PreloadScene {

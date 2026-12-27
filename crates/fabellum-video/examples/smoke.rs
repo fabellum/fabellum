@@ -17,7 +17,7 @@ async fn main() {
     game.scene("street").play().await;
     game.narrator("The city hums after midnight.").await;
     game.say("Mei", "We shouldn't be here.").await;
-    game.show("mei", Some("worried"), None).await;
+    game.show("mei", Some("worried"), None, None).await;
     let choice = game.menu(&["Leave.", "Stay."]).await;
     if choice == 0 {
         game.say("Mei", "Let's go. Now.").await;
@@ -26,6 +26,6 @@ async fn main() {
         game.say("Mei", "You're right. I'm staying.").await;
         game.scene("rooftop").play().await;
     }
-    game.hide("mei").await;
+    game.hide("mei", None).await;
     game.narrator("The night is long.").await;
 }

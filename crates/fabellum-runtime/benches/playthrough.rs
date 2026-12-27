@@ -32,10 +32,11 @@ impl Renderer for Noop {
         _character: &str,
         _expression: Option<&str>,
         _transform: Option<&Transform>,
+        _transition: Option<&str>,
     ) {
     }
 
-    async fn hide(&mut self, _character: &str) {}
+    async fn hide(&mut self, _character: &str, _transition: Option<&str>) {}
 
     fn choose(&mut self, _prompts: &[&str]) -> impl Future<Output = usize> {
         ready(0)
@@ -61,14 +62,14 @@ async fn alpha<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
     game.scene("street").at("night").with("fade").play().await;
     game.play_music("assets/audio/theme.wav").await;
     game.narrator("The city hums after midnight.").await;
-    game.show("mei", Some("neutral"), None).await;
+    game.show("mei", Some("neutral"), None, None).await;
     game.say("mei", "There you are.").await;
     bench.visits += 1;
     game.jump("beta");
 }
 
 async fn beta<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
-    game.hide("mei").await;
+    game.hide("mei", None).await;
     game.narrator("We should keep moving.").await;
     bench.visits += 1;
     game.jump("fin");

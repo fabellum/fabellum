@@ -118,12 +118,13 @@ displays the picture as-is.
 Displays or removes a character sprite.
 
 ```fbl
-show <character> <expression> [at <transform>]
-hide <character>
+show <character> <expression> [at <transform>] [with <transition>]
+hide <character> [with <transition>]
 ```
 
 `show mei happy` displays character `mei` with expression `happy`; `hide mei` removes them.
-`at center` places the sprite with the transform `center` (§4.3b). Sprites and expressions are
+`at center` places the sprite with the transform `center` (§4.3b); `with fade` plays a
+transition while the sprite appears or leaves (§6). Sprites and expressions are
 resolved by the runtime; the spec fixes the syntax.
 
 ### 4.3a `image`
@@ -626,8 +627,11 @@ comparisons, then `and`/`&&`, then `or`/`||`. Parentheses override.
 
 ## 6. Transitions
 
-The `with <transition>` clause plays a transition when the scene changes or a character appears.
-Standard transition names in v0.1: `fade`, `dissolve`, `wipe`, `slide`, `none`. Rendering is a
+The `with <transition>` clause plays a transition when the scene changes or a character
+appears or leaves. Standard transition names in v0.1: `fade`, `dissolve`, `wipe`, `slide`,
+`none`. A transition may carry a parenthesized argument list — `Dissolve(0.1)` — which is
+kept as one opaque string and passed to the renderer unchanged; an unknown name (including
+game-specific ones from imported Ren'Py scripts) switches instantly. Rendering is a
 `fabellum-runtime` concern; the spec fixes the names and the clause.
 
 ## 7. Compilation model (overview)

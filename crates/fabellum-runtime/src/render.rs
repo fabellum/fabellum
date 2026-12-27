@@ -88,12 +88,14 @@ pub trait Renderer {
         variant: Option<&str>,
         transition: Option<&str>,
     ) -> impl Future<Output = ()>;
-    /// Puts `character` on stage with an optional expression and transform.
+    /// Puts `character` on stage with an optional expression, transform, and
+    /// transition.
     fn show(
         &mut self,
         character: &str,
         expression: Option<&str>,
         transform: Option<&Transform>,
+        transition: Option<&str>,
     ) -> impl Future<Output = ()>;
     /// Shows the scene registered under `name` by `image NAME = "path"`;
     /// `path` overrides the conventional asset lookup. The default ignores
@@ -115,11 +117,12 @@ pub trait Renderer {
         _path: &str,
         expression: Option<&str>,
         transform: Option<&Transform>,
+        transition: Option<&str>,
     ) -> impl Future<Output = ()> {
-        self.show(character, expression, transform)
+        self.show(character, expression, transform, transition)
     }
-    /// Takes `character` off stage.
-    fn hide(&mut self, character: &str) -> impl Future<Output = ()>;
+    /// Takes `character` off stage, optionally through `transition`.
+    fn hide(&mut self, character: &str, transition: Option<&str>) -> impl Future<Output = ()>;
     /// Presents the menu and returns the chosen index.
     fn choose(&mut self, prompts: &[&str]) -> impl Future<Output = usize>;
     /// Opens the save/load overlay and waits until the player closes it or
@@ -237,8 +240,14 @@ pub struct TerminalRenderer {
     pending_load: Option<String>,
 }
 
-/// Appends ` (expression)` and ` at transform` details to a show line.
-fn show_details(line: &mut String, expression: Option<&str>, transform: Option<&Transform>) {
+/// Appends ` (expression)`, ` at transform`, and ` with transition` details
+/// to a show line.
+fn show_details(
+    line: &mut String,
+    expression: Option<&str>,
+    transform: Option<&Transform>,
+    transition: Option<&str>,
+) {
     if let Some(expression) = expression {
         line.push_str(" (");
         line.push_str(expression);
@@ -247,6 +256,10 @@ fn show_details(line: &mut String, expression: Option<&str>, transform: Option<&
     if let Some(transform) = transform {
         line.push_str(" at ");
         line.push_str(&transform.name);
+    }
+    if let Some(transition) = transition {
+        line.push_str(" with ");
+        line.push_str(transition);
     }
 }
 
@@ -289,9 +302,10 @@ impl Renderer for TerminalRenderer {
         character: &str,
         expression: Option<&str>,
         transform: Option<&Transform>,
+        transition: Option<&str>,
     ) {
         let mut line = format!("[show {character}");
-        show_details(&mut line, expression, transform);
+        show_details(&mut line, expression, transform, transition);
         line.push(']');
         println!("{line}");
     }
@@ -310,14 +324,21 @@ impl Renderer for TerminalRenderer {
         path: &str,
         expression: Option<&str>,
         transform: Option<&Transform>,
+        transition: Option<&str>,
     ) {
         let mut line = format!("[show {character} = {path}");
-        show_details(&mut line, expression, transform);
+        show_details(&mut line, expression, transform, transition);
         line.push(']');
         println!("{line}");
     }
-    async fn hide(&mut self, character: &str) {
-        println!("[hide {character}]");
+    async fn hide(&mut self, character: &str, transition: Option<&str>) {
+        let mut line = format!("[hide {character}");
+        if let Some(transition) = transition {
+            line.push_str(" with ");
+            line.push_str(transition);
+        }
+        line.push(']');
+        println!("{line}");
     }
     async fn choose(&mut self, prompts: &[&str]) -> usize {
         read_choice(prompts).await

@@ -14,32 +14,11 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
         Statement::Scene { .. } => {
             generate_scene(out, stmt, pad);
         }
-        Statement::Show {
-            character,
-            expression,
-            transform,
-        } => {
-            let expr = match expression {
-                Some(e) => format!("Some({})", rust_string(e)),
-                None => "None".to_string(),
-            };
-            let placed = match transform {
-                Some(name) => format!("Some({})", rust_string(name)),
-                None => "None".to_string(),
-            };
-            line(
-                out,
-                &format!(
-                    "{pad}game.show({}, {expr}, {placed}).await;",
-                    rust_string(character)
-                ),
-            );
+        Statement::Show { .. } => {
+            generate_show(out, stmt, pad);
         }
-        Statement::Hide { character } => {
-            line(
-                out,
-                &format!("{pad}game.hide({}).await;", rust_string(character)),
-            );
+        Statement::Hide { .. } => {
+            generate_hide(out, stmt, pad);
         }
         Statement::Narrator { text } => {
             line(
@@ -100,6 +79,53 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
         _ => return Err(error("not a render command")),
     }
     Ok(())
+}
+
+/// Wraps an optional detail as a `Some(..)`/`None` Rust literal argument.
+fn option_literal(value: Option<&str>) -> String {
+    value.map_or_else(
+        || "None".to_string(),
+        |v| format!("Some({})", rust_string(v)),
+    )
+}
+
+/// Emits a `show` statement as `game.show(...)` with the optional
+/// expression, placement, and transition.
+fn generate_show(out: &mut String, stmt: &Statement, pad: &str) {
+    let Statement::Show {
+        character,
+        expression,
+        transform,
+        with,
+    } = stmt
+    else {
+        return;
+    };
+    let expr = option_literal(expression.as_deref());
+    let placed = option_literal(transform.as_deref());
+    let transition = option_literal(with.as_deref());
+    line(
+        out,
+        &format!(
+            "{pad}game.show({}, {expr}, {placed}, {transition}).await;",
+            rust_string(character)
+        ),
+    );
+}
+
+/// Emits a `hide` statement as `game.hide(...)` with the optional transition.
+fn generate_hide(out: &mut String, stmt: &Statement, pad: &str) {
+    let Statement::Hide { character, with } = stmt else {
+        return;
+    };
+    let transition = option_literal(with.as_deref());
+    line(
+        out,
+        &format!(
+            "{pad}game.hide({}, {transition}).await;",
+            rust_string(character)
+        ),
+    );
 }
 
 /// Emits a `scene` statement as `game.scene(...)` with the optional variant
