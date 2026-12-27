@@ -9,7 +9,10 @@
 //! hoist to the top in file order, translation tables merge per language,
 //! and statements concatenate in file order. A name introduced by
 //! `define`/`default` in any script is declared in every script, so a
-//! `$ x += 1` in one file sees the `default x` of another.
+//! `$ x += 1` in one file sees the `default x` of another; a name first
+//! introduced by `$ x = …` is declared with `let` in the script that
+//! introduces it, and the later scripts assign it (Fabellum rejects a
+//! duplicate variable).
 
 use std::collections::HashSet;
 
@@ -40,14 +43,18 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // the `default x` of another.
     let mut defined = HashSet::new();
     for lines in &scans {
-        defined.extend(map_with(lines, &HashSet::new()).defined);
+        defined.extend(map_with(lines, &mut HashSet::new()).defined);
     }
-    // Pass 2: map each script with the project-wide declarations, tag every
-    // diagnostic with its file, and merge the parts in file order.
+    // Pass 2: map each script with the project-wide declarations, carrying
+    // the names the scripts themselves introduce (`$ x = …`) from script to
+    // script, tag every diagnostic with its file, and merge the parts in
+    // file order: the first script that introduces a variable declares it
+    // with `let`, the later ones assign.
+    let mut known = defined.clone();
     let mut merged = Mapped::default();
     let mut errors = Vec::new();
     for (file, lines) in files.iter().zip(&scans) {
-        let mapped = map_with(lines, &defined);
+        let mapped = map_with(lines, &mut known);
         for mut warning in mapped.warnings {
             warning.file = Some(file.name.clone());
             merged.warnings.push(warning);
@@ -110,6 +117,39 @@ mod tests {
         assert_eq!(
             result.script,
             "let trust = 0\nlabel start:\n    trust = trust + 1\n    return\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_dollar_assignment_in_one_file_declares_a_variable_in_another() {
+        let files = [
+            file("a.rpy", "label start:\n    $ trust = 0\n    return\n"),
+            file("b.rpy", "label later:\n    $ trust = 1\n    return\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // The first `$` introduces the variable with `let`, every later one
+        // assigns: Fabellum rejects a duplicate variable (spec §4.9), and a
+        // Ren'Py `$ x = …` is an assignment, not a declaration.
+        assert_eq!(
+            result.script,
+            "label start:\n    let trust = 0\n    return\n\
+             label later:\n    trust = 1\n    return\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_dollar_introduced_variable_supports_compound_assignments_elsewhere() {
+        let files = [
+            file("a.rpy", "label start:\n    $ trust = 0\n    return\n"),
+            file("b.rpy", "label later:\n    $ trust += 1\n    return\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        assert_eq!(
+            result.script,
+            "label start:\n    let trust = 0\n    return\n\
+             label later:\n    trust = trust + 1\n    return\n"
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }

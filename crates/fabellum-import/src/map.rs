@@ -42,14 +42,16 @@ const POSITION_WORDS: [&str; 4] = ["at", "with", "behind", "zorder"];
 /// Maps scanned Ren'Py lines to a [`Mapped`], knowing no variables beyond
 /// this script's own.
 pub(super) fn map(lines: &[Line]) -> Mapped {
-    map_with(lines, &HashSet::new())
+    map_with(lines, &mut HashSet::new())
 }
 
 /// Maps scanned Ren'Py lines, additionally knowing the names the rest of
-/// the project introduced with `define`/`default` — a `$ x += 1` maps only
-/// over declared variables, so a project import seeds every script with the
-/// project-wide set.
-pub(super) fn map_with(lines: &[Line], known: &HashSet<String>) -> Mapped {
+/// the project introduced — a `$ x += 1` maps only over declared variables.
+/// `known` is seeded with the project-wide set and updated with whatever
+/// this script introduces, so a project import carries the declarations
+/// from script to script: the first `$ x = …` declares `x` with `let`,
+/// every later one assigns.
+pub(super) fn map_with(lines: &[Line], known: &mut HashSet<String>) -> Mapped {
     // Which transforms `show ... at …` may reference is decided before the
     // mapping starts, so a reference is never left dangling when its block
     // turns out to emit nothing.
@@ -58,7 +60,7 @@ pub(super) fn map_with(lines: &[Line], known: &HashSet<String>) -> Mapped {
     let mut mapper = Mapper {
         emitted_transforms,
         flat,
-        declared: known.clone(),
+        declared: std::mem::take(known),
         ..Mapper::default()
     };
     for (index, line) in lines.iter().enumerate() {
@@ -72,6 +74,7 @@ pub(super) fn map_with(lines: &[Line], known: &HashSet<String>) -> Mapped {
     // A branch whose body was entirely skipped would be an empty block,
     // which Fabellum rejects; backfill `pass` before assembling.
     backfill::backfill_empty_bodies(&mut mapper.out);
+    *known = std::mem::take(&mut mapper.declared);
     Mapped {
         defines: mapper.defines,
         transforms: mapper.transforms,
