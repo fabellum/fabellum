@@ -13,6 +13,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+use super::condition;
 use super::flat;
 use super::translate;
 use crate::Diagnostic;
@@ -41,6 +42,9 @@ pub(super) struct Mapper {
     pub(super) skip_init: bool,
     /// Variables already introduced with `let`, so later `$ x = …` reassigns.
     pub(super) declared: HashSet<String>,
+    /// Variables the mapped conditions read: a project import declares the
+    /// ones no script introduces (Ren'Py globals set in `python:` blocks).
+    pub(super) reads: Vec<(String, condition::ReadKind)>,
     /// Names this script introduced with `define`/`default` — reported to a
     /// project import so every script maps knowing the whole game's names.
     pub(super) defined: HashSet<String>,

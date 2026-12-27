@@ -56,13 +56,16 @@ pub struct Import {
 /// the caller decides whether to abort (the CLI does).
 pub fn import(source: &str) -> Result<Import, Vec<Diagnostic>> {
     let lines = scan::scan(source);
-    let mapped = map::map(&lines);
+    let mut mapped = map::map(&lines);
     if !mapped.errors.is_empty() {
         return Err(mapped.errors);
     }
+    let declared = std::mem::take(&mut mapped.declared);
+    let mut warnings = std::mem::take(&mut mapped.warnings);
+    warnings.extend(map::declare_phantoms(&mut mapped, &declared));
     Ok(Import {
         script: mapped.script(),
-        warnings: mapped.warnings,
+        warnings,
     })
 }
 
@@ -173,6 +176,37 @@ label start:
     }
 
     #[test]
+    fn a_condition_variable_that_is_never_introduced_is_declared_with_a_warning() {
+        // Ren'Py games set some globals inside `python:` blocks, which the
+        // import skips. Dropping the branch would lose story content, so the
+        // variable is declared with a fresh-game value instead — the
+        // analyzer rejects a read of an undeclared name.
+        let result =
+            imported("label start:\n    if ghost:\n        narrator \"x\"\n        return\n");
+        assert_eq!(
+            result.script,
+            "let ghost = false\nlabel start:\n    if ghost:\n        narrator \"x\"\n        return\n"
+        );
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(result.warnings[0].message.contains("ghost"));
+    }
+
+    #[test]
+    fn a_numeric_condition_variable_is_declared_as_zero() {
+        let result = imported("label start:\n    if score > 1:\n        narrator \"x\"\n");
+        assert!(
+            result.script.starts_with("let score = 0\n"),
+            "{}",
+            result.script
+        );
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("score")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
     fn a_menu_choice_with_pass_keeps_its_body() {
         let result = imported("label start:\n    menu:\n        \"quiet\":\n            pass\n");
         assert_eq!(
@@ -185,11 +219,12 @@ label start:
     #[test]
     fn inline_comments_do_not_break_block_headers() {
         let result = imported(
-            "label start:\n    if trust:\n        narrator \"x\" # trailing\n    return # end\n",
+            "define trust = False\n\
+             label start:\n    if trust:\n        narrator \"x\" # trailing\n    return # end\n",
         );
         assert_eq!(
             result.script,
-            "label start:\n    if trust:\n        narrator \"x\"\n    return\n"
+            "let trust = false\nlabel start:\n    if trust:\n        narrator \"x\"\n    return\n"
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
@@ -201,6 +236,7 @@ label start:
         // backfills `pass` (the imachine_replay shape: a dedented statement
         // follows the empty branch).
         let source = "\
+define trust = 0
 label start:
     if trust == 1:
         narrator \"a\"
@@ -212,6 +248,7 @@ label start:
         assert_eq!(
             result.script,
             "\
+let trust = 0
 label start:
     if trust == 1:
         narrator \"a\"
@@ -227,6 +264,8 @@ label start:
         // Both the `if` and the `elif` bodies are a single dropped `$` call;
         // each empty branch gets its own `pass`, the `else` keeps its body.
         let source = "\
+define a = False
+define b = False
 label start:
     if a:
         $ replay_end()
@@ -239,6 +278,8 @@ label start:
         assert_eq!(
             result.script,
             "\
+let a = false
+let b = false
 label start:
     if a:
         pass
@@ -253,6 +294,7 @@ label start:
     #[test]
     fn an_empty_while_body_gets_a_pass() {
         let source = "\
+define count = 0
 label start:
     while count < 3:
         $ replay_end()
@@ -260,7 +302,7 @@ label start:
         let result = imported(source);
         assert_eq!(
             result.script,
-            "label start:\n    while count < 3:\n        pass\n"
+            "let count = 0\nlabel start:\n    while count < 3:\n        pass\n"
         );
     }
 
@@ -286,6 +328,8 @@ label lonely:
         // The outer `if` keeps its body (the inner `if`); only the inner,
         // empty `if` gets a `pass`, at the inner header's depth.
         let source = "\
+define a = False
+define b = False
 label start:
     if a:
         if b:
@@ -294,7 +338,7 @@ label start:
         let result = imported(source);
         assert_eq!(
             result.script,
-            "label start:\n    if a:\n        if b:\n            pass\n"
+            "let a = false\nlet b = false\nlabel start:\n    if a:\n        if b:\n            pass\n"
         );
     }
 
@@ -443,10 +487,13 @@ label start:
 
     #[test]
     fn a_backslash_continued_if_maps_to_a_single_line() {
-        let result = imported("label start:\n    if a and \\\n    b:\n        narrator \"x\"\n");
+        let result = imported(
+            "define a = False\ndefine b = False\n\
+             label start:\n    if a and \\\n    b:\n        narrator \"x\"\n",
+        );
         assert_eq!(
             result.script,
-            "label start:\n    if a and b:\n        narrator \"x\"\n"
+            "let a = false\nlet b = false\nlabel start:\n    if a and b:\n        narrator \"x\"\n"
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
@@ -2036,6 +2083,7 @@ label start:
         // Only characters outside string literals matter: `a.b` inside a
         // quoted comparison is a plain string value and maps unchanged.
         let source = "\
+define choice = \"x\"
 label start:
     if choice == \"a.b\":
         narrator \"matched\"
@@ -2044,7 +2092,7 @@ label start:
         let result = imported(source);
         assert_eq!(
             result.script,
-            "label start:\n    if choice == \"a.b\":\n        narrator \"matched\"\n    return\n"
+            "let choice = \"x\"\nlabel start:\n    if choice == \"a.b\":\n        narrator \"matched\"\n    return\n"
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }

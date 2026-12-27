@@ -17,7 +17,7 @@
 use std::collections::HashSet;
 
 use crate::map::merge_pairs;
-use crate::map::{Mapped, map_with};
+use crate::map::{Mapped, declare_phantoms, map_with};
 use crate::scan;
 use crate::{Diagnostic, Import};
 
@@ -66,12 +66,19 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
         merged.defines.extend(mapped.defines);
         merged.transforms.extend(mapped.transforms);
         merged.init_defines.extend(mapped.init_defines);
+        merged.phantom_lets.extend(mapped.phantom_lets);
         merged.statements.extend(mapped.statements);
+        merged.reads.extend(mapped.reads);
         merge_tables(&mut merged.tables, mapped.tables);
     }
     if !errors.is_empty() {
         return Err(errors);
     }
+    // Conditions may read Ren'Py globals set in `python:` blocks, which the
+    // import skips; whatever no script introduces is declared with a
+    // fresh-game value, so the story flow survives.
+    let phantoms = declare_phantoms(&mut merged, &known);
+    merged.warnings.extend(phantoms);
     Ok(Import {
         script: merged.script(),
         warnings: merged.warnings,
@@ -231,6 +238,47 @@ mod tests {
             result.script,
             "table english:\n    \"Hi.\" = \"Salut.\"\n    \"Bye.\" = \"Poka.\"\n"
         );
+    }
+
+    #[test]
+    fn a_phantom_condition_variable_is_declared_once_for_the_whole_project() {
+        let files = [file(
+            "a.rpy",
+            "label start:\n    if ghost > 1:\n        return\n",
+        )];
+        let result = import_project(&files).expect("import succeeds");
+        assert!(
+            result.script.starts_with("let ghost = 0\n"),
+            "{}",
+            result.script
+        );
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("ghost")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_condition_variable_declared_in_another_script_is_not_fabricated() {
+        let files = [
+            file(
+                "a.rpy",
+                "label start:\n    if trust:\n        narrator \"x\"\n        return\n",
+            ),
+            file("b.rpy", "label later:\n    $ trust = False\n    return\n"),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // File a reads `trust` before file b introduces it: the declaration
+        // in b covers the read (Fabellum's variable namespace is flat), so
+        // nothing is fabricated and nothing is warned about.
+        assert_eq!(
+            result.script.matches("let trust").count(),
+            1,
+            "{}",
+            result.script
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]

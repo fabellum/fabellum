@@ -30,6 +30,7 @@ mod translate;
 
 use std::collections::HashSet;
 
+use crate::Diagnostic;
 use crate::scan::Line;
 use mapper::Mapper;
 
@@ -80,9 +81,32 @@ pub(super) fn map_with(lines: &[Line], known: &mut HashSet<String>) -> Mapped {
         transforms: mapper.transforms,
         tables: mapper.tables,
         init_defines: mapper.init_defines,
+        phantom_lets: Vec::new(),
         statements: mapper.out,
         defined: mapper.defined,
+        reads: std::mem::take(&mut mapper.reads),
+        declared: known.clone(),
         warnings: mapper.warnings,
         errors: mapper.errors,
     }
+}
+
+/// Declares the variables conditions read but nothing introduces — Ren'Py
+/// globals set in `python:` blocks, which the import skips. Each gets a
+/// hoisted top-level `let` with a fresh-game value and a warning, so the
+/// story flow survives instead of dropping the branch (the analyzer
+/// rejects a read of an undeclared name). Returns the warnings.
+pub(crate) fn declare_phantoms(mapped: &mut Mapped, declared: &HashSet<String>) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for (name, value) in condition::phantoms(&mapped.reads, declared) {
+        mapped.phantom_lets.push(format!("let {name} = {value}"));
+        out.push(Diagnostic {
+            file: None,
+            line: 1,
+            message: format!(
+                "`{name}` is read but never introduced (set in a `python:` block?); declared as `{value}`"
+            ),
+        });
+    }
+    out
 }

@@ -1,13 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Condition validation. Ren'Py conditions are Python expressions; Fabellum
-//! Script conditions only support names, literals, comparison and arithmetic
-//! operators, and `and`/`or`/`not`. A condition Fabellum cannot parse is
-//! skipped with a warning instead of emitted.
+//! Condition validation and analysis. Ren'Py conditions are Python
+//! expressions; Fabellum Script conditions only support names, literals,
+//! comparison and arithmetic operators, and `and`/`or`/`not`. A condition
+//! Fabellum cannot parse is skipped with a warning instead of emitted.
+//!
+//! [`reads`] also tells what a condition reads: Ren'Py games set some
+//! globals inside `python:` blocks, which the import skips, yet the mapped
+//! conditions still read them. [`phantoms`] pairs those never-introduced
+//! names with the fresh-game value to declare them as.
+
+use std::collections::{BTreeMap, HashSet};
 
 /// Python words that have no Fabellum equivalent inside a condition.
 const PYTHON_WORDS: [&str; 7] = ["is", "in", "if", "else", "True", "False", "None"];
+
+/// Words that are operators or Fabellum literals inside a condition, never
+/// a variable read.
+const CONDITION_WORDS: [&str; 5] = ["and", "or", "not", "true", "false"];
+
+/// What a variable's read sites say about its value: a bare truth test says
+/// a boolean, a comparison with a number an integer, a comparison with a
+/// string (or with another variable) a string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadKind {
+    Bool,
+    Int,
+    Str,
+}
+
+/// The order kinds override each other in: numeric beats string beats
+/// boolean, because `false > 1` would not compile while a bare `if x:`
+/// accepts whatever the variable holds.
+fn rank(kind: ReadKind) -> u8 {
+    match kind {
+        ReadKind::Bool => 0,
+        ReadKind::Str => 1,
+        ReadKind::Int => 2,
+    }
+}
+
+/// One token of a condition. [`Token::Word`] is an operator word (`and`,
+/// `or`, `not`) or a Fabellum literal — it neighbors a name but never
+/// classifies it and is never a read itself.
+#[derive(Debug)]
+enum Token<'a> {
+    Name(&'a str),
+    Number,
+    Str,
+    Op,
+    Word,
+}
 
 /// Returns true when `condition` is a Fabellum Script expression. Member
 /// access (`a.b`), calls (`f(x)`), subscripts (`a[i]`), and Python-only
@@ -69,9 +113,229 @@ fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
+/// The variables `condition` reads, in order of first appearance, each with
+/// the kind its read sites imply. A name read several ways keeps the
+/// strongest kind.
+pub(super) fn reads(condition: &str) -> Vec<(String, ReadKind)> {
+    let tokens = tokenize(condition);
+    let mut out: Vec<(String, ReadKind)> = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let Token::Name(name) = token else {
+            continue;
+        };
+        let kind = neighbor_kind(&tokens, index);
+        match out.iter_mut().find(|(seen, _)| seen == name) {
+            Some((_, seen)) if rank(*seen) < rank(kind) => *seen = kind,
+            Some((_, _)) => {}
+            None => out.push(((*name).to_owned(), kind)),
+        }
+    }
+    out
+}
+
+/// Splits a condition into tokens. String literals are one token; a `-`
+/// before a digit, at the start or after an operator, belongs to the number
+/// (`x == -1`). Anything outside the shared subset ends the scan —
+/// [`is_fabellum`] rejected those conditions before [`reads`] ever sees
+/// them.
+fn tokenize(condition: &str) -> Vec<Token<'_>> {
+    let mut tokens = Vec::new();
+    let mut rest = condition;
+    while let Some(first) = rest.chars().next() {
+        if first.is_whitespace() {
+            rest = &rest[first.len_utf8()..];
+        } else if first == '"' || first == '\'' {
+            let Some(end) = string_span(rest) else {
+                break;
+            };
+            tokens.push(Token::Str);
+            rest = &rest[end..];
+        } else if first.is_ascii_digit() {
+            tokens.push(Token::Number);
+            rest = &rest[number_span(rest)..];
+        } else if first == '-' && is_negative(rest, tokens.last()) {
+            tokens.push(Token::Number);
+            rest = &rest[1 + number_span(&rest[1..])..];
+        } else if first.is_alphabetic() || first == '_' {
+            let end = word_span(rest);
+            let word = &rest[..end];
+            tokens.push(if CONDITION_WORDS.contains(&word) {
+                Token::Word
+            } else {
+                Token::Name(word)
+            });
+            rest = &rest[end..];
+        } else if "=<>!+-*/%".contains(first) {
+            tokens.push(Token::Op);
+            rest = &rest[op_span(rest)..];
+        } else {
+            break;
+        }
+    }
+    tokens
+}
+
+/// True when `-` at the start of `rest` opens a negative number: a digit
+/// follows and no value token precedes it.
+fn is_negative(rest: &str, previous: Option<&Token<'_>>) -> bool {
+    rest.chars().nth(1).is_some_and(|ch| ch.is_ascii_digit())
+        && previous.is_none_or(|token| matches!(token, Token::Op))
+}
+
+/// The length of the string literal at the start of `text`, escapes
+/// included.
+fn string_span(text: &str) -> Option<usize> {
+    let quote = text.chars().next()?;
+    let mut escaped = false;
+    for (offset, ch) in text.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == quote {
+            return Some(offset + ch.len_utf8());
+        }
+    }
+    None
+}
+
+/// The length of the number at the start of `text`: digits and at most one
+/// decimal point between digits.
+fn number_span(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut end = 0;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    if end < bytes.len() && bytes[end] == b'.' {
+        let mut dot = end + 1;
+        while dot < bytes.len() && bytes[dot].is_ascii_digit() {
+            dot += 1;
+        }
+        if dot > end + 1 {
+            end = dot;
+        }
+    }
+    end
+}
+
+/// The length of the word at the start of `text`.
+fn word_span(text: &str) -> usize {
+    text.char_indices()
+        .find(|&(_, ch)| !is_word_char(ch))
+        .map_or(text.len(), |(offset, _)| offset)
+}
+
+/// The length of the operator run at the start of `text` (`==`, `>=`, …).
+fn op_span(text: &str) -> usize {
+    text.char_indices()
+        .find(|&(_, ch)| !"=<>!+-*/%".contains(ch))
+        .map_or(text.len(), |(offset, _)| offset)
+}
+
+/// The kind the name at `index` takes from its neighbors: an operator next
+/// to a number says integer, next to a string or another name says string;
+/// anything else (bare, `and`/`or`/`not`) says boolean. Both sides count,
+/// strongest wins.
+fn neighbor_kind(tokens: &[Token<'_>], index: usize) -> ReadKind {
+    let right = side_kind(tokens.get(index + 1), tokens.get(index + 2));
+    let left = index
+        .checked_sub(1)
+        .and_then(|i| side_kind(tokens.get(i), i.checked_sub(1).and_then(|j| tokens.get(j))));
+    match (right, left) {
+        (Some(x), Some(y)) => Some(if rank(x) >= rank(y) { x } else { y }),
+        // One side says nothing (bare, or an `and`/`or`/`not` neighbor);
+        // `(None, None)` is covered by the or-pattern with `kind = None`.
+        (kind, None) | (None, kind) => kind,
+    }
+    .unwrap_or(ReadKind::Bool)
+}
+
+/// The kind implied when `between` is an operator and `other` the token
+/// beyond it.
+fn side_kind(between: Option<&Token<'_>>, other: Option<&Token<'_>>) -> Option<ReadKind> {
+    match (between?, other?) {
+        (Token::Op, Token::Number) => Some(ReadKind::Int),
+        // A string literal, or another name the two must agree with.
+        (Token::Op, Token::Str | Token::Name(_)) => Some(ReadKind::Str),
+        _ => None,
+    }
+}
+
+/// The variables read in conditions but never introduced — Ren'Py globals
+/// set in `python:` blocks, which the import skips — each paired with the
+/// fresh-game value to declare it as. Sorted by name, so imports are stable.
+pub(crate) fn phantoms(
+    reads: &[(String, ReadKind)],
+    declared: &HashSet<String>,
+) -> Vec<(String, &'static str)> {
+    let mut merged: BTreeMap<String, ReadKind> = BTreeMap::new();
+    for (name, kind) in reads {
+        let slot = merged.entry(name.clone()).or_insert(*kind);
+        if rank(*kind) > rank(*slot) {
+            *slot = *kind;
+        }
+    }
+    merged
+        .into_iter()
+        .filter(|(name, _)| !declared.contains(name))
+        .map(|(name, kind)| {
+            let value = match kind {
+                ReadKind::Bool => "false",
+                ReadKind::Int => "0",
+                ReadKind::Str => "\"\"",
+            };
+            (name, value)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_fabellum;
+    use super::{ReadKind, is_fabellum, reads};
+
+    #[test]
+    fn reads_classify_bare_names_as_bool() {
+        assert_eq!(
+            reads("not tc_text or playthroughflag"),
+            [
+                ("tc_text".to_owned(), ReadKind::Bool),
+                ("playthroughflag".to_owned(), ReadKind::Bool),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_classify_compared_names() {
+        assert_eq!(reads("score > 1"), [("score".to_owned(), ReadKind::Int)]);
+        assert_eq!(
+            reads("end_id == \"bad\""),
+            [("end_id".to_owned(), ReadKind::Str)]
+        );
+        assert_eq!(reads("x != -1.5"), [("x".to_owned(), ReadKind::Int)]);
+        // A name compared with another name is a string: the two must agree.
+        assert_eq!(
+            reads("_return == m1"),
+            [
+                ("_return".to_owned(), ReadKind::Str),
+                ("m1".to_owned(), ReadKind::Str)
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_keep_the_strongest_kind() {
+        // Bare in one place, numeric in another: the numeric compare wins,
+        // because `false > 1` would not compile.
+        assert_eq!(reads("x or x > 1"), [("x".to_owned(), ReadKind::Int)]);
+    }
+
+    #[test]
+    fn reads_ignore_literals_keywords_and_arithmetic_only_numbers() {
+        assert_eq!(reads("1 + 2 > 3"), Vec::new());
+        assert_eq!(reads("true and false"), Vec::new());
+        assert_eq!(reads("x % 2 == 0"), [("x".to_owned(), ReadKind::Int)]);
+    }
 
     #[test]
     fn accepts_plain_expressions() {

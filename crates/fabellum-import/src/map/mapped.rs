@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 
+use super::condition;
 use crate::Diagnostic;
 
 /// The result of mapping one Ren'Py script: hoisted definition blocks, the
@@ -23,11 +24,21 @@ pub(crate) struct Mapped {
     pub tables: Vec<(String, Vec<(String, String)>)>,
     /// `let` lines from `define`/`default` inside `init` blocks.
     pub init_defines: Vec<String>,
+    /// Top-level `let` lines fabricated for variables the conditions read
+    /// but no script introduces (Ren'Py globals set in `python:` blocks).
+    pub phantom_lets: Vec<String>,
     /// The mapped statement lines, labels and blocks included.
     pub statements: Vec<String>,
     /// Names this script introduced with `define`/`default`: project-wide,
     /// because the merged script hoists every `let` to the top.
     pub defined: HashSet<String>,
+    /// Variables this script's conditions read, with the kind each read
+    /// implies — a project import declares the ones nothing introduces.
+    pub reads: Vec<(String, condition::ReadKind)>,
+    /// Every name this script knows after mapping: the project-wide set it
+    /// was seeded with plus whatever `define`/`default`/`$ x = …`
+    /// introduced here.
+    pub declared: HashSet<String>,
     pub warnings: Vec<Diagnostic>,
     pub errors: Vec<Diagnostic>,
 }
@@ -42,6 +53,7 @@ impl Mapped {
         out.extend(self.transforms.iter().cloned());
         out.extend(format_tables(&self.tables));
         out.extend(self.init_defines.iter().cloned());
+        out.extend(self.phantom_lets.iter().cloned());
         out.extend(self.statements.iter().cloned());
         if out.is_empty() {
             String::new()
