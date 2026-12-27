@@ -645,6 +645,61 @@ fn a_load_restores_the_label_entry_state_not_the_save_point_state() {
     assert!(save.contains("\"score\": 0"), "{save}");
 }
 
+/// A `call` boundary must not leak the caller's utterance count into the
+/// callee: a save on the called label's first line has to record the resume
+/// point from the callee's top, where the load replays it. Before the fix
+/// the point was counted across the call boundary (the caller's lines
+/// included), so the load replayed past the saved line and skipped it.
+#[test]
+fn a_load_counts_the_resume_point_from_the_called_label_top() {
+    let scratch = Scratch::new("call-resume");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "label start:\n    narrator \"line one\"\n    narrator \"line two\"\n    call inner\nlabel inner:\n    narrator \"line three\"\n    save \"s1\"\n    menu:\n        \"continue\":\n            narrator \"fresh run\"\n        \"reload\":\n            load \"s1\"\n",
+    )
+    .expect("write story");
+    assert!(run(scratch.path(), &["build", "demo"]).status.success());
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    let mut child = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        // Pick "reload" at the menu (the load), then "continue" on the menu
+        // the replay re-displays.
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"2\n1\n")
+            .expect("write choices");
+    }
+    let out = child.wait_with_output().expect("game output");
+    let played = stdout_text(&out);
+    // The load jumps to `inner`, so the caller's lines never replay; the
+    // saved line — the callee's first — replays and renders.
+    assert_eq!(played.matches("line one").count(), 1, "{played}");
+    assert_eq!(played.matches("line two").count(), 1, "{played}");
+    assert_eq!(played.matches("line three").count(), 2, "{played}");
+    assert!(played.contains("fresh run"), "{played}");
+    let notes = stderr_text(&out);
+    assert!(notes.contains("saved s1"), "{notes}");
+    assert!(notes.contains("loaded s1"), "{notes}");
+    let save =
+        std::fs::read_to_string(scratch.path().join("demo/saves/s1.json")).expect("save file");
+    assert!(save.contains("\"label\": \"inner\""), "{save}");
+    // The resume point counts from the callee's top: the saved line is its
+    // first utterance, index 0 — not the caller's index 2.
+    assert!(save.contains("\"point\": 0"), "{save}");
+}
+
 #[test]
 fn a_pass_menu_choice_runs_in_the_terminal() {
     let scratch = Scratch::new("pass");

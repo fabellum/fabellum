@@ -23,8 +23,12 @@ pub(super) fn generate_jump(out: &mut String, label: &str, depth: usize, ctx: &C
 
 /// A `call` passes its arguments positionally to the target label's
 /// parameters; omitted trailing parameters fall back to their defaults
-/// (spec §4.1). The jump-pending guard after the call lets a save-load
-/// requested inside the callee unwind the caller.
+/// (spec §4.1). The call boundary opens a fresh label window
+/// (`push_call_window`) so a save inside the callee records its resume point
+/// from the callee's top, where the load replays it. The jump-pending guard
+/// after the call lets a save-load requested inside the callee unwind the
+/// caller; when pending, its `return` skips the matching `pop_call_window`
+/// because the scheduled label has already opened its own window.
 pub(super) fn generate_call(
     out: &mut String,
     label: &str,
@@ -46,6 +50,7 @@ pub(super) fn generate_call(
     }
     let separator = if call_args.is_empty() { "" } else { ", " };
     let pad = "    ".repeat(depth);
+    line(out, &format!("{pad}game.push_call_window();"));
     line(
         out,
         &format!(
@@ -56,6 +61,7 @@ pub(super) fn generate_call(
     line(out, &format!("{pad}if game.jump_pending() {{"));
     line(out, &format!("{pad}    return;"));
     line(out, &format!("{pad}}}"));
+    line(out, &format!("{pad}game.pop_call_window();"));
     Ok(())
 }
 

@@ -665,10 +665,12 @@ async fn start<R: Renderer>(game: &mut Game<R>, story: &mut Story) {
         return;
     }
     game.hide("mei", None).await;
+    game.push_call_window();
     Box::pin(greet(game, story)).await;
     if game.jump_pending() {
         return;
     }
+    game.pop_call_window();
     game.narrator("We talked.").await;
     if fabellum_runtime::save::handle_overlay(game, "start", &mut ()).await {
         return;

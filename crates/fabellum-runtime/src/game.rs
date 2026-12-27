@@ -42,6 +42,13 @@ pub struct Game<R> {
     /// save-point variables alone would double-apply the replayed prefix's
     /// side effects.
     label_entries: HashMap<String, Variables>,
+    /// Saved label windows across `call` boundaries: each entry holds the
+    /// caller's `(label_utterances, label_base)` while the callee runs, so the
+    /// callee counts its own utterances from its top and the caller's window
+    /// is restored when the call returns. A save inside the callee then
+    /// records its resume point from the callee's top — where the load
+    /// replays it — instead of across the call boundary.
+    call_windows: Vec<(usize, usize)>,
     main_menu: bool,
     main_menu_choice: Option<usize>,
     renderer: R,
@@ -80,6 +87,7 @@ impl<R: Renderer> Game<R> {
             label_utterances: 0,
             label_base: 0,
             label_entries: HashMap::new(),
+            call_windows: Vec::new(),
             main_menu: false,
             main_menu_choice: None,
             renderer,
@@ -105,6 +113,27 @@ impl<R: Renderer> Game<R> {
     fn start_label_window(&mut self) {
         self.label_utterances = 0;
         self.label_base = self.journal.len();
+    }
+
+    /// Opens a fresh label window for a `call` callee: pushes the caller's
+    /// window onto the stack and restarts the count, so the callee's utterances
+    /// — and any save's resume point — are measured from the callee's top. A
+    /// `jump`/save-load inside the callee schedules a new label through
+    /// `begin` (its own window); the caller's jump-pending guard then unwinds
+    /// without the matching pop, leaving the stack for the next run to reset.
+    pub fn push_call_window(&mut self) {
+        self.call_windows
+            .push((self.label_utterances, self.label_base));
+        self.start_label_window();
+    }
+
+    /// Restores the caller's label window once a `call` returns. A no-op on an
+    /// empty stack, so a top-level label that is called nowhere is unaffected.
+    pub fn pop_call_window(&mut self) {
+        if let Some((utterances, base)) = self.call_windows.pop() {
+            self.label_utterances = utterances;
+            self.label_base = base;
+        }
     }
 
     /// Starts a scene; `.at(...)`/`.with(...)` refine it and `.play().await`

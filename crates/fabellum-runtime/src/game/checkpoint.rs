@@ -79,6 +79,7 @@ impl<R: Renderer> Game<R> {
         self.journal.start_replay(target);
         self.pre_rollback_sprites = std::mem::take(&mut self.sprites);
         self.zorders.clear();
+        self.call_windows.clear();
         self.renderer
             .update_journal(self.journal.entries(), self.journal.len());
         eprintln!("fabellum: rolled back to {target}");
@@ -99,6 +100,7 @@ impl<R: Renderer> Game<R> {
         });
         self.journal.reset(base, point, menu_choices);
         self.pre_rollback_sprites = Vec::new();
+        self.call_windows.clear();
         self.renderer.update_journal(self.journal.entries(), 0);
     }
 
