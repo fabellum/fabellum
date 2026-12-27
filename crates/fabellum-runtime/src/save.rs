@@ -16,12 +16,14 @@
 //! `saved_at` (Unix seconds) and paired with an optional `saves/<slot>.png`
 //! thumbnail of the frame at save time.
 
+mod naming;
+
 use std::cmp::Ordering;
 use std::fs;
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{game::Game, render::Renderer};
+use naming::{read_path, slot_path, thumbnail_for_stem, thumbnail_path};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -234,7 +236,7 @@ pub fn write(
 /// its state. A missing or corrupt slot warns on stderr and returns `None`,
 /// leaving the story running.
 pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
-    let path = slot_path(slot);
+    let path = read_path(slot);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) => {
@@ -288,7 +290,7 @@ pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
 /// failing silently.
 #[must_use]
 pub fn has(slot: &str) -> bool {
-    let Ok(text) = fs::read_to_string(slot_path(slot)) else {
+    let Ok(text) = fs::read_to_string(read_path(slot)) else {
         return false;
     };
     serde_json::from_str::<Value>(&text)
@@ -299,7 +301,7 @@ pub fn has(slot: &str) -> bool {
 /// was written, and its thumbnail file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotMeta {
-    /// The slot name (the file stem under `saves/`).
+    /// The slot name, decoded from the file stem under `saves/`.
     pub slot: String,
     /// The label the checkpoint resumes at.
     pub label: String,
@@ -340,10 +342,11 @@ pub fn slots() -> Vec<SlotMeta> {
             continue;
         };
         let saved_at = parsed.get("saved_at").and_then(Value::as_u64);
-        let thumb = thumbnail_path(&stem.to_string_lossy());
+        let stem = stem.to_string_lossy();
+        let thumb = thumbnail_for_stem(&stem);
         let thumbnail = thumb.exists().then(|| thumb.to_string_lossy().to_string());
         listed.push(SlotMeta {
-            slot: stem.to_string_lossy().to_string(),
+            slot: naming::decode(&stem),
             label: label.to_string(),
             saved_at,
             thumbnail,
@@ -360,35 +363,11 @@ pub fn slots() -> Vec<SlotMeta> {
     listed
 }
 
-/// `saves/<slot>.json` under the working directory.
-fn slot_path(slot: &str) -> PathBuf {
-    PathBuf::from("saves").join(format!("{}.json", safe_name(slot)))
-}
-
-/// `saves/<slot>.png` under the working directory: the save's thumbnail.
-fn thumbnail_path(slot: &str) -> PathBuf {
-    PathBuf::from("saves").join(format!("{}.png", safe_name(slot)))
-}
-
 /// Seconds since the Unix epoch; 0 when the clock predates 1970.
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
-}
-
-/// Maps a slot name to a filename-safe stem: anything outside
-/// `[A-Za-z0-9_-]` becomes `_`.
-fn safe_name(slot: &str) -> String {
-    slot.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -398,7 +377,7 @@ mod tests {
 
     use serde_json::{Map, Value};
 
-    use super::{Checkpoint, Resume, has, read, slots, write};
+    use super::{Checkpoint, Resume, has, naming, read, slots, write};
 
     /// Tests share the crate's working directory, so slots stay unique.
     fn cleanup(slot: &str) {
@@ -593,11 +572,83 @@ mod tests {
             },
             None,
         );
-        let path = Path::new("saves/unit_weird_slot.json");
+        let path = naming::slot_path("unit/weird:slot");
         assert!(path.exists(), "checkpoint lands at {}", path.display());
+        assert_eq!(
+            path,
+            Path::new("saves/unit%2Fweird%3Aslot.json"),
+            "unexpected slot filename"
+        );
         let state = read("unit/weird:slot", |_| {}).expect("round trip");
         assert_eq!(state.label, "mid");
         let _ = fs::remove_file(path);
+    }
+
+    /// Slots whose names differ only in non-ASCII characters must not
+    /// collapse into one file: «да» and «ок» keep their own saves.
+    #[test]
+    fn non_ascii_slots_keep_their_own_files() {
+        write(
+            "act-yes",
+            "да",
+            &Checkpoint::default(),
+            0,
+            None,
+            |vars| {
+                vars.insert("who".into(), Value::from("yes"));
+            },
+            Some(vec![1u8; 16]),
+        );
+        write(
+            "act-ok",
+            "ок",
+            &Checkpoint::default(),
+            0,
+            None,
+            |vars| {
+                vars.insert("who".into(), Value::from("ok"));
+            },
+            Some(vec![2u8; 16]),
+        );
+        assert!(has("да"));
+        assert!(has("ок"));
+        assert_eq!(
+            fs::read(naming::thumbnail_path("да")).expect("да thumbnail"),
+            vec![1u8; 16]
+        );
+        assert_eq!(
+            fs::read(naming::thumbnail_path("ок")).expect("ок thumbnail"),
+            vec![2u8; 16]
+        );
+        let mut seen = Map::new();
+        let state = read("да", |vars| seen = vars.clone()).expect("да loads");
+        assert_eq!(state.label, "act-yes");
+        assert_eq!(seen.get("who"), Some(&Value::from("yes")));
+        let mut listed: Vec<String> = slots()
+            .into_iter()
+            .map(|meta| meta.slot)
+            .filter(|slot| slot == "да" || slot == "ок")
+            .collect();
+        listed.sort();
+        assert_eq!(listed, vec!["да".to_string(), "ок".to_string()]);
+        for slot in ["да", "ок"] {
+            let _ = fs::remove_file(naming::slot_path(slot));
+        }
+    }
+
+    /// A slot written under the old underscore-sanitized name still loads:
+    /// the new encoding only changes where saves are written from now on.
+    #[test]
+    fn legacy_sanitized_slot_names_still_load() {
+        fs::create_dir_all("saves").expect("saves dir");
+        fs::write(
+            "saves/unit_old_slot.json",
+            r#"{"label": "mid", "variables": {}}"#,
+        )
+        .expect("write legacy save");
+        let state = read("unit/old:slot", |_| {}).expect("legacy save loads");
+        assert_eq!(state.label, "mid");
+        fs::remove_file("saves/unit_old_slot.json").expect("cleanup");
     }
 
     #[test]
