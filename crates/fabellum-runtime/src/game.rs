@@ -27,6 +27,13 @@ pub struct Game<R> {
     sprites: Vec<(String, Option<String>)>,
     journal: Journal,
     pre_rollback_sprites: Vec<(String, Option<String>)>,
+    /// Input statements executed since the current label began, suppressed
+    /// replay passes included: the label window a save's resume point counts
+    /// in, because a load re-runs the label from its top.
+    label_utterances: usize,
+    /// Journal entry count when the current label began; the label's own
+    /// entries are `[label_base ..]`, which is where its menu picks live.
+    label_base: usize,
     main_menu: bool,
     main_menu_choice: Option<usize>,
     renderer: R,
@@ -61,6 +68,8 @@ impl<R: Renderer> Game<R> {
             sprites: Vec::new(),
             journal: Journal::new(),
             pre_rollback_sprites: Vec::new(),
+            label_utterances: 0,
+            label_base: 0,
             main_menu: false,
             main_menu_choice: None,
             renderer,
@@ -72,11 +81,20 @@ impl<R: Renderer> Game<R> {
     /// Sets `label` as the next label for the dispatcher to run.
     pub fn begin(&mut self, label: &str) {
         self.pending_label = Some(label.to_string());
+        self.start_label_window();
     }
 
     /// Jumps to `label`: the dispatcher runs it after the current label.
     pub fn jump(&mut self, label: &str) {
-        self.pending_label = Some(label.to_string());
+        self.begin(label);
+    }
+
+    /// Opens a fresh label window: the dispatcher is about to run the label
+    /// that `begin`/`jump` scheduled, so its utterance count starts at zero
+    /// and its journal entries start at the current end.
+    fn start_label_window(&mut self) {
+        self.label_utterances = 0;
+        self.label_base = self.journal.len();
     }
 
     /// Starts a scene; `.at(...)`/`.with(...)` refine it and `.play().await`
@@ -1344,7 +1362,7 @@ mod tests {
         assert_eq!(*journal.borrow(), game.journal().entries());
         assert_eq!(copied_entries.get(), 1027);
 
-        game.reset_journal(42);
+        game.reset_journal(42, None);
         assert!(journal.borrow().is_empty());
         assert_eq!(copied_entries.get(), 1027);
     }

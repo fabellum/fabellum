@@ -4,6 +4,8 @@
 //! Rollback journal: every input statement the player saw, and the replay
 //! state that rewinds the story to an earlier one (spec §4.15).
 
+use std::collections::VecDeque;
+
 /// What kind of input statement an entry records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalKind {
@@ -87,6 +89,19 @@ pub enum Utterance {
     Live,
 }
 
+/// A replay in flight: which utterance renders again, and the picks a load
+/// replay answers its suppressed menus with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Replay {
+    /// The utterance index that renders again; the replay ends there.
+    target: usize,
+    /// Picks for the menus the replay suppresses, in order. A load replay
+    /// fills this from the save — the journal history was cleared with the
+    /// old run, so a suppressed menu can't read its pick from it. A rewind
+    /// replay leaves it empty and reads its picks from the history it kept.
+    menu_choices: VecDeque<usize>,
+}
+
 /// The story's input-statement history plus the replay state that rewinds it.
 ///
 /// Index `k` is the k-th input statement from the story start; replay counts
@@ -99,7 +114,7 @@ pub enum Utterance {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Journal {
     entries: Vec<JournalEntry>,
-    replay: Option<usize>,
+    replay: Option<Replay>,
     replay_count: usize,
     /// Entry count when the current run began; checkpoints store it.
     base: usize,
@@ -146,7 +161,8 @@ impl Journal {
     /// Announces an input statement and says how it behaves: `Live` in normal
     /// play, `Suppressed` before the replay target, `Resumed` at it.
     pub fn begin(&mut self, entry: JournalEntry) -> Utterance {
-        match self.replay {
+        let target = self.replay.as_ref().map(|replay| replay.target);
+        match target {
             None => {
                 self.entries.push(entry);
                 Utterance::Live
@@ -172,9 +188,14 @@ impl Journal {
     }
 
     /// Arms a rewind to entry `target`: the next `target` input statements are
-    /// suppressed, the target renders and replay ends.
+    /// suppressed, the target renders and replay ends. A rewind keeps the
+    /// journal history, so suppressed menus read their picks from it — the
+    /// choice queue stays empty.
     pub fn start_replay(&mut self, target: usize) {
-        self.replay = Some(target);
+        self.replay = Some(Replay {
+            target,
+            menu_choices: VecDeque::new(),
+        });
         self.replay_count = 0;
     }
 
@@ -182,20 +203,34 @@ impl Journal {
     /// the old run recorded, and indices count from `base` so a rewind target
     /// stays valid across the load. A load uses it so the new run's indices
     /// start from zero instead of continuing the old run's count.
-    pub fn reset(&mut self, base: usize) {
+    ///
+    /// When `resume` is `Some(point)`, the run is a load replay: the story
+    /// re-executes from the resumed label's top, the first `point` input
+    /// statements are suppressed, and the one at `point` renders — the story
+    /// picks up exactly where the save was written. The suppressed menus are
+    /// answered with `menu_choices`, the picks the save recorded (the history
+    /// they were made in is gone). `None` is a plain new run (a legacy save
+    /// with no recorded position, or a fresh start).
+    pub fn reset(&mut self, base: usize, resume: Option<usize>, menu_choices: Vec<usize>) {
         self.entries.clear();
-        self.replay = None;
         self.replay_count = 0;
         self.base = base;
+        self.replay = resume.map(|target| Replay {
+            target,
+            menu_choices: VecDeque::from(menu_choices),
+        });
     }
 
     /// The choice the player recorded for the menu entry just suppressed, so
-    /// a rewind replay answers menus with their original picks and lands
-    /// exactly on the target.
-    #[must_use]
-    pub fn recorded_choice(&self) -> Option<usize> {
+    /// replays answer menus with their original picks. A rewind replay reads
+    /// the pick from the journal history it kept; a load replay pops the pick
+    /// the save recorded, since its history was cleared with the old run.
+    pub fn recorded_choice(&mut self) -> Option<usize> {
         let index = self.replay_count.checked_sub(1)?;
-        self.entries.get(index)?.choice
+        match self.entries.get(index) {
+            Some(entry) => entry.choice,
+            None => self.replay.as_mut()?.menu_choices.pop_front(),
+        }
     }
 
     /// Records the choice the player just made for the newest entry.
@@ -284,7 +319,7 @@ mod tests {
 
     #[test]
     fn recorded_choice_is_none_before_any_replay() {
-        let journal = Journal::new();
+        let mut journal = Journal::new();
         assert_eq!(journal.recorded_choice(), None);
     }
 
@@ -312,7 +347,7 @@ mod tests {
     fn reset_starts_a_fresh_run_at_the_given_base() {
         let mut journal = Journal::new();
         journal.begin(JournalEntry::narrator("Old run."));
-        journal.reset(3);
+        journal.reset(3, None, Vec::new());
         assert_eq!(journal.base(), 3);
         assert!(journal.is_empty());
         assert!(!journal.is_replaying());
@@ -322,5 +357,77 @@ mod tests {
         );
         assert_eq!(journal.len(), 1);
         assert_eq!(journal.entries()[0], JournalEntry::narrator("New run."));
+    }
+
+    #[test]
+    fn a_load_replay_suppresses_until_the_saved_position_then_resumes() {
+        // The save recorded the run at 2 utterances; the load replays the
+        // label from its top, suppressing the first two and resuming at the
+        // third — the line the player saved on.
+        let mut journal = Journal::new();
+        journal.reset(0, Some(2), Vec::new());
+        assert!(journal.is_replaying());
+        assert_eq!(
+            journal.begin(JournalEntry::narrator("First.")),
+            Utterance::Suppressed
+        );
+        assert_eq!(
+            journal.begin(JournalEntry::narrator("Second.")),
+            Utterance::Suppressed
+        );
+        assert_eq!(
+            journal.begin(JournalEntry::narrator("Third.")),
+            Utterance::Resumed
+        );
+        assert!(!journal.is_replaying());
+        assert_eq!(
+            journal.begin(JournalEntry::narrator("Fourth.")),
+            Utterance::Live
+        );
+        // The suppressed lines never entered the journal; the resumed line and
+        // the live one did.
+        assert_eq!(journal.len(), 2);
+        assert_eq!(journal.entries()[0], JournalEntry::narrator("Third."));
+        assert_eq!(journal.entries()[1], JournalEntry::narrator("Fourth."));
+    }
+
+    #[test]
+    fn a_load_replay_at_the_first_position_resumes_immediately() {
+        let mut journal = Journal::new();
+        journal.reset(0, Some(0), Vec::new());
+        assert!(journal.is_replaying());
+        assert_eq!(
+            journal.begin(JournalEntry::narrator("First.")),
+            Utterance::Resumed
+        );
+        assert!(!journal.is_replaying());
+    }
+
+    #[test]
+    fn a_load_replay_answers_suppressed_menus_with_the_saved_picks() {
+        // A load clears the journal history, so a suppressed menu can't read
+        // its pick from it: the save carries the picks, and the replay pops
+        // them in order — the first menu took the second option, the second
+        // the first one.
+        let mut journal = Journal::new();
+        journal.reset(0, Some(3), vec![1, 0]);
+        assert_eq!(
+            journal.begin(JournalEntry::narrator("First.")),
+            Utterance::Suppressed
+        );
+        assert_eq!(
+            journal.begin(JournalEntry::menu("Go. / Stay.")),
+            Utterance::Suppressed
+        );
+        assert_eq!(journal.recorded_choice(), Some(1));
+        assert_eq!(
+            journal.begin(JournalEntry::menu("Left. / Right.")),
+            Utterance::Suppressed
+        );
+        assert_eq!(journal.recorded_choice(), Some(0));
+        assert_eq!(
+            journal.begin(JournalEntry::narrator("Third.")),
+            Utterance::Resumed
+        );
     }
 }

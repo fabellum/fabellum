@@ -384,11 +384,12 @@ fn saves_and_loads_a_checkpoint() {
     }
     let out = child.wait_with_output().expect("game output");
     let played = String::from_utf8_lossy(&out.stdout).into_owned();
-    // The load jumped back to `start`: its opening ran twice.
+    // The load replayed `start` to the saved line: `opening` rendered twice,
+    // but the line before it — the one the replay suppresses — never did.
     assert_eq!(played.matches("opening").count(), 2, "{played}");
     assert_eq!(
         played.matches("checkpoint variables restored").count(),
-        2,
+        1,
         "{played}"
     );
     assert!(played.contains("fresh"), "{played}");
@@ -444,7 +445,7 @@ fn the_overlay_statement_lists_slots_and_back_or_load() {
     let notes = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(notes.contains("saved s1"), "{notes}");
     assert!(!notes.contains("loaded s1"), "{notes}");
-    // Second run: picking the slot loads it and jumps back to `start`.
+    // Second run: picking the slot loads it and replays to the saved line.
     let mut child = Command::new(&binary)
         .current_dir(scratch.path().join("demo"))
         .stdin(Stdio::piped())
@@ -464,14 +465,74 @@ fn the_overlay_statement_lists_slots_and_back_or_load() {
     let out = child.wait_with_output().expect("game output");
     assert!(out.status.success());
     let played = String::from_utf8_lossy(&out.stdout).into_owned();
-    // The load jumped back to `start`: its opening ran twice, then the
-    // overlay opens again and the exhausted input ends the run at EOF —
-    // before the story ever reaches the text past the overlay.
+    // The load replayed `start` to the saved line: its opening ran twice,
+    // then the overlay opens again and the exhausted input ends the run at
+    // EOF — before the story ever reaches the text past the overlay.
     assert_eq!(played.matches("opening").count(), 2, "{played}");
     assert!(!played.contains("after the overlay"), "{played}");
     assert!(!played.contains("the end"), "{played}");
     let notes = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(notes.contains("loaded s1"), "{notes}");
+}
+
+#[test]
+fn a_load_resumes_at_the_saved_line_not_the_label_top() {
+    // Bug: saving on the second line of a label, then loading, threw the
+    // player back to the label's first line — the load jumped to the label
+    // top instead of the saved utterance. The save records the resume point;
+    // the load replays to it silently and resumes at the line the player
+    // saved on. The guard keeps the load from re-triggering forever: a
+    // top-level `let` runs once at startup (never again on load), and the
+    // save captures the guard already set, so the resumed run sails past it.
+    let scratch = Scratch::new("resume");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    std::fs::write(
+        scratch.path().join("demo/story.fbl"),
+        "let saved = 0\nlabel start:\n    narrator \"The city hums after midnight.\"\n    narrator \"You are late for the meeting — but not by much.\"\n    if saved == 0:\n        saved = 1\n        save \"s1\"\n        load \"s1\"\n    narrator \"She is already here.\"\n",
+    )
+    .expect("write story");
+    assert!(run(scratch.path(), &["build", "demo"]).status.success());
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    // No input statements: the story runs to the end on its own.
+    let out = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game")
+        .wait_with_output()
+        .expect("game output");
+    assert!(out.status.success());
+    let played = stdout_text(&out);
+    // Both lines played before the save. The load then replayed `start` to
+    // the saved line: the first never rendered again, the saved line did,
+    // and the story continued live past it.
+    assert_eq!(
+        played.matches("The city hums after midnight.").count(),
+        1,
+        "{played}"
+    );
+    assert_eq!(
+        played.matches("You are late for the meeting").count(),
+        2,
+        "{played}"
+    );
+    assert_eq!(
+        played.matches("She is already here.").count(),
+        1,
+        "{played}"
+    );
+    let notes = stderr_text(&out);
+    assert!(notes.contains("saved s1"), "{notes}");
+    assert!(notes.contains("loaded s1"), "{notes}");
+    let save =
+        std::fs::read_to_string(scratch.path().join("demo/saves/s1.json")).expect("save file");
+    assert!(save.contains("\"label\": \"start\""), "{save}");
+    // The resume point is the saved utterance's index within the label.
+    assert!(save.contains("\"point\": 1"), "{save}");
 }
 
 #[test]
@@ -592,6 +653,89 @@ fn demo_example_showcases_menu_gallery_and_saves() {
         save.contains("\"music\": \"assets/audio/theme.wav\""),
         "{save}"
     );
+}
+
+#[test]
+fn demo_load_resumes_at_the_saved_line() {
+    // The reported bug: saving on "You are late for the meeting — but not by
+    // much.", then loading it, threw the player back to "The city hums after
+    // midnight." — the label's first line. The load now resumes at the saved
+    // line: the first line never renders again after the load, and the story
+    // continues live past the saved one.
+    //
+    // The demo story has no save of its own on that line, so the test
+    // inserts one — guarded by a top-level `let` that runs once at startup
+    // and is captured by the save already set, so the resumed run sails past
+    // the save/load instead of looping.
+    let scratch = Scratch::new("demo-resume");
+    assert!(run(scratch.path(), &["new", "demo"]).status.success());
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo-vn/story.fbl");
+    let story = std::fs::read_to_string(&example).expect("read example story");
+    let story = story.replace("label start:", "let saved = 0\nlabel start:");
+    let line = "    narrator \"You are late for the meeting — but not by much.\"\n";
+    let guarded = format!(
+        "{line}    if saved == 0:\n        saved = 1\n        save \"1\"\n        load \"1\"\n"
+    );
+    let story = story.replace(line, &guarded);
+    assert!(story.contains("save \"1\""), "guard insertion missed");
+    std::fs::write(scratch.path().join("demo/story.fbl"), story).expect("write story");
+    assert!(run(scratch.path(), &["build", "demo"]).status.success());
+    let binary = scratch
+        .path()
+        .join("demo/.fabellum/build/target/debug/demo");
+    // Title → New Game; the inserted guard saves and loads by itself. The
+    // resumed run reaches the file menu, and the exhausted stdin ends it.
+    let mut child = Command::new(&binary)
+        .current_dir(scratch.path().join("demo"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn game");
+    {
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(b"1\n")
+            .expect("write choice");
+    }
+    let out = child.wait_with_output().expect("game output");
+    assert!(out.status.success());
+    let played = stdout_text(&out);
+    let notes = stderr_text(&out);
+    assert!(notes.contains("saved 1"), "{notes}");
+    assert!(notes.contains("loaded 1"), "{notes}");
+    // Before the save: the two opening lines play once each. After the load,
+    // the story resumes at the second line — the first never plays again,
+    // and the lines after it play once each.
+    assert_eq!(
+        played.matches("The city hums after midnight.").count(),
+        1,
+        "{played}"
+    );
+    assert_eq!(
+        played.matches("You are late for the meeting").count(),
+        2,
+        "{played}"
+    );
+    assert_eq!(
+        played
+            .matches("There you are. I was starting to worry.")
+            .count(),
+        1,
+        "{played}"
+    );
+    assert_eq!(
+        played.matches("Did you bring the file?").count(),
+        1,
+        "{played}"
+    );
+    let save =
+        std::fs::read_to_string(scratch.path().join("demo/saves/1.json")).expect("save file");
+    assert!(save.contains("\"label\": \"opening\""), "{save}");
+    assert!(save.contains("\"point\": 1"), "{save}");
 }
 
 #[test]

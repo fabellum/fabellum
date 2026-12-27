@@ -4,9 +4,9 @@
 //! Checkpoint state, journal updates, and replay for a running story.
 
 use super::Game;
-use crate::journal::{Journal, JournalEntry, Utterance};
+use crate::journal::{Journal, JournalEntry, JournalKind, Utterance};
 use crate::render::Renderer;
-use crate::save::Checkpoint;
+use crate::save::{Checkpoint, Resume};
 
 impl<R: Renderer> Game<R> {
     /// The rollback journal: every input statement the player saw (spec §4.15).
@@ -85,9 +85,45 @@ impl<R: Renderer> Game<R> {
     /// Resets the journal for a load: drops everything the old run recorded
     /// and starts counting from `base`, so the new run's indices stay aligned
     /// with the checkpoint's saved base (spec §4.15b).
-    pub fn reset_journal(&mut self, base: usize) {
-        self.journal.reset(base);
+    ///
+    /// When `resume` is `Some`, the load arms a replay to the saved utterance
+    /// (counted from the resumed label's top) and hands the replay the menu
+    /// picks the save recorded — the history they were made in is gone. The
+    /// load also clears any sprites left over from an earlier rewind: the
+    /// checkpoint rebuilds the stage, so nothing should be hidden at resume.
+    pub fn reset_journal(&mut self, base: usize, resume: Option<Resume>) {
+        let (point, menu_choices) = resume.map_or((None, Vec::new()), |resume| {
+            (Some(resume.point), resume.menu_choices)
+        });
+        self.journal.reset(base, point, menu_choices);
+        self.pre_rollback_sprites = Vec::new();
         self.renderer.update_journal(self.journal.entries(), 0);
+    }
+
+    /// Where a save written right now resumes: the utterance the player saved
+    /// on — counted from the current label's top, because a load re-runs the
+    /// label from there — plus the picks the label's earlier menus recorded,
+    /// which a load replay answers instead of re-asking. `None` before the
+    /// label's first utterance: a load then runs the label from the top.
+    #[must_use]
+    pub fn label_resume(&self) -> Option<Resume> {
+        let point = self.label_utterances.checked_sub(1)?;
+        Some(Resume {
+            point,
+            menu_choices: self.label_menu_choices(point),
+        })
+    }
+
+    /// The player's picks for the current label's menus before utterance
+    /// `point`, in order — the menus a load replay suppresses.
+    fn label_menu_choices(&self, point: usize) -> Vec<usize> {
+        let start = self.label_base.min(self.journal.len());
+        let end = start.saturating_add(point).min(self.journal.len());
+        self.journal.entries()[start..end]
+            .iter()
+            .filter(|entry| entry.kind == JournalKind::Menu)
+            .filter_map(|entry| entry.choice)
+            .collect()
     }
 
     /// Takes the renderer's pending save request (the slot its overlay asked
@@ -131,6 +167,10 @@ impl<R: Renderer> Game<R> {
     /// renders now: a rewind replay suppresses everything before the target
     /// and re-syncs the display at the target itself (spec §4.15).
     pub(super) async fn announce(&mut self, entry: JournalEntry) -> bool {
+        // The label window counts every utterance, suppressed ones included:
+        // a load replay re-executes them all, so the saved position — and the
+        // menu picks before it — are indices in that full count.
+        self.label_utterances += 1;
         let utterance = self.journal.begin(entry);
         if utterance == Utterance::Suppressed {
             return false;

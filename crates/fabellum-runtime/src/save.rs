@@ -8,10 +8,13 @@
 //! [`Checkpoint`] snapshot — music, backdrop, and sprites — so a load rebuilds
 //! the picture and soundtrack as of the save (Ren'Py keeps display state too).
 //! Loading restores the variables and the checkpoint, then jumps back to the
-//! label's top (saves are label-granular: transpiled code keeps no
-//! instruction pointer). Slots live in `saves/<slot>.json` under the game's
-//! working directory, stamped with `saved_at` (Unix seconds) and paired with
-//! an optional `saves/<slot>.png` thumbnail of the frame at save time.
+//! label and replays to the [`Resume`] point: the utterance the player saved
+//! on renders again and the story continues from there. Saves written before
+//! resume points existed (and saves taken before the label's first utterance)
+//! carry no point, so the load runs the label from the top. Slots live in
+//! `saves/<slot>.json` under the game's working directory, stamped with
+//! `saved_at` (Unix seconds) and paired with an optional `saves/<slot>.png`
+//! thumbnail of the frame at save time.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -55,6 +58,7 @@ pub fn write_story(
         slot,
         &game.snapshot(),
         game.journal().base(),
+        game.label_resume().as_ref(),
         |variables| story.capture(variables),
         game.screenshot(),
     );
@@ -70,7 +74,7 @@ pub async fn load_story(
         return false;
     };
     game.restore(state.checkpoint).await;
-    game.reset_journal(state.journal_base);
+    game.reset_journal(state.journal_base, state.resume);
     game.jump(&state.label);
     true
 }
@@ -124,10 +128,34 @@ pub struct Checkpoint {
     pub sprites: Vec<(String, Option<String>)>,
 }
 
+/// Where a loaded story picks up: the utterance to re-render and the menu
+/// picks the replay answers its suppressed menus with.
+///
+/// A load re-runs the saved label from its top; the replay suppresses the
+/// input statements before `point`, renders the one at `point` — the line the
+/// player saved on — and continues live from there. Menus before `point` never
+/// reach the player again, so the save carries their recorded picks: the
+/// journal history they were made in was cleared with the old run.
+///
+/// `crate = "serde"` keeps the derive off the `extern crate` fallback path
+/// (see [`Checkpoint`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "serde")]
+pub struct Resume {
+    /// Input-statement index within the resumed label to re-render; the
+    /// statements before it replay silently.
+    pub point: usize,
+    /// Picks for the label's menus before `point`, in order; a load replay
+    /// answers its suppressed menus with them.
+    #[serde(default)]
+    pub menu_choices: Vec<usize>,
+}
+
 /// What a loaded checkpoint knows: where the story resumes, the display state
 /// to rebuild, and the journal position to resume at.
 pub struct SaveState {
-    /// Label to jump to; the story re-runs from its top.
+    /// Label to jump to; the story re-runs from its top, replaying to the
+    /// `resume` point.
     pub label: String,
     /// Music, backdrop, and sprites as of the save.
     pub checkpoint: Checkpoint,
@@ -135,13 +163,16 @@ pub struct SaveState {
     /// journal here so rewind indices stay aligned across the load. Saves
     /// written before journal checkpoints existed carry 0.
     pub journal_base: usize,
+    /// The utterance the load replays to; `None` for saves written before
+    /// resume points existed, so the load runs the label from the top.
+    pub resume: Option<Resume>,
 }
 
 /// Writes checkpoint `slot`: captures the variables through `capture` and
 /// stores them together with `label`, the display `checkpoint`, the journal
-/// position `journal_base`, and a `saved_at` timestamp. `thumbnail` (PNG
-/// bytes) lands beside the slot as `saves/<slot>.png` for the overlay's
-/// pictures.
+/// position `journal_base`, the [`Resume`] point the load replays to, and a
+/// `saved_at` timestamp. `thumbnail` (PNG bytes) lands beside the slot as
+/// `saves/<slot>.png` for the overlay's pictures.
 ///
 /// Failures (unwritable slot, full disk) warn on stderr and leave the story
 /// running; a thumbnail that will not write never sinks the save itself.
@@ -150,18 +181,26 @@ pub fn write(
     slot: &str,
     checkpoint: &Checkpoint,
     journal_base: usize,
+    resume: Option<&Resume>,
     capture: impl FnOnce(&mut Variables),
     thumbnail: Option<Vec<u8>>,
 ) {
     let mut variables = Map::new();
     capture(&mut variables);
-    let save = serde_json::json!({
+    let mut save = serde_json::json!({
         "label": label,
         "saved_at": now_secs(),
         "journal_base": journal_base,
         "checkpoint": checkpoint,
         "variables": variables,
     });
+    // A save with no resume point keeps the exact shape legacy saves had: the
+    // load runs the label from the top.
+    if let Some(resume) = resume
+        && let Ok(value) = serde_json::to_value(resume)
+    {
+        save["resume"] = value;
+    }
     let path = slot_path(slot);
     if let Some(dir) = path.parent()
         && let Err(error) = fs::create_dir_all(dir)
@@ -226,12 +265,18 @@ pub fn read(slot: &str, restore: impl FnOnce(&Variables)) -> Option<SaveState> {
         .unwrap_or(0)
         .try_into()
         .unwrap_or(0);
+    // Absent, null, or unparsable all mean "no resume point": the load runs
+    // the label from the top, exactly like a save from before resume points.
+    let resume = parsed
+        .get("resume")
+        .and_then(|value| serde_json::from_value::<Resume>(value.clone()).ok());
     restore(variables);
     eprintln!("fabellum: loaded {slot}");
     Some(SaveState {
         label: label.to_string(),
         checkpoint,
         journal_base,
+        resume,
     })
 }
 
@@ -350,7 +395,7 @@ mod tests {
 
     use serde_json::{Map, Value};
 
-    use super::{Checkpoint, has, read, slots, write};
+    use super::{Checkpoint, Resume, has, read, slots, write};
 
     /// Tests share the crate's working directory, so slots stay unique.
     fn cleanup(slot: &str) {
@@ -365,6 +410,7 @@ mod tests {
             "unit-round-trip",
             &Checkpoint::default(),
             0,
+            None,
             |vars| {
                 vars.insert("trust".into(), Value::from(5));
                 vars.insert("rate".into(), Value::from(1.5));
@@ -396,7 +442,7 @@ mod tests {
             scene: Some(("street".to_string(), Some("night".to_string()))),
             sprites: vec![("mei".to_string(), Some("happy".to_string()))],
         };
-        write("mid", "unit-checkpoint", &checkpoint, 2, |_| {}, None);
+        write("mid", "unit-checkpoint", &checkpoint, 2, None, |_| {}, None);
         let state = read("unit-checkpoint", |_| {}).expect("checkpoint exists");
         assert_eq!(state.label, "mid");
         assert_eq!(state.checkpoint, checkpoint);
@@ -422,7 +468,15 @@ mod tests {
     #[test]
     fn has_reports_whether_a_slot_loads() {
         assert!(!has("unit-has-missing"));
-        write("mid", "unit-has", &Checkpoint::default(), 0, |_| {}, None);
+        write(
+            "mid",
+            "unit-has",
+            &Checkpoint::default(),
+            0,
+            None,
+            |_| {},
+            None,
+        );
         assert!(has("unit-has"));
         cleanup("unit-has");
         fs::create_dir_all("saves").expect("saves dir");
@@ -435,6 +489,82 @@ mod tests {
     fn missing_slot_restores_nothing() {
         let state = read("unit-missing-slot", |_| {});
         assert!(state.is_none());
+    }
+
+    /// A save carries the label and the journal position it was written at.
+    #[test]
+    fn a_save_records_the_label_and_its_journal_position() {
+        write(
+            "opening",
+            "unit-point",
+            &Checkpoint::default(),
+            42,
+            None,
+            |_| {},
+            None,
+        );
+        let state = read("unit-point", |_| {}).expect("checkpoint exists");
+        assert_eq!(state.label, "opening");
+        assert_eq!(state.journal_base, 42);
+        cleanup("unit-point");
+    }
+
+    /// A save written before journal checkpoints existed carries position 0,
+    /// so the load falls back to jumping to the label's top.
+    #[test]
+    fn a_legacy_save_carries_the_first_position() {
+        fs::create_dir_all("saves").expect("saves dir");
+        fs::write(
+            "saves/unit-legacy-point.json",
+            r#"{"label": "opening", "variables": {}}"#,
+        )
+        .expect("write legacy save");
+        let state = read("unit-legacy-point", |_| {}).expect("legacy save loads");
+        assert_eq!(state.label, "opening");
+        assert_eq!(state.journal_base, 0);
+        assert_eq!(state.resume, None);
+        cleanup("unit-legacy-point");
+    }
+
+    /// A save carries the utterance its load replays to, and the menu picks
+    /// the replay answers its suppressed menus with.
+    #[test]
+    fn a_save_records_where_the_load_resumes() {
+        let resume = Resume {
+            point: 1,
+            menu_choices: vec![0, 1],
+        };
+        write(
+            "opening",
+            "unit-resume",
+            &Checkpoint::default(),
+            2,
+            Some(&resume),
+            |_| {},
+            None,
+        );
+        let state = read("unit-resume", |_| {}).expect("checkpoint exists");
+        assert_eq!(state.resume, Some(resume));
+        cleanup("unit-resume");
+    }
+
+    /// A save without a resume point keeps the legacy shape: no `resume` key
+    /// in the file at all.
+    #[test]
+    fn a_save_without_a_resume_point_writes_no_key() {
+        write(
+            "opening",
+            "unit-no-resume",
+            &Checkpoint::default(),
+            0,
+            None,
+            |_| {},
+            None,
+        );
+        let text = fs::read_to_string("saves/unit-no-resume.json").expect("save exists");
+        let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
+        assert!(parsed.get("resume").is_none(), "unexpected resume key");
+        cleanup("unit-no-resume");
     }
 
     #[test]
@@ -453,6 +583,7 @@ mod tests {
             "unit/weird:slot",
             &Checkpoint::default(),
             0,
+            None,
             |vars| {
                 vars.insert("x".into(), Value::from(1));
             },
@@ -467,9 +598,9 @@ mod tests {
 
     #[test]
     fn slots_list_valid_checkpoints_sorted_numerically() {
-        write("act1", "1", &Checkpoint::default(), 0, |_| {}, None);
-        write("act2", "2", &Checkpoint::default(), 0, |_| {}, None);
-        write("act10", "10", &Checkpoint::default(), 0, |_| {}, None);
+        write("act1", "1", &Checkpoint::default(), 0, None, |_| {}, None);
+        write("act2", "2", &Checkpoint::default(), 0, None, |_| {}, None);
+        write("act10", "10", &Checkpoint::default(), 0, None, |_| {}, None);
         fs::create_dir_all("saves").expect("saves dir");
         fs::write("saves/bad.json", "{ not json").expect("write junk");
         fs::write("saves/note.txt", "not a save").expect("write note");
@@ -499,6 +630,7 @@ mod tests {
             "unit-stamp",
             &Checkpoint::default(),
             0,
+            None,
             |_| {},
             None,
         );
@@ -522,6 +654,7 @@ mod tests {
             "unit-thumb",
             &Checkpoint::default(),
             0,
+            None,
             |_| {},
             Some(pixels.clone()),
         );
@@ -537,6 +670,7 @@ mod tests {
             "unit-nothumb",
             &Checkpoint::default(),
             0,
+            None,
             |_| {},
             None,
         );
@@ -551,6 +685,7 @@ mod tests {
             "unit-meta",
             &Checkpoint::default(),
             0,
+            None,
             |_| {},
             Some(vec![7u8; 16]),
         );
