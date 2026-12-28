@@ -37,6 +37,11 @@ pub(super) fn rust_expr(
                 if index > 0 {
                     call.push_str(", ");
                 }
+                if matches!(name.as_str(), "unlock" | "has_save" | "is_unlocked")
+                    && !matches!(arg, Expr::Str(_))
+                {
+                    call.push('&');
+                }
                 call.push_str(&rust_expr(arg, vars)?);
             }
             call.push(')');

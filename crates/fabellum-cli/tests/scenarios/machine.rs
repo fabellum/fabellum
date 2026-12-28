@@ -41,10 +41,8 @@ fn machine_matches_terminal_and_restores_a_menu_without_replay() {
     }
 
     // Exercise the generated story without the terminal or a window.
-    let project = dir.join("demo/.fabellum/build");
-    std::fs::create_dir(project.join("tests")).unwrap();
-    std::fs::write(
-        project.join("tests/snapshot.rs"),
+    check_protocol(
+        dir,
         r#"
 include!("../src/main.rs");
 
@@ -74,8 +72,13 @@ fn restore() {
     assert!(game.step(game.ticket(),Event::Advance).is_err());
 }
 "#,
-    )
-    .unwrap();
+    );
+}
+
+fn check_protocol(dir: &std::path::Path, test: &str) {
+    let project = dir.join("demo/.fabellum/build");
+    std::fs::create_dir(project.join("tests")).unwrap();
+    std::fs::write(project.join("tests/snapshot.rs"), test).unwrap();
     let tested = Command::new("cargo")
         .current_dir(project)
         .args(["test", "--target-dir", "target", "--test", "snapshot"])
@@ -94,7 +97,7 @@ fn machine_rejects_unsupported_commands_without_falling_back() {
     let dir = Scratch::new("machine-unsupported");
     std::fs::write(
         dir.path().join("story.fbl"),
-        "label start:\n    let seen: bool = has_save(\"slot\")\n",
+        "label start:\n    let seen: bool = absent(\"slot\")\n",
     )
     .unwrap();
     let result = run(dir.path(), &["run", "--fsm"]);
@@ -160,3 +163,54 @@ fn machine_runs_examples_and_long_cross_page_traces() {
 mod control;
 mod effects;
 mod saves;
+
+#[test]
+fn machine_queries_are_boolean_values() {
+    let source = r#"label start:
+    let key = "absent"
+    let seen: bool = has_save("missing")
+    if seen == is_unlocked("absent"):
+        narrator "equal"
+    $ unlock(key)
+    let unlocked = is_unlocked(key) or has_save("skip")
+    call check(has_save(key), is_unlocked(key))
+    if unlocked:
+        narrator "returned"
+    return
+label check(saved, earned):
+    if not saved and earned:
+        narrator "called"
+    return
+"#;
+    let story = Story::build("query-values", source);
+    let reference = story.play("");
+    assert_eq!(stdout_text(&reference), "equal\ncalled\nreturned\n");
+    std::fs::remove_file(story.0.path().join("demo/achievements.json")).unwrap();
+    let result = run(story.0.path(), &["build", "--fsm", "demo"]);
+    assert!(result.status.success(), "{}", stderr_text(&result));
+    assert_eq!(story.play("").stdout, reference.stdout);
+    check_protocol(
+        story.0.path(),
+        r#"
+include!("../src/main.rs");
+
+#[test]
+fn suspend_once_per_query() {
+    use fabellum_runtime::machine::{Action, Event, Session};
+    let mut game = Session::new(Story::default());
+    let mut send = |event| game.step(game.ticket(),event).unwrap();
+    let key = "absent";
+    assert_eq!(send(Event::Start),Action::HasSave("missing".into()));
+    assert_eq!(send(Event::Answer(false)),Action::IsUnlocked(key.into()));
+    assert_eq!(send(Event::Answer(false)),Action::Say(None,"equal"));
+    assert_eq!(send(Event::Advance),Action::Unlock(key.into()));
+    assert_eq!(send(Event::Completed),Action::IsUnlocked(key.into()));
+    assert_eq!(send(Event::Answer(true)),Action::HasSave(key.into()));
+    assert_eq!(send(Event::Answer(false)),Action::IsUnlocked(key.into()));
+    assert_eq!(send(Event::Answer(true)),Action::Say(None,"called"));
+    assert_eq!(send(Event::Advance),Action::Say(None,"returned"));
+    assert_eq!(send(Event::Advance),Action::Finished);
+}
+"#,
+    );
+}

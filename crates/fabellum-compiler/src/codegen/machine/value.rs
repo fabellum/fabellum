@@ -154,6 +154,25 @@ impl Graph<'_> {
             Expr::Binary { left, op, right } => {
                 return self.value(left)?.binary(*op, self.value(right)?);
             }
+            Expr::Call { name, args } if matches!(name.as_str(), "has_save" | "is_unlocked") => {
+                let [key] = args.as_slice() else {
+                    return Err(error("expected one query argument"));
+                };
+                let key = self.value(key)?.into_type(Kind::Str)?;
+                let action = if name == "has_save" {
+                    "HasSave"
+                } else {
+                    "IsUnlocked"
+                };
+                // On resumption reuse only answers from this transition. Native
+                // short circuiting determines which requests are actually issued.
+                (
+                    format!(
+                        "(match answers.next() {{ Some(v)=>*v, None=>return Ok(Some(Action::{action}({key}))) }})"
+                    ),
+                    Kind::Bool,
+                )
+            }
             Expr::Null | Expr::Call { .. } => return Err(error("unsupported FSM expression")),
         };
         Ok(Value { code, kind })

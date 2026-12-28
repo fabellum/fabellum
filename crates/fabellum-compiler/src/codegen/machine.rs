@@ -31,7 +31,7 @@ enum Edge<'a> {
     Jump(&'a str),
     Call(&'a str, &'a [Expr], usize),
     Goto(usize),
-    Reply(usize, usize),
+    Unlock(String, usize),
     Write(String, usize),
     Branch(String, usize, usize),
 }
@@ -129,10 +129,13 @@ impl<'a> Graph<'a> {
             Statement::Expr {
                 expr: Expr::Call { name, args },
             } if name == "unlock" => {
-                let [Expr::Str(key)] = args.as_slice() else {
-                    return Err(error("expected a literal achievement name"));
+                let [key] = args.as_slice() else {
+                    return Err(error("expected one achievement name"));
                 };
-                Edge::Wait(format!("Unlock({})", rust_string(key)), next)
+                Edge::Unlock(self.value(key)?.into_type(super::ty::RustType::Str)?, next)
+            }
+            Statement::Expr { expr } => {
+                Edge::Write(format!("let _={}", self.value(expr)?.code), next)
             }
             Statement::Return => {
                 return Ok(0);

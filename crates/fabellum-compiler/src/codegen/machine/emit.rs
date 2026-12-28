@@ -14,9 +14,9 @@ impl Graph<'_> {
             Edge::Jump(name) => self.transfer(name, &[], None)?,
             Edge::Call(name, args, next) => self.transfer(name, args, Some(*next))?,
             Edge::Goto(next) => format!("self.pc={next}; Ok(None)"),
-            Edge::Reply(yes, no) => format!(
-                "let Event::Answer(value)=event else {{return Err(StoryError::UnexpectedEvent)}}; self.pc=if value {{{yes}}} else {{{no}}}; Ok(None)"
-            ),
+            Edge::Unlock(key, next) => {
+                format!("let key={key}; self.pc={next}; Ok(Some(Action::Unlock(key)))")
+            }
             Edge::Write(code, next) => format!("{code}; self.pc={next}; Ok(None)"),
             Edge::Branch(condition, yes, no) => {
                 let condition = super::value::standalone(condition);
@@ -43,7 +43,7 @@ impl Graph<'_> {
         let mut out = frames
             + "\nuse fabellum_runtime::machine::{Action,Event,StoryError,Durable};\n"
             + super::durable::DERIVE
-            + "\nstruct Story {pc:usize,offset:usize,site:(usize,usize),";
+            + "\nstruct Story {pc:usize,offset:usize,site:(usize,usize),#[serde(skip)] answers:Vec<bool>,";
         if !self.frames.is_empty() {
             out.push_str("stack:Vec<Frame>,");
         }
@@ -52,7 +52,7 @@ impl Graph<'_> {
         }
         write!(
             out,
-            "}}\nimpl Default for Story {{fn default()->Self {{Self {{pc:{entry},offset:0,site:(0,0),"
+            "}}\nimpl Default for Story {{fn default()->Self {{Self {{pc:{entry},offset:0,site:(0,0),answers:Vec::new(),"
         )
         .unwrap();
         if !self.frames.is_empty() {
@@ -78,7 +78,7 @@ impl Graph<'_> {
         let mut dispatch = String::new();
         for (page, chunk) in self.edges.chunks(GROUP).enumerate() {
             writeln!(dispatch, "{page} => self.page{page}(event)?,").unwrap();
-            writeln!(out,"fn page{page}(&mut self,event:Event)->Result<Option<Action>,StoryError>{{ let _ = event; match self.pc {{").unwrap();
+            writeln!(out,"fn page{page}(&mut self,event:Event)->Result<Option<Action>,StoryError>{{ let mut answers=self.answers.iter(); let _ = (event,&mut answers); match self.pc {{").unwrap();
             for (offset, edge) in chunk.iter().enumerate() {
                 writeln!(
                     out,
@@ -101,12 +101,16 @@ impl Graph<'_> {
             out,
             r"impl fabellum_runtime::machine::Story for Story {{
     fn transition(&mut self,event:Event)->Result<Action,StoryError>{{
+        if let Event::Answer(value)=event {{ self.answers.push(value); }}
         for _ in 0..1024 {{
             if self.pc==0 {{ {restore} }}
             let action = match (self.pc-1)/{GROUP} {{
                 {dispatch}
                 _ => return Err(StoryError::InvalidPosition),
             }};
+            if !matches!(action,Some(Action::HasSave(_) | Action::IsUnlocked(_))) {{
+                self.answers.clear();
+            }}
             if let Some(action)=action {{ return Ok(action); }}
         }}
         Ok(Action::Yield)

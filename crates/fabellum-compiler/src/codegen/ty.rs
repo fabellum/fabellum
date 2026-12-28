@@ -248,6 +248,9 @@ pub(super) fn infer_expr(expr: &Expr, vars: &[(String, RustType)]) -> Option<Rus
                 }
             }
         },
+        Expr::Call { name, .. } if matches!(name.as_str(), "has_save" | "is_unlocked") => {
+            Some(RustType::Bool)
+        }
         Expr::Call { .. } | Expr::Null => None,
     }
 }

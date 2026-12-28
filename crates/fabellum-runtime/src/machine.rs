@@ -49,21 +49,21 @@ pub enum Action {
     Overlay,
     Gallery,
     MainMenu(bool),
-    Unlock(&'static str),
-    IsUnlocked(&'static str),
+    Unlock(String),
+    IsUnlocked(String),
     Save(&'static str),
     Load(&'static str),
-    HasSave(&'static str),
+    HasSave(String),
     Yield,
     Finished,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StoryError {
     StaleEvent,
     UnexpectedEvent,
     InvalidPosition,
-    AchievementWrite(&'static str, std::io::ErrorKind),
+    AchievementWrite(String, std::io::ErrorKind),
     SaveFailed(std::io::ErrorKind),
     DivisionByZero(&'static str),
     ArithmeticOverflow(&'static str),

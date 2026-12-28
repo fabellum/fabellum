@@ -78,18 +78,6 @@ impl<'a> Graph<'a> {
                 let rhs = self.branch(right, yes, no)?;
                 self.branch(left, yes, rhs)
             }
-            Expr::Call { name, args } if name == "has_save" || name == "is_unlocked" => {
-                let [Expr::Str(slot)] = args.as_slice() else {
-                    return Err(error("expected a literal query argument"));
-                };
-                let query = if name == "has_save" {
-                    "HasSave"
-                } else {
-                    "IsUnlocked"
-                };
-                let reply = self.push(Edge::Reply(yes, no));
-                Ok(self.push(Edge::Wait(format!("{query}({})", rust_string(slot)), reply)))
-            }
             _ => {
                 let check = self.value(expr)?.boolean();
                 Ok(self.push(Edge::Branch(check, yes, no)))
@@ -139,13 +127,16 @@ impl<'a> Graph<'a> {
             code.push_str(
                 "if self.stack.len() >= 1024 {return Err(StoryError::CallDepth(_site));}",
             );
-            write!(code, "self.stack.push(Frame::F{id}({next},").unwrap();
+            write!(code, "let frame=Frame::F{id}({next},").unwrap();
             for p in params {
                 write!(code, "{}.clone(),", self.field(&p.name)?.code).unwrap();
             }
-            code.push_str("));");
+            code.push_str(");");
         }
         code.push_str(&self.arguments(params, args)?);
+        if resume.is_some() {
+            code.push_str("self.stack.push(frame);");
+        }
         write!(code, "self.pc={target}; Ok(None)").unwrap();
         Ok(code)
     }

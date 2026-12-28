@@ -161,7 +161,7 @@ fn diagnostics_keep_physical_lines_across_generated_pages() {
     let file = dir.path().join("story.fbl");
     let before = "    count += 1\n".repeat(300);
     let after = "    count += 1\n".repeat(300);
-    for command in ["count /= 0", "let seen: bool = has_save(\"slot\")"] {
+    for command in ["count /= 0", "let seen: bool = absent(\"slot\")"] {
         std::fs::write(&file,format!("let count = 0\nlabel start:\n{before}\n    # skipped\n    if true:\n        {command}\n{after}")).unwrap();
         let out = run(dir.path(), &["run", "--fsm"]);
         assert!(!out.status.success());
