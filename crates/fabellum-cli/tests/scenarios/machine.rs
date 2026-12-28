@@ -94,7 +94,7 @@ fn machine_rejects_unsupported_commands_without_falling_back() {
     let dir = Scratch::new("machine-unsupported");
     std::fs::write(
         dir.path().join("story.fbl"),
-        "label start:\n    save \"slot\"\n",
+        "label start:\n    let seen: bool = has_save(\"slot\")\n",
     )
     .unwrap();
     let result = run(dir.path(), &["run", "--fsm"]);
@@ -159,3 +159,4 @@ fn machine_runs_examples_and_long_cross_page_traces() {
 
 mod control;
 mod effects;
+mod saves;

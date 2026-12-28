@@ -15,6 +15,11 @@ fn layers_story_transpiles_without_a_display() {
         fabellum_compiler::codegen::Flavor::Graphics,
     )
     .unwrap();
+    fabellum_compiler::codegen::machine::compile_for(
+        RESTORE,
+        fabellum_compiler::codegen::Flavor::Graphics,
+    )
+    .unwrap();
     fabellum_cli::build::transpile(STORY, fabellum_compiler::codegen::Flavor::Graphics)
         .expect("transpile graphics fixture");
 }
@@ -111,3 +116,67 @@ label start:
         "Other":
             return
 "#;
+
+const RESTORE: &str = r#"transform middle:
+    xalign 0.5
+    yalign 0.5
+label start:
+    if has_save("ui"):
+        narrator "Loading"
+        load "ui"
+        return
+    scene studio
+    show front at middle zorder 4
+    show rear at middle zorder -2
+    menu:
+        "Hide front":
+            hide front
+            pause
+        "Other":
+            return
+"#;
+
+#[test]
+#[ignore = "virtual display: scripts/test-graphics.sh"]
+fn machine_restores_a_menu_and_sprites_after_restart() {
+    let project = graphics_project("fsm-restore");
+    let game = project.path().join("demo");
+    assets(&game);
+    std::fs::write(game.join("story.fbl"), RESTORE).unwrap();
+    let result = super::run(project.path(), &["build", "demo", "--graphics", "--fsm"]);
+    assert!(result.status.success(), "{}", super::stderr_text(&result));
+    for name in ["first", "restored"] {
+        let dir = game.join(name);
+        std::fs::create_dir(&dir).unwrap();
+        let mut command =
+            std::process::Command::new(game.join(".fabellum/build/target/debug/demo"));
+        if name == "first" {
+            command.env("FBL_SMOKE_SAVE_AT", "ui");
+        }
+        let result = command
+            .current_dir(&game)
+            .env("FBL_AUTOCLOSE", "1")
+            .env("FBL_SMOKE_FRAMES", &dir)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", super::stderr_text(&result));
+        let n = if name == "first" {
+            1
+        } else {
+            assert!(Frame::read(&dir.join("1.png")).has_light_text());
+            2
+        };
+        let menu = Frame::read(&dir.join(format!("{n}.png")));
+        menu.expect_color(480, 300, FRONT);
+        assert!(menu.has_menu_text());
+        Frame::read(&dir.join(format!("{}.png", n + 1))).expect_color(480, 300, REAR);
+        assert!(!dir.join(format!("{}.png", n + 2)).exists());
+    }
+    let slots = game.join("saves/fsm");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(slots.join("7569.json")).unwrap()).unwrap();
+    let generation = saved["thumbnail"].as_u64().unwrap();
+    let preview = Frame::read(&slots.join(format!("7569.{generation:x}.png")));
+    assert!(preview.has_menu_text());
+    preview.expect_color(480, 300, FRONT);
+}

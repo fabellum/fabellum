@@ -4,7 +4,11 @@
 //! Protocol for synchronous, generated stories. Only the driver awaits I/O.
 
 use crate::render::Style;
+mod disk;
 mod driver;
+mod files;
+mod history;
+mod view;
 pub use driver::play;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +51,8 @@ pub enum Action {
     MainMenu(bool),
     Unlock(&'static str),
     IsUnlocked(&'static str),
+    Save(&'static str),
+    Load(&'static str),
     HasSave(&'static str),
     Yield,
     Finished,
@@ -58,10 +64,22 @@ pub enum StoryError {
     UnexpectedEvent,
     InvalidPosition,
     AchievementWrite(&'static str, std::io::ErrorKind),
-    UnsupportedSlotRequest,
+    SaveFailed(std::io::ErrorKind),
     DivisionByZero(&'static str),
     ArithmeticOverflow(&'static str),
     CallDepth(&'static str),
+}
+
+pub type Site = (usize, usize);
+
+/// Only a compiled story can resolve a persisted reference to a display
+/// action or establish that a return address belongs to the right callee.
+pub trait Durable: Story + serde::Serialize + serde::de::DeserializeOwned {
+    const GAME: &'static str;
+    const REVISION: u64;
+    fn site(&self) -> Site;
+    fn cue(site: Site) -> Option<(Action, usize, usize)>;
+    fn valid(&self, pc: usize, offset: usize) -> bool;
 }
 
 /// Generated transitions accept only events validated by the session.
@@ -152,6 +170,8 @@ impl<S: Story> Session<S> {
             | (
                 Some(
                     Action::Show(..)
+                    | Action::Save(_)
+                    | Action::Load(_)
                     | Action::Overlay
                     | Action::Gallery
                     | Action::MainMenu(_)

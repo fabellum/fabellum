@@ -93,13 +93,7 @@ label start:
     let file = game.join("achievements.json");
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(file).unwrap();
-    let failure = std::process::Command::new(
-        game.join(".fabellum/build/target/debug/demo")
-            .with_extension(std::env::consts::EXE_EXTENSION),
-    )
-    .current_dir(game)
-    .output()
-    .unwrap();
+    let failure = story.play_raw("");
     assert!(!failure.status.success());
     assert!(stderr_text(&failure).contains("AchievementWrite"));
     assert!(!stdout_text(&failure).contains("Back"));

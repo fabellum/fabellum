@@ -89,6 +89,21 @@ pub struct GalleryItem {
 /// for a click or a menu pick), while the terminal renderer completes every
 /// call without suspending.
 pub trait Renderer {
+    /// Whether this adapter can request an earlier journal entry.
+    fn supports_rollback(&self) -> bool {
+        true
+    }
+    /// Use the active story's validation rules for every slot picker.
+    fn set_slot_source(&mut self, _list: fn() -> Vec<crate::save::SlotMeta>) {}
+    /// Reset transient visual state before a validated restore.
+    fn clear_stage(&mut self) {}
+    /// Paint text without starting a second input wait.
+    fn restore_dialogue(&mut self, _speaker: Option<&str>, _text: &str) {}
+    /// Unspent time when a timed wait was interrupted by a slot request.
+    fn remaining_pause(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     /// Shows narration text.
     fn narrate(&mut self, text: &str) -> impl Future<Output = ()>;
     /// Shows one character's line.

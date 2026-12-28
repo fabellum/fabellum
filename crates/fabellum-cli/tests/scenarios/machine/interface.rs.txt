@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+include!("../src/main.rs");
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+#[derive(Default)]
+struct Ui {
+    trace: Rc<RefCell<Vec<String>>>,
+    load: Option<String>,
+    save: Option<String>,
+    record: bool,
+    rewind: bool,
+    timer_only: bool,
+    rollback: Option<usize>,
+    rewound: bool,
+    requested: Vec<String>,
+    journal: Vec<usize>,
+}
+impl Ui {
+    fn log(&self, text: &str) {
+        self.trace.borrow_mut().push(text.to_owned());
+    }
+    fn capture(&mut self, label: &str) {
+        if self.record && !self.requested.iter().any(|name| name == label) {
+            self.requested.push(label.to_owned());
+            self.save = Some(label.into());
+        }
+    }
+}
+impl Renderer for Ui {
+    async fn overlay(&mut self) {
+        self.capture("overlay");
+    }
+    async fn pause(&mut self) {
+        panic!()
+    }
+    async fn scene(&mut self, _: &str, _: Option<&str>, _: Option<&str>) {}
+    async fn show(
+        &mut self,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&Transform>,
+        _: Option<&str>,
+        _: Option<i32>,
+    ) {
+    }
+    async fn hide(&mut self, _: &str, _: Option<&str>) {}
+    async fn say(&mut self, _: &str, _: &str) {
+        panic!()
+    }
+    async fn narrate(&mut self, text: &str) {
+        self.log(text);
+        if self.rewind && text == "done" && !self.rewound {
+            self.rollback = Some(if self.timer_only { 0 } else { 2 });
+            self.rewound = true;
+        }
+        if matches!(text, "hello" | "before" | "done") {
+            self.capture(text);
+        }
+        if text == "done" && self.record {
+            assert_eq!(self.journal.last(), Some(&5));
+        }
+    }
+    fn sync_journal(&mut self, entries: &[fabellum_runtime::journal::JournalEntry]) {
+        self.journal.push(entries.len());
+    }
+    fn restore_dialogue(&mut self, _: Option<&str>, text: &str) {
+        self.log(&format!("paint {text}"));
+    }
+    fn take_rollback_request(&mut self) -> Option<usize> {
+        self.rollback.take()
+    }
+    async fn play_music(&mut self, name: &str, _: Option<f32>) {
+        if self.rewind {
+            self.log(name);
+        }
+    }
+    async fn play_sound(&mut self, path: &str) {
+        self.log(path);
+    }
+    async fn choose(&mut self, _: Option<&str>, _: &[&str]) -> usize {
+        self.log("choice");
+        self.capture("menu");
+        if self.save.is_some() || self.rewound {
+            0
+        } else {
+            1
+        }
+    }
+    async fn pause_for(&mut self, seconds: f64) {
+        self.log(&format!("pause {seconds}"));
+        self.capture("timer");
+    }
+    fn remaining_pause(&self) -> Option<Duration> {
+        Some(Duration::from_secs(6))
+    }
+    fn take_save_request(&mut self) -> Option<String> {
+        self.save.take()
+    }
+    fn take_load_request(&mut self) -> Option<String> {
+        self.load.take()
+    }
+    fn screenshot(&self) -> Option<Vec<u8>> {
+        Some(b"preview".to_vec())
+    }
+}
+fn play(slot: Option<&str>) -> Vec<String> {
+    let ui = Ui {
+        record: slot.is_none(),
+        load: slot.map(String::from),
+        ..Ui::default()
+    };
+    let trace = ui.trace.clone();
+    fabellum_runtime::block_on(fabellum_runtime::machine::play(
+        Game::with_renderer(ui),
+        Story::default(),
+    ))
+    .unwrap();
+    let data = trace.borrow().clone();
+    data
+}
+#[test]
+fn resume() {
+    let trace = play(None);
+    let preview = std::fs::read_dir("saves/fsm")
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|f| f.path().extension().unwrap() == "png")
+        .count();
+    assert_eq!(preview, 6);
+    assert_eq!(trace.iter().filter(|s| *s == "once").count(), 1);
+    assert!(!trace.iter().any(|s| s == "wrong"));
+    for _ in 0..2 {
+        assert_eq!(
+            play(Some("overlay")),
+            ["once", "before", "hello", "choice", "pause 10", "done"]
+        );
+        assert_eq!(
+            play(Some("before")),
+            [
+                "paint before",
+                "before",
+                "hello",
+                "choice",
+                "pause 10",
+                "done"
+            ]
+        );
+        assert_eq!(
+            play(Some("hello")),
+            ["paint hello", "hello", "choice", "pause 10", "done"]
+        );
+        assert_eq!(
+            play(Some("menu")),
+            ["paint hello", "choice", "pause 10", "done"]
+        );
+        assert_eq!(play(Some("timer")), ["paint hello", "pause 6", "done"]);
+        assert_eq!(play(Some("done")), ["paint done", "done"]);
+    }
+    let ui = Ui {
+        load: Some("timer".into()),
+        rewind: true,
+        timer_only: true,
+        ..Ui::default()
+    };
+    let trace = ui.trace.clone();
+    fabellum_runtime::block_on(fabellum_runtime::machine::play(
+        Game::with_renderer(ui),
+        Story::default(),
+    ))
+    .unwrap();
+    let times = trace
+        .borrow()
+        .iter()
+        .filter(|s| s.starts_with("pause "))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(times, ["pause 6", "pause 6"]);
+}
+
+#[test]
+fn rewind_changes_choice_without_replaying_sound_or_restarting_music() {
+    let ui = Ui {
+        rewind: true,
+        ..Ui::default()
+    };
+    let trace = ui.trace.clone();
+    fabellum_runtime::block_on(fabellum_runtime::machine::play(
+        Game::with_renderer(ui),
+        Story::default(),
+    ))
+    .unwrap();
+    assert_eq!(
+        *trace.borrow(),
+        [
+            "first",
+            "once",
+            "before",
+            "hello",
+            "choice",
+            "pause 10",
+            "second",
+            "done",
+            "paint hello",
+            "choice",
+            "wrong"
+        ]
+    );
+}

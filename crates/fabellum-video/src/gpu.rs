@@ -72,6 +72,8 @@ pub struct Gpu {
     menu_caption: Option<String>,
     hover: Option<usize>,
     overlay: Option<Overlay>,
+    slots: Option<fn() -> Vec<fabellum_runtime::save::SlotMeta>>,
+    remaining: Option<std::time::Duration>,
     save_request: Option<String>,
     load_request: Option<String>,
     rollback_request: Option<usize>,
@@ -120,6 +122,8 @@ impl Gpu {
             menu_caption: None,
             hover: None,
             overlay: None,
+            slots: None,
+            remaining: None,
             save_request: None,
             load_request: None,
             rollback_request: None,
@@ -158,6 +162,10 @@ impl Gpu {
             play_transition(&mut self.transition).await;
             self.frames = 0;
         }
+    }
+
+    fn slot_list(&self) -> Vec<fabellum_runtime::save::SlotMeta> {
+        self.slots.unwrap_or(fabellum_runtime::save::slots)()
     }
 
     fn clear_sprites(&mut self) {

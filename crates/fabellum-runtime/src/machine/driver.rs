@@ -1,31 +1,167 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-use super::{Action, Event, Session, Story, StoryError};
+use super::history::{BUDGET, History};
+use super::{Action, Durable, Event, Session, StoryError, disk, view::View};
 use crate::{game::Game, render::Renderer};
 
 /// Drives a story without storing its position on the async stack.
 ///
 /// # Errors
 /// Returns any rejected event or failed generated transition.
-pub async fn play<R: Renderer>(mut game: Game<R>, story: impl Story) -> Result<(), StoryError> {
+pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Result<(), StoryError> {
+    game.adapter().set_slot_source(disk::slots::<S>);
     let mut session = Session::new(story);
-    let mut event = Event::Start;
+    let mut history = game
+        .adapter()
+        .supports_rollback()
+        .then(|| History::new(BUDGET));
+    let mut view = View::default();
+    let mut action = session.step(session.ticket(), Event::Start)?;
     loop {
-        let action = session.step(session.ticket(), event)?;
-        if action == Action::Finished {
-            return Ok(());
-        }
-        event = perform(&mut game, action).await?;
-        // Never accept the fallback menu index or advance a line if the
-        // renderer returned early to request a save, load or rollback.
-        if game.take_save_request().is_some()
-            || game.take_load_request().is_some()
-            || game.take_rollback_request().is_some()
+        view.observe::<S>(session.state.story.site(), &action);
+        if let Some(log) = &mut history
+            && journaled(&action, game.in_main_menu())
         {
-            return Err(StoryError::UnsupportedSlotRequest);
+            let index = game.journal().len();
+            log.truncate(index);
+            if let Err(e) = remember(log, &session, &view) {
+                eprintln!("fabellum: cannot retain rollback history: {e}");
+                history = None;
+            }
         }
+        let mut load = None;
+        let explicit = matches!(action, Action::Load(_));
+        let event = match action {
+            Action::Finished => return Ok(()),
+            Action::HasSave(slot) => Event::Answer(disk::load::<S>(slot).is_some()),
+            Action::Save(slot) => {
+                disk::write(slot, &session.state, &view, game.screenshot().as_deref())
+                    .map_err(|e| StoryError::SaveFailed(e.kind()))?;
+                Event::Completed
+            }
+            Action::Load(slot) => {
+                load = Some(slot.to_owned());
+                Event::Completed
+            }
+            other => perform(&mut game, other).await?,
+        };
+        if let (Some(Action::Pause(Some(left))), Some(remaining)) =
+            (&mut session.state.pending, game.adapter().remaining_pause())
+        {
+            *left = remaining.min(*left);
+        }
+        if let Some(slot) = game.take_save_request() {
+            if let Err(e) = disk::write(&slot, &session.state, &view, game.screenshot().as_deref())
+            {
+                eprintln!("fabellum: cannot save {slot}: {e}");
+            }
+            action = if matches!(session.pending(), Some(Action::Overlay)) {
+                session.step(session.ticket(), Event::Completed)?
+            } else {
+                repeat(&mut game, &session)?
+            };
+            continue;
+        }
+        if let Some(slot) = load.or_else(|| game.take_load_request()) {
+            if let Some((saved, display)) = disk::load::<S>(&slot) {
+                if let Some(log) = &mut history {
+                    log.truncate(0);
+                }
+                game.reset_journal(0, None);
+                display.restore::<S, R>(&mut game, &view).await;
+                view = display;
+                session.restore(&saved);
+                action = match session.pending() {
+                    Some(Action::Save(_) | Action::Overlay) => {
+                        session.step(session.ticket(), Event::Completed)?
+                    }
+                    Some(wait) => wait,
+                    None => return Err(StoryError::InvalidPosition),
+                };
+                continue;
+            }
+            eprintln!("fabellum: cannot load {slot}: missing, invalid or incompatible checkpoint");
+            if !explicit {
+                action = repeat(&mut game, &session)?;
+                continue;
+            }
+        }
+        if let Some(index) = game.take_rollback_request() {
+            if let Some(log) = &mut history
+                && let Some((saved, mut display)) = recall::<S>(log, index)
+            {
+                log.truncate(index);
+                game.truncate_history(index);
+                display.keep_music(&view);
+                display.restore::<S, R>(&mut game, &view).await;
+                session.restore(&saved);
+                view = display;
+                action = session.pending().ok_or(StoryError::InvalidPosition)?;
+            } else {
+                eprintln!("fabellum: cannot restore rollback entry {index}");
+                action = repeat(&mut game, &session)?;
+            }
+            continue;
+        }
+        action = session.step(session.ticket(), event)?;
     }
+}
+
+fn journaled(action: &Action, main_menu: bool) -> bool {
+    matches!(action, Action::Say(..) | Action::Pause(_))
+        || !main_menu && matches!(action, Action::Menu(..))
+}
+
+fn remember<S: Durable>(
+    history: &mut History,
+    session: &Session<S>,
+    view: &View,
+) -> std::io::Result<()> {
+    let remaining = match session.state.pending {
+        Some(Action::Pause(left)) => left,
+        _ => None,
+    };
+    let bytes = serde_json::to_vec(&(&session.state.story, view, remaining))
+        .map_err(std::io::Error::other)?;
+    history.push(bytes)
+}
+
+fn recall<S: Durable>(history: &mut History, index: usize) -> Option<(super::Snapshot<S>, View)> {
+    let bytes = history.get(index).ok()?;
+    let (story, view, remaining): (S, View, Option<std::time::Duration>) =
+        serde_json::from_slice(&bytes).ok()?;
+    let (mut action, pc, offset) = S::cue(story.site())?;
+    if let Some(left) = remaining {
+        let Action::Pause(Some(total)) = &mut action else {
+            return None;
+        };
+        if left > *total {
+            return None;
+        }
+        *total = left;
+    }
+    if !story.valid(pc, offset) || !view.valid::<S>() || !journaled(&action, false) {
+        return None;
+    }
+    Some((
+        super::Snapshot {
+            story,
+            pending: Some(action),
+        },
+        view,
+    ))
+}
+
+fn repeat<R: Renderer, S: Durable>(
+    game: &mut Game<R>,
+    session: &Session<S>,
+) -> Result<Action, StoryError> {
+    let action = session.pending().ok_or(StoryError::InvalidPosition)?;
+    if journaled(&action, game.in_main_menu()) {
+        game.retry_input();
+    }
+    Ok(action)
 }
 
 async fn perform<R: Renderer>(game: &mut Game<R>, action: Action) -> Result<Event, StoryError> {
@@ -38,8 +174,9 @@ async fn perform<R: Renderer>(game: &mut Game<R>, action: Action) -> Result<Even
         Action::IsUnlocked(name) => {
             return Ok(Event::Answer(crate::achievements::is_unlocked(name)));
         }
-        Action::HasSave(slot) => return Ok(Event::Answer(crate::save::has(slot))),
-        Action::Finished => return Err(StoryError::UnexpectedEvent),
+        Action::HasSave(_) | Action::Load(_) | Action::Save(_) | Action::Finished => {
+            return Err(StoryError::UnexpectedEvent);
+        }
         Action::Yield => {
             tokio::task::yield_now().await;
             return Ok(Event::ResumeWork);

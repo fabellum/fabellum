@@ -65,6 +65,14 @@ It fails on collisions, capture errors or more than 64 frames. The test
 game. Use `scripts/test-graphics.sh layers` on Linux. A successful build alone
 does not verify pixels or input.
 
+Run `cargo test -p fabellum-cli --test cli_e2e machine::saves` for disk
+validation, nested returns and repeated loads. The generated game's test
+adapter in `tests/scenarios/machine/interface.rs.txt` injects UI requests at
+each wait. It checks resumption, rollback and timer values without a display.
+The virtual-display test `graphics::layers::machine_restores_a_menu_and_sprites_after_restart`
+runs a game twice. It checks the PNG preview and compares the overlapping
+sprites and menu before and after restoring the slot.
+
 After `cargo build -p fabellum-cli`, run `scripts/test-fsm-scaling.sh` for small
 native smoke builds. The first builds dependencies and the rest reuse them.
 The CI-only large suite requires cgroup v2 with at most 3 GiB of memory. CI

@@ -27,3 +27,4 @@ workspace = true
 
 [dev-dependencies]
 png = "0.18"
+serde_json = "1.0.157"

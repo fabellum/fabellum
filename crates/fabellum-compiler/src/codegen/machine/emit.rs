@@ -10,24 +10,7 @@ use std::fmt::Write as _;
 impl Graph<'_> {
     fn arm(&self, edge: &Edge<'_>) -> Result<String, CodegenError> {
         Ok(match edge {
-            Edge::Wait(action, next) => {
-                format!("self.pc={next}; Ok(Some(Action::{action}))")
-            }
-            Edge::Present(stmts, next) => {
-                let mut data = String::new();
-                for stmt in *stmts {
-                    writeln!(
-                        data,
-                        "Action::{},",
-                        action(stmt, &self.transforms)
-                            .map_err(|e| super::source::at(e, self.source.line(stmt)))?
-                    )
-                    .unwrap();
-                }
-                format!(
-                    "static ITEMS:&[Action]=&[\n{data}]; let item=ITEMS[self.offset].clone(); self.offset+=1; if self.offset==ITEMS.len() {{self.offset=0; self.pc={next};}} Ok(Some(item))"
-                )
-            }
+            Edge::Wait(..) | Edge::Present(..) => "self.present()".into(),
             Edge::Jump(name) => self.transfer(name, &[], None)?,
             Edge::Call(name, args, next) => self.transfer(name, args, Some(*next))?,
             Edge::Goto(next) => format!("self.pc={next}; Ok(None)"),
@@ -51,43 +34,27 @@ impl Graph<'_> {
         flavor: super::Flavor,
         setup: &str,
     ) -> Result<String, CodegenError> {
-        let (main, game, run) = match flavor {
-            super::Flavor::Terminal => (
-                "fn main()->Result<(),StoryError>",
-                "Game::new()",
-                "fabellum_runtime::block_on(play)",
-            ),
-            super::Flavor::Graphics => (
-                "use fabellum_video::window_conf; #[fabellum_video::quad_main(window_conf)] async fn main()",
-                "Game::with_renderer(fabellum_video::Gpu::new())",
-                r#"if let Err(err)=play.await {eprintln!("Story error: {err:?}");std::process::exit(1);}"#,
-            ),
-        };
+        let (main, game, run) = entry_point(flavor);
         let (frames, restore) = if self.frames.is_empty() {
             (String::new(), "return Ok(Action::Finished);".to_string())
         } else {
             self.frames_source()?
         };
         let mut out = frames
-            + "use fabellum_runtime::machine::{Action,Event,StoryError};\n#[derive(Clone)]\nstruct Story {pc:usize,";
+            + "\nuse fabellum_runtime::machine::{Action,Event,StoryError,Durable};\n"
+            + super::durable::DERIVE
+            + "\nstruct Story {pc:usize,offset:usize,site:(usize,usize),";
         if !self.frames.is_empty() {
             out.push_str("stack:Vec<Frame>,");
-        }
-        let has_series = self.edges.iter().any(|e| matches!(e, Edge::Present(..)));
-        if has_series {
-            out.push_str("offset:usize,");
         }
         for (i, kind) in self.kinds.iter().enumerate() {
             write!(out, "v{i}:{},", kind.name()).unwrap();
         }
         write!(
             out,
-            "}}\nimpl Default for Story {{fn default()->Self {{Self {{pc:{entry},"
+            "}}\nimpl Default for Story {{fn default()->Self {{Self {{pc:{entry},offset:0,site:(0,0),"
         )
         .unwrap();
-        if has_series {
-            out.push_str("offset:0,");
-        }
         if !self.frames.is_empty() {
             out.push_str("stack:Vec::new(),");
         }
@@ -95,6 +62,19 @@ impl Graph<'_> {
             write!(out, "v{i}:{},", kind.zero()).unwrap();
         }
         out.push_str("}}}\nimpl Story {\n");
+        if self
+            .edges
+            .iter()
+            .any(|e| matches!(e, Edge::Wait(..) | Edge::Present(..)))
+        {
+            out.push_str(
+                "fn present(&mut self)->Result<Option<Action>,StoryError>{
+                self.site=(self.pc,self.offset);
+                let (action,pc,offset)=Self::cue(self.site).ok_or(StoryError::InvalidPosition)?;
+                self.pc=pc; self.offset=offset; Ok(Some(action))
+            }\n",
+            );
+        }
         let mut dispatch = String::new();
         for (page, chunk) in self.edges.chunks(GROUP).enumerate() {
             writeln!(dispatch, "{page} => self.page{page}(event)?,").unwrap();
@@ -112,13 +92,14 @@ impl Graph<'_> {
             }
             out.push_str("_ => Err(StoryError::InvalidPosition),\n} }\n");
         }
+        out.push_str("}\n");
+        self.emit_durable(&mut out, setup)?;
         if dispatch.is_empty() {
             dispatch.push_str("0 => { let _ = event; None::<Action> },");
         }
         writeln!(
             out,
-            r"}}
-impl fabellum_runtime::machine::Story for Story {{
+            r"impl fabellum_runtime::machine::Story for Story {{
     fn transition(&mut self,event:Event)->Result<Action,StoryError>{{
         for _ in 0..1024 {{
             if self.pc==0 {{ {restore} }}
@@ -149,7 +130,7 @@ use fabellum_runtime::prelude::*;
         Ok(out)
     }
 }
-fn action(
+pub(super) fn action(
     stmt: &Statement,
     transforms: &std::collections::HashSet<&str>,
 ) -> Result<String, CodegenError> {
@@ -230,4 +211,19 @@ fn action(
         }
         _ => return Err(error(format!("unsupported FSM statement: {stmt:?}"))),
     })
+}
+
+fn entry_point(flavor: super::Flavor) -> (&'static str, &'static str, &'static str) {
+    match flavor {
+        super::Flavor::Terminal => (
+            "fn main()->Result<(),StoryError>",
+            "Game::new()",
+            "fabellum_runtime::block_on(play)",
+        ),
+        super::Flavor::Graphics => (
+            "use fabellum_video::window_conf; #[fabellum_video::quad_main(window_conf)] async fn main()",
+            "Game::with_renderer(fabellum_video::Gpu::new())",
+            r#"if let Err(err)=play.await {eprintln!("Story error: {err:?}");std::process::exit(1);}"#,
+        ),
+    }
 }

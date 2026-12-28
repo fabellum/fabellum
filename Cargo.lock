@@ -349,6 +349,7 @@ dependencies = [
  "fabellum-compiler",
  "fabellum-import",
  "png 0.18.1",
+ "serde_json",
 ]
 
 [[package]]

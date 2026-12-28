@@ -10,6 +10,7 @@
 //! async throughout: the terminal renderer suspends genuinely on stdin under
 //! [`block_on`], while graphics renderers suspend between frames.
 
+pub use serde;
 pub mod achievements;
 pub mod dialogue;
 pub mod exec;

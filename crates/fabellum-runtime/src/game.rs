@@ -6,6 +6,7 @@
 
 mod checkpoint;
 mod definitions;
+mod native;
 mod registry;
 mod stage;
 

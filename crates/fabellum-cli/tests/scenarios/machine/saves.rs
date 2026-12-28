@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+use super::{Scratch, Story, run, stderr_text, stdout_text};
+use serde_json::{Value, json};
+use std::fs;
+
+const SOURCE: &str = r#"let counter = 0
+transform left:
+    xalign 0.1
+label start:
+    menu:
+        "New":
+            scene room
+            show mei happy at left zorder 7
+            call inner(42)
+            narrator "returned"
+        "Read":
+            counter = 5
+            if has_save("A"):
+                narrator "available"
+            load "A"
+            if counter == 5:
+                narrator "unchanged"
+        "List":
+            overlay
+            narrator "back"
+        "Again":
+            load "a"
+label inner(n):
+    counter += 1
+    narrator "once"
+    save "A"
+    if n == 42 and counter == 1:
+        narrator "inside"
+    save "a"
+    return
+"#;
+
+fn build(story: &Story, source: &str) {
+    let dir = story.0.path().join("demo");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("story.fbl"), source).unwrap();
+    let result = run(&dir, &["build", "--fsm"]);
+    assert!(result.status.success(), "{}", stderr_text(&result));
+}
+
+#[test]
+fn native_slots_validate_before_load_and_resume_nested_calls() {
+    let story = Story(Scratch::new("fsm-saves"));
+    build(&story, SOURCE);
+    let first = stdout_text(&story.play("1\n"));
+    assert!(first.ends_with("once\ninside\nreturned\n"), "{first}");
+    let dir = story.0.path().join("demo/saves/fsm");
+    let file = dir.join("41.json");
+    let bytes = fs::read(&file).unwrap();
+    let valid: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(dir.join("61.json").exists());
+    for _ in 0..2 {
+        let out = stdout_text(&story.play("2\n"));
+        assert!(
+            out.contains("available")
+                && out.contains("at left")
+                && out.ends_with("inside\nreturned\n")
+                && !out.contains("once"),
+            "{out}"
+        );
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        let again = stdout_text(&story.play("4\n"));
+        assert!(
+            again.ends_with("returned\n") && !again.contains("inside"),
+            "{again}"
+        );
+    }
+    let list = stdout_text(&story.play("3\n1\n"));
+    assert!(
+        list.contains("Load slot A") && list.contains("Load slot a"),
+        "{list}"
+    );
+    for (field, bad) in [
+        ("/story/stack", json!([])),
+        ("/version", json!(0)),
+        ("/game", json!("other")),
+        ("/revision", json!(0)),
+        ("/slot", json!("a")),
+        ("/story/pc", json!(99999)),
+        ("/story/offset", json!(1)),
+        ("/story/v0", json!(true)),
+        ("/story/stack/0/F0/0", json!(9999)),
+        ("/wait", json!("Menu")),
+        ("/view/scene", json!([99999, 0])),
+    ] {
+        let mut edited = valid.clone();
+        *edited
+            .pointer_mut(field)
+            .unwrap_or_else(|| panic!("{field}")) = bad;
+        fs::write(&file, edited.to_string()).unwrap();
+        let out = story.play("2\n");
+        let text = stdout_text(&out);
+        assert!(
+            text.ends_with("unchanged\n") && !text.contains("available"),
+            "{field}: {text}"
+        );
+        assert!(stderr_text(&out).contains("cannot load"));
+        assert!(!stdout_text(&story.play("3\n1\n")).contains("Load slot A"));
+    }
+    for damaged in [
+        br#"{"label":"start"}"#.as_slice(),
+        &bytes[..bytes.len() / 2],
+    ] {
+        fs::write(&file, damaged).unwrap();
+        assert!(stdout_text(&story.play("2\n")).ends_with("unchanged\n"));
+        assert_eq!(fs::read(&file).unwrap(), damaged);
+    }
+    fs::write(&file, &bytes).unwrap();
+    build(&story, &SOURCE.replace("inside", "changed"));
+    assert!(stdout_text(&story.play("2\n")).ends_with("unchanged\n"));
+    assert_eq!(fs::read(file).unwrap(), bytes);
+}
+
+#[test]
+fn interface_saves_restore_each_wait_without_replaying_the_prefix() {
+    let story = Story(Scratch::new("fsm-interface"));
+    build(
+        &story,
+        r#"let score = 0
+label start:
+    overlay
+    score += 1
+    music "first"
+    sound "once"
+    narrator "before"
+    narrator "hello"
+    menu:
+        "A":
+            narrator "wrong"
+        "B":
+            pause 10
+            music "second"
+            if score == 1:
+                narrator "done"
+"#,
+    );
+    let project = story.0.path().join("demo/.fabellum/build");
+    fs::create_dir(project.join("tests")).unwrap();
+    fs::write(
+        project.join("tests/ui.rs"),
+        include_str!("interface.rs.txt"),
+    )
+    .unwrap();
+    let result = std::process::Command::new("cargo")
+        .current_dir(project)
+        .args(["test", "--target-dir", "target", "--test", "ui"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}{}",
+        stderr_text(&result),
+        stdout_text(&result)
+    );
+}
+
+#[test]
+fn repeated_branch_saves_preserve_b_and_do_not_reissue_an_achievement() {
+    let story = Story(Scratch::new("fsm-branch-save"));
+    build(
+        &story,
+        r#"let score = 0
+label start:
+    menu:
+        "A":
+            narrator "alpha"
+        "B":
+            score += 1
+            $ unlock("ending")
+            narrator "beta"
+            save "first"
+            if score == 1:
+                narrator "more"
+            save "second"
+            if score == 1:
+                narrator "finished"
+        "First":
+            load "first"
+        "Second":
+            load "second"
+"#,
+    );
+    let initial = story.play("2\n");
+    assert!(stdout_text(&initial).ends_with("beta\nmore\nfinished\n"));
+    let game = story.0.path().join("demo");
+    for _ in 0..2 {
+        fs::remove_file(game.join("achievements.json")).unwrap();
+        for (input, tail) in [("3\n", "more\nfinished\n"), ("4\n", "finished\n")] {
+            let loaded = story.play(input);
+            assert!(stdout_text(&loaded).ends_with(tail));
+            assert!(!stdout_text(&loaded).contains("beta"));
+            assert!(!game.join("achievements.json").exists());
+        }
+        story.play("2\n");
+    }
+    fs::rename(game.join("saves"), game.join("previous")).unwrap();
+    fs::write(game.join("saves"), "occupied").unwrap();
+    let failure = story.play_raw("2\n");
+    assert!(!failure.status.success());
+    assert!(stderr_text(&failure).contains("SaveFailed"));
+    assert!(!stdout_text(&failure).contains("more"));
+    assert_eq!(fs::read_to_string(game.join("saves")).unwrap(), "occupied");
+}

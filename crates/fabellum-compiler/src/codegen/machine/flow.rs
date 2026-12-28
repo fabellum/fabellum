@@ -153,7 +153,7 @@ impl<'a> Graph<'a> {
     // A frame stores only the shadowed parameter bindings, so mutations to
     // unrelated story variables survive a return.
     pub(super) fn frames_source(&self) -> Result<(String, String), CodegenError> {
-        let mut types = String::from("#[derive(Clone)] enum Frame {");
+        let mut types = format!("{} enum Frame {{", super::durable::DERIVE);
         let mut restore = String::from(
             "let Some(frame)=self.stack.pop() else {return Ok(Action::Finished)}; match frame {",
         );

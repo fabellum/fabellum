@@ -12,6 +12,30 @@ use macroquad::audio::play_sound_once;
 use std::future::Future;
 
 impl Renderer for Gpu {
+    fn set_slot_source(&mut self, list: fn() -> Vec<fabellum_runtime::save::SlotMeta>) {
+        self.slots = Some(list);
+    }
+    fn clear_stage(&mut self) {
+        self.clear_sprites();
+        self.bg = macroquad::color::colors::BLACK;
+        self.scene_texture = None;
+        self.menu.clear();
+        self.menu_caption = None;
+        self.hover = None;
+        self.speaker.clear();
+        self.text.clear();
+        self.style = Style::default();
+        self.remaining = None;
+        self.overlay = None;
+    }
+    fn restore_dialogue(&mut self, speaker: Option<&str>, text: &str) {
+        self.speaker = speaker.unwrap_or_default().into();
+        self.text = text.into();
+    }
+    fn remaining_pause(&self) -> Option<std::time::Duration> {
+        self.remaining
+    }
+
     async fn narrate(&mut self, text: &str) {
         self.menu.clear();
         self.menu_caption = None;

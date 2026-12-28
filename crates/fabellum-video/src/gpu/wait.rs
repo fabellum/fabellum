@@ -4,6 +4,8 @@
 //! Frame waits for the GPU backend: advancing dialogue, picking menu rows,
 //! and driving the save/load overlay, including the scripted smoke cycle.
 
+mod clock;
+use clock::WaitClock;
 use macroquad::input::{
     KeyCode, MouseButton, is_key_pressed, is_mouse_button_pressed, mouse_position,
 };
@@ -67,7 +69,7 @@ impl Gpu {
         // (Ren'Py's load screen), so open directly on the load tiles.
         self.overlay = Some(Overlay::new_on(
             Screen::Load,
-            &fabellum_runtime::save::slots(),
+            &self.slot_list(),
             &self.journal,
             screen_width(),
             screen_height(),
@@ -103,6 +105,7 @@ impl Gpu {
     /// elapses, in addition to input; Esc opens the overlay either way.
     async fn wait_frames(&mut self, timed: Option<f64>) {
         let mut clock = WaitClock::new(get_time());
+        self.remaining = None;
         loop {
             self.draw();
             next_frame().await;
@@ -127,6 +130,7 @@ impl Gpu {
             // writes the checkpoint as soon as the statement returns, so the
             // slot exists on disk even if the player quits before advancing.
             if self.save_request.is_some() {
+                self.remaining = clock.remaining(timed);
                 self.frames = 0;
                 return;
             }
@@ -147,7 +151,8 @@ impl Gpu {
                 continue;
             }
             if self.overlay.is_some() {
-                if self.step_overlay() {
+                if self.step_overlay() || self.save_request.is_some() {
+                    self.remaining = clock.remaining(timed);
                     self.frames = 0;
                     return;
                 }
@@ -191,6 +196,16 @@ impl Gpu {
             self.preload_overlay_thumbnails();
             self.frames += 1;
             self.exit_if_quitting();
+            if self.slots.is_some()
+                && self.frames == 1
+                && let Some(slot) = self.smoke.take_save_at()
+            {
+                self.save_request = Some(slot);
+            }
+            if self.slots.is_some() && self.save_request.is_some() {
+                self.frames = 0;
+                return 0;
+            }
             if self.smoke.autoclose() {
                 if self.frames.is_multiple_of(30) {
                     self.capture_wait();
@@ -255,7 +270,7 @@ impl Gpu {
     /// main-menu mode (bug #1B-4 — Esc there has no in-game meaning), the
     /// save/load overlay in game.
     fn open_esc_overlay(&mut self) {
-        let slots = fabellum_runtime::save::slots();
+        let slots = self.slot_list();
         let overlay = if self.main_menu {
             Overlay::new_on(
                 Screen::ConfirmQuit,
@@ -359,43 +374,5 @@ impl Gpu {
                 false
             }
         }
-    }
-}
-
-struct WaitClock {
-    previous: f64,
-    elapsed: f64,
-}
-
-impl WaitClock {
-    fn new(now: f64) -> Self {
-        Self {
-            previous: now,
-            elapsed: 0.0,
-        }
-    }
-
-    fn expired(&mut self, now: f64, timed: Option<f64>, overlay: bool) -> bool {
-        let delta = now - self.previous;
-        self.previous = now;
-        if overlay {
-            return false;
-        }
-        self.elapsed += delta.max(0.0);
-        timed.is_some_and(|seconds| self.elapsed >= seconds)
-    }
-}
-
-#[cfg(test)]
-mod clock_tests {
-    #[test]
-    fn closing_an_overlay_preserves_the_unspent_pause() {
-        let mut clock = super::WaitClock::new(100.0);
-        let pause = Some(10.0);
-        assert!(!clock.expired(104.0, pause, false));
-        assert!(!clock.expired(150.0, pause, true));
-        assert!(!clock.expired(155.0, pause, false));
-        assert!(clock.expired(156.0, pause, false));
-        assert!(!clock.expired(200.0, None, false));
     }
 }

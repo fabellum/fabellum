@@ -37,7 +37,7 @@ impl Gpu {
     /// Rollback, then closed.
     async fn smoke_overlay_cycle(&mut self) {
         self.overlay = Some(Overlay::new(
-            &fabellum_runtime::save::slots(),
+            &self.slot_list(),
             &self.journal,
             screen_width(),
             screen_height(),
@@ -62,7 +62,7 @@ impl Gpu {
     /// Rollback screen, then pick the row carrying journal entry `target`.
     pub(super) async fn smoke_rollback_cycle(&mut self, target: usize) {
         self.overlay = Some(Overlay::new(
-            &fabellum_runtime::save::slots(),
+            &self.slot_list(),
             &self.journal,
             screen_width(),
             screen_height(),

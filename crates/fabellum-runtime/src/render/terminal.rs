@@ -16,6 +16,7 @@ pub struct TerminalRenderer {
     /// The slot the text overlay asked to load, waiting for the generated
     /// overlay check to consume it (spec §4.12).
     pending_load: Option<String>,
+    slots: Option<fn() -> Vec<crate::save::SlotMeta>>,
 }
 
 /// Appends ` (expression)`, ` at transform`, and ` with transition` details
@@ -42,6 +43,9 @@ fn show_details(
 }
 
 impl Renderer for TerminalRenderer {
+    fn supports_rollback(&self) -> bool {
+        false
+    }
     async fn narrate(&mut self, text: &str) {
         println!("{text}");
     }
@@ -126,8 +130,11 @@ impl Renderer for TerminalRenderer {
     /// The terminal overlay is a text slot list: pick a slot to load from,
     /// or back out without loading (spec §4.12). The picked slot becomes
     /// the load request the generated overlay check consumes.
+    fn set_slot_source(&mut self, list: fn() -> Vec<crate::save::SlotMeta>) {
+        self.slots = Some(list);
+    }
     async fn overlay(&mut self) {
-        let slots = crate::save::slots();
+        let slots = self.slots.unwrap_or(crate::save::slots)();
         let mut prompts: Vec<String> = Vec::with_capacity(slots.len() + 1);
         prompts.push("Back".to_string());
         for slot in &slots {

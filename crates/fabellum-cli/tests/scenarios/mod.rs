@@ -21,7 +21,7 @@ impl Story {
         Self(project)
     }
 
-    fn play(&self, input: &str) -> Output {
+    fn play_raw(&self, input: &str) -> Output {
         let game = self.0.path().join("demo");
         let binary = game
             .join(".fabellum/build/target/debug/demo")
@@ -39,7 +39,11 @@ impl Story {
             .unwrap()
             .write_all(input.as_bytes())
             .unwrap();
-        let result = child.wait_with_output().unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    fn play(&self, input: &str) -> Output {
+        let result = self.play_raw(input);
         assert!(result.status.success(), "{}", stderr_text(&result));
         result
     }

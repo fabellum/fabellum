@@ -8,6 +8,7 @@
 use super::{CodegenError, Flavor, error, expr::rust_string, labels, render::option_literal, ty};
 use crate::ast::{AssignOp, Expr, Param, Program, Statement};
 use std::collections::HashMap;
+mod durable;
 mod emit;
 mod flow;
 mod source;
@@ -120,6 +121,8 @@ impl<'a> Graph<'a> {
                 format!("Style(Box::new({}))", super::style_literal(name, props)),
                 next,
             ),
+            Statement::Save { slot } => Edge::Wait(format!("Save({})", rust_string(slot)), next),
+            Statement::Load { slot } => Edge::Wait(format!("Load({})", rust_string(slot)), next),
             Statement::Overlay => Edge::Wait("Overlay".to_owned(), next),
             Statement::Gallery => Edge::Wait("Gallery".to_owned(), next),
             Statement::MainMenu { on } => Edge::Wait(format!("MainMenu({on})"), next),
