@@ -150,7 +150,15 @@ label start:
     .unwrap();
     let result = std::process::Command::new("cargo")
         .current_dir(project)
-        .args(["test", "--target-dir", "target", "--test", "ui"])
+        .args([
+            "test",
+            "--target-dir",
+            "target",
+            "--test",
+            "ui",
+            "--",
+            "--nocapture",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -158,6 +166,11 @@ label start:
         "{}{}",
         stderr_text(&result),
         stdout_text(&result)
+    );
+    assert!(
+        stderr_text(&result).contains("fabellum: rolled back to 2"),
+        "{}",
+        stderr_text(&result)
     );
 }
 

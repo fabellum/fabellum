@@ -99,6 +99,7 @@ pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Resul
                 session.restore(&saved);
                 view = display;
                 action = session.pending().ok_or(StoryError::InvalidPosition)?;
+                eprintln!("fabellum: rolled back to {index}");
             } else {
                 eprintln!("fabellum: cannot restore rollback entry {index}");
                 action = repeat(&mut game, &session)?;

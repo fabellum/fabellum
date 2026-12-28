@@ -373,3 +373,18 @@ label question:
         "Did you bring the package?\n1. Hand it over\n2. Deflect\n> Suit yourself\nthe end\n"
     );
 }
+
+#[test]
+fn overlay_fixture_reaches_the_saved_label_only_after_an_actual_load() {
+    let source = super::graphics::overlay_story("overlay");
+    let story = Story::build("overlay-restart", &source);
+    let first = story.play("");
+    assert!(stderr_text(&first).contains("saved 1"));
+    let loaded = story.play("2\n");
+    assert!(stderr_text(&loaded).contains("loaded 1"));
+    assert!(stdout_text(&loaded).contains("Two."));
+    assert!(!stderr_text(&loaded).contains("saved past"));
+    let back = story.play("1\n");
+    assert!(!stdout_text(&back).contains("Two."));
+    assert!(stderr_text(&back).contains("saved past"));
+}

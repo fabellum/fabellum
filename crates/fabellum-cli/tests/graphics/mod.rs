@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
 mod layers;
+mod stories;
 
-use super::{Scratch, fabellum, run, stderr_text};
+use super::{Scratch, native_backend, run, slot_path, stderr_text, test_cli};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Mutex, MutexGuard};
@@ -155,11 +156,7 @@ fn write_wav(path: &Path, samples: u32) {
 fn a_story_with_styles_builds_in_graphics_mode() {
     let project = graphics_project("graphics-style");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    style cozy:\n        size 30\n        alpha 0.6\n        yalign 0.5\n    narrator \"A softer textbox.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::STYLE).expect("write story");
     play(dir);
 }
 
@@ -168,11 +165,7 @@ fn a_story_with_styles_builds_in_graphics_mode() {
 fn graphics_build_produces_a_playable_game() {
     let project = graphics_project("graphics");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    scene street\n    narrator \"Hello, night.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::STREET).expect("write story");
     play(dir);
 }
 
@@ -181,11 +174,7 @@ fn graphics_build_produces_a_playable_game() {
 fn a_graphics_game_loads_real_assets() {
     let project = graphics_project("graphics-assets");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    scene street\n    narrator \"Hello, night.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::STREET).expect("write story");
     write_png(
         &dir.join("demo/assets/scenes/street.png"),
         64,
@@ -205,17 +194,7 @@ fn a_graphics_game_loads_real_assets() {
 fn a_graphics_game_preloads_assets_in_the_background() {
     let project = graphics_project("graphics-preload");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n\
-         \x20   preload scene street\n\
-         \x20   preload character mei happy\n\
-         \x20   scene street\n\
-         \x20   show mei happy\n\
-         \x20   narrator \"Hello, night.\"\n\
-         \x20   narrator \"One more line.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::PRELOAD).expect("write story");
     write_png(
         &dir.join("demo/assets/scenes/street.png"),
         64,
@@ -245,11 +224,7 @@ fn a_graphics_game_preloads_assets_in_the_background() {
 fn a_graphics_game_loads_real_audio() {
     let project = graphics_project("graphics-audio");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    music \"assets/audio/theme.wav\"\n    sound \"assets/audio/click.wav\"\n    narrator \"Hello, night.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::AUDIO).expect("write story");
     write_wav(&dir.join("demo/assets/audio/theme.wav"), 11_025);
     write_wav(&dir.join("demo/assets/audio/click.wav"), 2_205);
     let play = play(dir);
@@ -269,11 +244,7 @@ fn a_graphics_game_loads_real_audio() {
 fn a_graphics_game_plays_transitions() {
     let project = graphics_project("graphics-transitions");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    scene street\n    narrator \"One.\"\n    scene office with wipe\n    narrator \"Two.\"\n    scene rooftop with dissolve\n    narrator \"Three.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::TRANSITIONS).expect("write story");
     write_png(
         &dir.join("demo/assets/scenes/street.png"),
         64,
@@ -305,20 +276,15 @@ fn run_plays_a_graphics_game_from_its_own_directory() {
     // `assets/` convention resolves; smoke mode announces every loaded asset.
     let project = graphics_project("graphics-run");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    scene street\n    narrator \"Hi.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::WORKING_DIRECTORY).expect("write story");
     write_png(
         &dir.join("demo/assets/scenes/street.png"),
         64,
         64,
         [30, 34, 66],
     );
-    let out = fabellum()
+    let out = test_cli(&["run", "demo", "--graphics"])
         .current_dir(dir)
-        .args(["run", "demo", "--graphics"])
         .env("FBL_AUTOCLOSE", "1")
         .output()
         .expect("run fabellum");
@@ -335,16 +301,7 @@ fn run_plays_a_graphics_game_from_its_own_directory() {
 fn a_graphics_game_loads_defined_images() {
     let project = graphics_project("graphics-defined");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "image street = \"art/street.png\"\n\
-         image mei happy = \"art/mei_happy.png\"\n\
-         label start:\n    \
-         scene street\n    \
-         show mei happy\n    \
-         narrator \"Hello.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::IMAGES).expect("write story");
     write_png(&dir.join("demo/art/street.png"), 64, 64, [30, 34, 66]);
     write_png(&dir.join("demo/art/mei_happy.png"), 64, 64, [199, 60, 90]);
     let play = play(dir);
@@ -364,21 +321,7 @@ fn a_graphics_game_loads_defined_images() {
 fn a_graphics_game_applies_transforms() {
     let project = graphics_project("graphics-transforms");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "image mei happy = \"art/mei_happy.png\"\n\
-         transform tilted:\n    \
-         xalign 0.0\n    \
-         yalign 1.0\n    \
-         zoom 1.2\n    \
-         rotate 5\n    \
-         alpha 0.8\n\
-         label start:\n    \
-         show mei happy at tilted\n    \
-         show eileen sad\n    \
-         narrator \"Hello.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::TRANSFORMS).expect("write story");
     write_png(&dir.join("demo/art/mei_happy.png"), 64, 64, [199, 60, 90]);
     let play = play(dir);
     let played = stderr_text(&play);
@@ -388,110 +331,72 @@ fn a_graphics_game_applies_transforms() {
     );
 }
 
+pub(super) fn overlay_story(wait: &str) -> String {
+    format!(
+        r#"label start:
+    if not has_save("1"):
+        jump two
+    {wait}
+    save "past"
+    return
+label two:
+    if not has_save("1"):
+        save "1"
+    sound "assets/audio/click.wav"
+    narrator "Two."
+"#
+    )
+}
+
+fn check_overlay(dir: &Path, wait: &str) {
+    std::fs::write(dir.join("demo/story.fbl"), overlay_story(wait)).unwrap();
+    write_wav(&dir.join("demo/assets/audio/click.wav"), 2_205);
+    let binary = build(dir);
+    let launch = || {
+        let mut game = Command::new(&binary);
+        game.current_dir(dir.join("demo")).env("FBL_AUTOCLOSE", "1");
+        game
+    };
+    // A real first run creates a checkpoint tied to this exact game.
+    let first = launch().output().unwrap();
+    assert!(first.status.success(), "{}", stderr_text(&first));
+    assert!(stderr_text(&first).contains("fabellum: saved 1"));
+    assert!(slot_path(dir, "1").is_file());
+
+    let load = |name| {
+        let out = launch().env("FBL_SMOKE_LOAD", name).output().unwrap();
+        assert!(out.status.success(), "{}", stderr_text(&out));
+        stderr_text(&out)
+    };
+    let loaded = load("1");
+    assert!(loaded.contains("fabellum: loaded 1"), "{loaded}");
+    assert!(loaded.contains("loaded assets/audio/click.wav"), "{loaded}");
+    assert!(!slot_path(dir, "past").exists());
+
+    // Keep slot 1 so the entry guard takes the same path on this run.
+    let missing = load("2");
+    let warning = if native_backend() {
+        "cannot load 2"
+    } else {
+        "no save 2"
+    };
+    assert!(missing.contains(warning), "{missing}");
+    assert!(!missing.contains("click.wav"), "{missing}");
+    assert!(slot_path(dir, "past").is_file(), "{missing}");
+}
+
 #[test]
 #[ignore = "virtual display: scripts/test-graphics.sh"]
 fn the_save_overlay_loads_a_slot_and_warns_when_missing() {
     let project = graphics_project("graphics-saveload");
-    let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    \
-         let trust = 0\n    \
-         narrator \"One.\"\n    \
-         return\n\
-         label two:\n    \
-         sound \"assets/audio/click.wav\"\n    \
-         narrator \"Two.\"\n",
-    )
-    .expect("write story");
-    write_wav(&dir.join("demo/assets/audio/click.wav"), 2_205);
-    std::fs::create_dir_all(dir.join("demo/saves")).expect("create saves dir");
-    std::fs::write(
-        dir.join("demo/saves/1.json"),
-        "{\"label\": \"two\", \"variables\": {\"trust\": 5}}",
-    )
-    .expect("write save slot");
-    let binary = build(dir);
-    // `FBL_SMOKE_LOAD` draws the overlay's screens on the first wait, then
-    // requests slot 1: the story must jump to the slot's label.
-    let play = Command::new(&binary)
-        .current_dir(dir.join("demo"))
-        .env("FBL_AUTOCLOSE", "1")
-        .env("FBL_SMOKE_LOAD", "1")
-        .output()
-        .expect("run the game");
-    assert!(play.status.success(), "{}", stderr_text(&play));
-    let played = stderr_text(&play);
-    assert!(played.contains("fabellum: loaded 1"), "{played}");
-    // The click.wav sound only exists in label `two`: its marker proves the
-    // jump happened instead of the story finishing at `start`.
-    assert!(
-        played.contains("loaded assets/audio/click.wav"),
-        "the story did not jump to the save's label: {played}"
-    );
-    // Remove the slot: the same run must warn and carry on without jumping.
-    std::fs::remove_file(dir.join("demo/saves/1.json")).expect("remove slot");
-    let play = Command::new(&binary)
-        .current_dir(dir.join("demo"))
-        .env("FBL_AUTOCLOSE", "1")
-        .env("FBL_SMOKE_LOAD", "1")
-        .output()
-        .expect("run the game");
-    assert!(play.status.success(), "{}", stderr_text(&play));
-    let played = stderr_text(&play);
-    assert!(played.contains("fabellum: no save 1"), "{played}");
-    assert!(
-        !played.contains("click.wav"),
-        "the story jumped without a save: {played}"
-    );
+    check_overlay(project.path(), r#"narrator "One.""#);
 }
 
 #[test]
 #[ignore = "virtual display: scripts/test-graphics.sh"]
 fn the_overlay_statement_opens_the_save_overlay() {
     let project = graphics_project("graphics-overlay");
-    let dir = project.path();
-    std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    \
-         overlay\n    \
-         narrator \"Not reached.\"\n\
-         label two:\n    \
-         sound \"assets/audio/click.wav\"\n    \
-         narrator \"Two.\"\n",
-    )
-    .expect("write story");
-    write_wav(&dir.join("demo/assets/audio/click.wav"), 2_205);
-    std::fs::write(
-        dir.join("demo/saves/1.json"),
-        "{\"label\": \"two\", \"variables\": {}}",
-    )
-    .expect("write save slot");
-    let binary = build(dir);
-    // `FBL_SMOKE_LOAD` click-throughs the overlay the `overlay` statement
-    // opened, then requests slot 1: the story must jump to the slot's label.
-    let play = Command::new(&binary)
-        .current_dir(dir.join("demo"))
-        .env("FBL_AUTOCLOSE", "1")
-        .env("FBL_SMOKE_LOAD", "1")
-        .output()
-        .expect("run the game");
-    assert!(play.status.success(), "{}", stderr_text(&play));
-    let played = stderr_text(&play);
-    assert!(played.contains("fabellum: loaded 1"), "{played}");
-    // The click.wav sound only exists in label `two`: its marker proves the
-    // overlay's load request jumped to the save's label instead of the story
-    // playing past the overlay at `start`.
-    assert!(
-        played.contains("loaded assets/audio/click.wav"),
-        "the overlay did not hand its load request to the story: {played}"
-    );
-    let narrated = String::from_utf8_lossy(&play.stdout).into_owned();
-    assert!(
-        !narrated.contains("Not reached."),
-        "the story played past the overlay: {narrated}"
-    );
+    check_overlay(project.path(), "overlay");
 }
 
 #[test]
@@ -499,16 +404,7 @@ fn the_overlay_statement_opens_the_save_overlay() {
 fn the_gallery_statement_views_unlocked_cg_tiles() {
     let project = graphics_project("graphics-gallery");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "image cg_street = \"assets/scenes/street.png\"\n\
-         image cg_cafe = \"assets/scenes/cafe.png\"\n\
-         label start:\n    \
-         gallery\n    \
-         sound \"assets/audio/click.wav\"\n    \
-         narrator \"Done.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::GALLERY).expect("write story");
     write_png(
         &dir.join("demo/assets/scenes/street.png"),
         64,
@@ -572,17 +468,7 @@ fn a_smoke_save_writes_the_slot_and_its_thumbnail() {
     let project = graphics_project("graphics-savesmoke");
     let dir = project.path();
     std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    \
-         let trust = 0\n    \
-         narrator \"One.\"\n    \
-         return\n",
-    )
-    .expect("write story");
-    for stale in ["1.json", "1.png"] {
-        let _ = std::fs::remove_file(dir.join("demo/saves").join(stale));
-    }
+    std::fs::write(dir.join("demo/story.fbl"), stories::SAVE).expect("write story");
     let binary = build(dir);
     // `FBL_SMOKE_SAVE` requests slot 1 on the first wait: the generated
     // overlay check must write the checkpoint, its timestamp, and the
@@ -596,9 +482,9 @@ fn a_smoke_save_writes_the_slot_and_its_thumbnail() {
     assert!(play.status.success(), "{}", stderr_text(&play));
     let played = stderr_text(&play);
     assert!(played.contains("fabellum: saved 1"), "{played}");
-    let json = std::fs::read_to_string(dir.join("demo/saves/1.json")).expect("read save");
+    let json = std::fs::read_to_string(slot_path(dir, "1")).expect("read save");
     assert!(json.contains("\"saved_at\""), "{json}");
-    let png = std::fs::read(dir.join("demo/saves/1.png")).expect("read thumbnail");
+    let png = std::fs::read(preview_path(&slot_path(dir, "1"))).expect("read thumbnail");
     assert!(
         png.starts_with(&[0x89, b'P', b'N', b'G']),
         "the thumbnail is not a PNG: {png:?}"
@@ -612,11 +498,7 @@ fn a_save_thumbnail_is_upright_not_mirrored() {
     let project = graphics_project("graphics-thumbupright");
     let dir = project.path();
     std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    scene street\n    narrator \"Hello.\"\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::THUMBNAIL).expect("write story");
     // Red on top, blue on bottom: a vertically mirrored capture swaps halves.
     write_two_tone_png(
         &dir.join("demo/assets/scenes/street.png"),
@@ -625,9 +507,6 @@ fn a_save_thumbnail_is_upright_not_mirrored() {
         [220, 40, 40],
         [40, 60, 220],
     );
-    for stale in ["1.json", "1.png"] {
-        let _ = std::fs::remove_file(dir.join("demo/saves").join(stale));
-    }
     let binary = build(dir);
     let play = Command::new(&binary)
         .current_dir(dir.join("demo"))
@@ -636,7 +515,7 @@ fn a_save_thumbnail_is_upright_not_mirrored() {
         .output()
         .expect("run the game");
     assert!(play.status.success(), "{}", stderr_text(&play));
-    let png = std::fs::read(dir.join("demo/saves/1.png")).expect("read thumbnail");
+    let png = std::fs::read(preview_path(&slot_path(dir, "1"))).expect("read thumbnail");
     let decoder = png::Decoder::new(std::io::Cursor::new(png));
     let mut reader = decoder.read_info().expect("png info");
     let (width, height) = (reader.info().width, reader.info().height);
@@ -688,18 +567,7 @@ fn an_explicit_save_statement_captures_the_scene_thumbnail() {
     let project = graphics_project("graphics-explicitsave");
     let dir = project.path();
     std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    \
-         narrator \"One.\"\n    \
-         save \"auto\"\n    \
-         narrator \"Two.\"\n    \
-         return\n",
-    )
-    .expect("write story");
-    for stale in ["auto.json", "auto.png"] {
-        let _ = std::fs::remove_file(dir.join("demo/saves").join(stale));
-    }
+    std::fs::write(dir.join("demo/story.fbl"), stories::EXPLICIT).expect("write story");
     let binary = build(dir);
     // The `save "auto"` statement runs mid-story, outside any wait loop —
     // the demo-vn autosaves at branch points rely on this path. The capture
@@ -714,10 +582,10 @@ fn an_explicit_save_statement_captures_the_scene_thumbnail() {
     let played = stderr_text(&play);
     assert!(played.contains("fabellum: saved auto"), "{played}");
     assert!(
-        dir.join("demo/saves/auto.json").is_file(),
+        slot_path(dir, "auto").is_file(),
         "the save slot was not written"
     );
-    let png = std::fs::read(dir.join("demo/saves/auto.png")).expect("read thumbnail");
+    let png = std::fs::read(preview_path(&slot_path(dir, "auto"))).expect("read thumbnail");
     assert_thumbnail_has_pixels(&png);
 }
 
@@ -727,32 +595,34 @@ fn a_save_requested_mid_dialogue_is_written_without_advancing() {
     let project = graphics_project("graphics-saveduring");
     let dir = project.path();
     std::fs::create_dir_all(dir.join("demo/saves")).expect("create demo dir");
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    \
-         narrator \"One.\"\n    \
-         return\n",
-    )
-    .expect("write story");
-    for stale in ["1.json", "1.png"] {
-        let _ = std::fs::remove_file(dir.join("demo/saves").join(stale));
-    }
+    std::fs::write(dir.join("demo/story.fbl"), stories::ONE).expect("write story");
     let binary = build(dir);
-    // `FBL_SMOKE_SAVE_AT` injects a save request into the first dialogue
-    // wait, mid-line: with no further input the wait would otherwise spin
-    // to the smoke frame cap and exit 1. The pending request must end the
-    // wait so the generated overlay check writes the slot on the spot —
-    // the bug-#1 scenario where a save died with the player quitting.
-    let play = Command::new(&binary)
+    let frames = dir.join("frames");
+    std::fs::create_dir(&frames).unwrap();
+    let mut command = Command::new(&binary);
+    if native_backend() {
+        // After saving, the machine waits on the same line again. Capture
+        // that second wait before the simulated player advances.
+        command
+            .env("FBL_AUTOCLOSE", "1")
+            .env("FBL_SMOKE_FRAMES", &frames);
+    }
+    let play = command
         .current_dir(dir.join("demo"))
         .env("FBL_SMOKE_SAVE_AT", "1")
         .output()
-        .expect("run the game");
+        .unwrap();
     assert!(play.status.success(), "{}", stderr_text(&play));
-    let played = stderr_text(&play);
-    assert!(played.contains("fabellum: saved 1"), "{played}");
-    let json = std::fs::read_to_string(dir.join("demo/saves/1.json")).expect("read save");
-    assert!(json.contains("\"label\": \"start\""), "{json}");
+    assert!(stderr_text(&play).contains("fabellum: saved 1"));
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(slot_path(dir, "1")).unwrap()).unwrap();
+    if native_backend() {
+        assert_eq!(json["wait"], "Dialogue");
+        assert!(Frame::read(&frames.join("1.png")).has_light_text());
+        assert!(!frames.join("2.png").exists());
+    } else {
+        assert_eq!(json["label"], "start");
+    }
 }
 
 #[test]
@@ -766,14 +636,7 @@ fn the_main_menu_statement_routes_esc_to_a_quit_confirmation() {
     // wiring the wait would spin to the smoke frame cap and exit 1.
     let project = graphics_project("graphics-mainmenu");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    \
-         main_menu on\n    \
-         narrator \"One.\"\n    \
-         return\n",
-    )
-    .expect("write story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::MAIN_MENU).expect("write story");
     let binary = build(dir);
     let play = Command::new(&binary)
         .current_dir(dir.join("demo"))
@@ -786,13 +649,7 @@ fn the_main_menu_statement_routes_esc_to_a_quit_confirmation() {
     // `FBL_AUTOCLOSE` lets the story run to its end on its own (a real
     // wait would block on the player forever), so the run finishes with
     // exit 0 and no quit line — the hook alone must not quit the game.
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    \
-         narrator \"One.\"\n    \
-         return\n",
-    )
-    .expect("rewrite story");
+    std::fs::write(dir.join("demo/story.fbl"), stories::ONE).expect("rewrite story");
     let out = run(dir, &["build", "demo", "--graphics"]);
     assert!(out.status.success(), "{}", stderr_text(&out));
     let play = Command::new(&binary)
@@ -810,41 +667,23 @@ fn the_main_menu_statement_routes_esc_to_a_quit_confirmation() {
 fn a_smoke_rollback_rewinds_the_story() {
     let project = graphics_project("graphics-rollback");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    \
-         let trust = 0\n    \
-         narrator \"One.\"\n    \
-         mei \"Two.\"\n    \
-         pause\n    \
-         menu:\n        \
-         \"Go.\":\n            \
-         narrator \"Three.\"\n        \
-         \"Stay.\":\n            \
-         narrator \"Four.\"\n    \
-         trust += 1\n    \
-         narrator \"Five.\"\n    \
-         return\n",
-    )
-    .expect("write story");
-    let binary = build(dir);
-    // `FBL_SMOKE_ROLLBACK=0` drives the overlay on the first wait: open it,
-    // click through to the Rollback screen, pick entry 0. The generated overlay
-    // check must then reset variables, truncate the journal, and silently replay
-    // up to the first utterance; the story then finishes live. Replay is
-    // deterministic, so the rewind's observable trace is the diagnostic line
-    // `rollback_to` prints — the overlay's row list and keyboard navigation are
-    // covered by fabellum-video unit tests, journal and replay mechanics by
-    // fabellum-runtime unit tests.
-    let play = Command::new(&binary)
+    std::fs::write(dir.join("demo/story.fbl"), stories::ROLLBACK).expect("write story");
+    let frames = dir.join("frames");
+    std::fs::create_dir(&frames).unwrap();
+    let play = Command::new(build(dir))
         .current_dir(dir.join("demo"))
         .env("FBL_AUTOCLOSE", "1")
         .env("FBL_SMOKE_ROLLBACK", "0")
+        .env("FBL_SMOKE_FRAMES", &frames)
         .output()
-        .expect("run the game");
+        .unwrap();
     assert!(play.status.success(), "{}", stderr_text(&play));
     let played = stderr_text(&play);
     assert!(played.contains("fabellum: rolled back to 0"), "{played}");
+    assert!(Frame::read(&frames.join("1.png")).has_light_text());
+    assert!(Frame::read(&frames.join("4.png")).has_menu_text());
+    assert!(Frame::read(&frames.join("6.png")).has_light_text());
+    assert!(!frames.join("7.png").exists());
 }
 
 #[test]
@@ -859,26 +698,44 @@ fn a_smoke_rollback_from_a_choice_scene_rewinds() {
     // utterance-free, so a rollback can only come from the choice wait.
     let project = graphics_project("graphics-choice-rollback");
     let dir = project.path();
-    std::fs::write(
-        dir.join("demo/story.fbl"),
-        "label start:\n    \
-         let trust = 0\n    \
-         menu:\n        \
-         \"Go.\":\n            \
-         trust += 1\n        \
-         \"Stay.\":\n            \
-         trust += 2\n    \
-         return\n",
-    )
-    .expect("write story");
-    let binary = build(dir);
-    let play = Command::new(&binary)
+    std::fs::write(dir.join("demo/story.fbl"), stories::CHOICE_ROLLBACK).expect("write story");
+    let frames = dir.join("frames");
+    std::fs::create_dir(&frames).unwrap();
+    let play = Command::new(build(dir))
         .current_dir(dir.join("demo"))
         .env("FBL_AUTOCLOSE", "1")
         .env("FBL_SMOKE_ROLLBACK", "0")
+        .env("FBL_SMOKE_FRAMES", &frames)
         .output()
-        .expect("run the game");
+        .unwrap();
     assert!(play.status.success(), "{}", stderr_text(&play));
     let played = stderr_text(&play);
     assert!(played.contains("fabellum: rolled back to 0"), "{played}");
+    assert!(Frame::read(&frames.join("1.png")).has_menu_text());
+    assert!(!frames.join("2.png").exists());
+}
+
+fn preview_path(json: &Path) -> PathBuf {
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
+    if let Some(id) = saved.get("thumbnail") {
+        let generation = id.as_u64().expect("missing thumbnail generation");
+        json.with_extension(format!("{generation:x}.png"))
+    } else {
+        json.with_extension("png")
+    }
+}
+
+#[test]
+fn preview_follows_the_generation_published_in_the_slot() {
+    let scratch = Scratch::new("preview-generation");
+    let path = scratch.path().join("31.json");
+    std::fs::write(&path, r#"{"saved_at":1}"#).unwrap();
+    assert_eq!(preview_path(&path), scratch.path().join("31.png"));
+    for generation in [15, 16] {
+        std::fs::write(&path, format!(r#"{{"thumbnail":{generation}}}"#)).unwrap();
+        assert_eq!(
+            preview_path(&path),
+            scratch.path().join(format!("31.{generation:x}.png"))
+        );
+    }
 }

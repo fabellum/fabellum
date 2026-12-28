@@ -16,6 +16,15 @@ line again. `FBL_SMOKE_LOAD` works exclusively in graphics tests. Tests
 under `scenarios::machine` select their own backends and run in the workspace
 suite, including the comparison of music and scene order after a load.
 
+## Graphics without windows
+
+Run `scripts/test-graphics.sh --list` to see the cases selected per backend.
+Append a name prefix such as `layers` to filter the list. On macOS or Linux,
+`scripts/test-graphics.sh --build-only` compiles and links the full set of
+graphics stories in one temporary project without launching a game. Several
+cases share a story. A build checks the generated Rust and dependencies.
+Only the virtual display run checks rendered pixels and interactive input.
+
 ## Virtual display
 
 On Ubuntu install `xvfb xauth libgl1-mesa-dri libglx-mesa0 libasound2-dev`
@@ -27,7 +36,9 @@ scripts/test-graphics.sh layers
 ```
 
 The optional argument filters test names below `graphics::`. An empty
-selection fails. The script runs games serially under Xvfb with Mesa software
+selection fails. The script runs shared cases on both backends. Cases under
+`graphics::layers::machine_` explicitly select the native backend and run
+once. Each run has fresh game data. Games run serially under Xvfb with Mesa software
 rendering and an ALSA null device. It uses a private build cache for the
 duration of the suite. A 15-minute timeout bounds the run. The same script
 runs in Linux CI. On macOS, use the default suite locally and the Linux
@@ -45,11 +56,14 @@ runner for pixel checks.
   absence of competing branches, and what happens on EOF.
 - For graphics, copy the pattern in `tests/graphics/layers.rs`. Mark the
   windowed test with `#[ignore = "virtual display: scripts/test-graphics.sh"]`.
-  Create a `graphics_project`, write the story and small, contrasting PNGs,
-  then call `play(project.path())`. Use a separate ordinary test for
-  transpilation. Run the windowed case through the script.
+  Add a named story to the `stories!` block in `tests/graphics/stories.rs`.
+  It will join both the default transpilation check and the optional link
+  check. Create a `graphics_project`, write the story and small, contrasting
+  PNGs, then call `play(project.path())`. Use `test_cli` for direct CLI calls
+  so backend selection also applies to `run`. Run through the script.
 - Capture several stages in one playthrough with distinct `save` slots.
-  Read the PNGs with `Frame::read`. Probe inside shapes in 960 × 600
+  Use `preview_path(&slot_path(project.path(), name))` to resolve the
+  published PNG for either format. Read the PNGs with `Frame::read`. Probe inside shapes in 960 × 600
   coordinates. The helper tolerates eight levels per RGB channel and maps
   coordinates to the captured resolution. For text, check a region for ink.
   Check the same region after the expected change, such as hiding a sprite.
@@ -83,7 +97,11 @@ adapter in `tests/scenarios/machine/interface.rs.txt` injects UI requests at
 each wait. It checks resumption, rollback and timer values without a display.
 The virtual-display test `graphics::layers::machine_restores_a_menu_and_sprites_after_restart`
 runs a game twice. It checks the PNG preview and compares the overlapping
-sprites and menu before and after restoring the slot.
+sprites and menu before and after restoring the slot. The timer case saves
+during a timed pause, loads in a fresh process and checks that a second save
+has less time left. Frame capture verifies the pause and following dialogue.
+Smoke mode advances automatically, so this checks saved time and presentation
+without measuring wall-clock playback duration.
 
 After `cargo build -p fabellum-cli`, run `scripts/test-fsm-scaling.sh` for small
 native smoke builds. The first builds dependencies and the rest reuse them.

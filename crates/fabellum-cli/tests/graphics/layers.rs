@@ -1,28 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-use super::{Frame, graphics_project, play, write_png};
+use super::super::native_slot_path;
+use super::{Frame, graphics_project, play, preview_path, slot_path, write_png};
 
-const STORY: &str = include_str!("layers.fbl");
+pub(super) const STORY: &str = include_str!("layers.fbl");
 const BACKDROP: [u8; 3] = [80, 120, 200];
 const FRONT: [u8; 3] = [220, 40, 30];
 const REAR: [u8; 3] = [20, 200, 80];
-
-#[test]
-fn layers_story_transpiles_without_a_display() {
-    fabellum_compiler::codegen::machine::compile_for(
-        MACHINE,
-        fabellum_compiler::codegen::Flavor::Graphics,
-    )
-    .unwrap();
-    fabellum_compiler::codegen::machine::compile_for(
-        RESTORE,
-        fabellum_compiler::codegen::Flavor::Graphics,
-    )
-    .unwrap();
-    fabellum_cli::build::transpile(STORY, fabellum_compiler::codegen::Flavor::Graphics)
-        .expect("transpile graphics fixture");
-}
 
 #[test]
 #[ignore = "virtual display: scripts/test-graphics.sh"]
@@ -32,7 +17,7 @@ fn overlapping_sprites_and_dialogue_in_saved_frames() {
     std::fs::write(game.join("story.fbl"), STORY).unwrap();
     assets(&game);
     play(project.path());
-    let frame = |name| Frame::read(&game.join(format!("saves/{name}.png")));
+    let frame = |name| Frame::read(&preview_path(&slot_path(project.path(), name)));
     let both = frame("both");
     both.expect_color(480, 300, FRONT);
     both.expect_color(120, 300, BACKDROP);
@@ -93,7 +78,7 @@ fn assets(game: &std::path::Path) {
     }
 }
 
-const MACHINE: &str = r#"transform middle:
+pub(super) const MACHINE: &str = r#"transform middle:
     xalign 0.5
     yalign 0.5
 label start:
@@ -117,7 +102,7 @@ label start:
             return
 "#;
 
-const RESTORE: &str = r#"transform middle:
+pub(super) const RESTORE: &str = r#"transform middle:
     xalign 0.5
     yalign 0.5
 label start:
@@ -172,11 +157,59 @@ fn machine_restores_a_menu_and_sprites_after_restart() {
         Frame::read(&dir.join(format!("{}.png", n + 1))).expect_color(480, 300, REAR);
         assert!(!dir.join(format!("{}.png", n + 2)).exists());
     }
-    let slots = game.join("saves/fsm");
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(slots.join("7569.json")).unwrap()).unwrap();
-    let generation = saved["thumbnail"].as_u64().unwrap();
-    let preview = Frame::read(&slots.join(format!("7569.{generation:x}.png")));
+    let preview = Frame::read(&preview_path(&native_slot_path(project.path(), "ui")));
     assert!(preview.has_menu_text());
     preview.expect_color(480, 300, FRONT);
+}
+
+pub(super) const TIMER: &str = r#"label start:
+    if has_save("1"):
+        load "1"
+        return
+    scene studio
+    pause 60
+    narrator "Finished"
+"#;
+
+#[test]
+#[ignore = "virtual display: scripts/test-graphics.sh"]
+fn machine_restores_timer_and_saves_the_remaining_pause_again() {
+    let project = graphics_project("fsm-timer");
+    let game = project.path().join("demo");
+    assets(&game);
+    std::fs::write(game.join("story.fbl"), TIMER).unwrap();
+    let result = super::run(project.path(), &["build", "demo", "--graphics", "--fsm"]);
+    assert!(result.status.success(), "{}", super::stderr_text(&result));
+
+    let mut previous = std::time::Duration::from_secs(60);
+    for slot in ["1", "2"] {
+        let frames = game.join(slot);
+        std::fs::create_dir(&frames).unwrap();
+        let out = std::process::Command::new(game.join(".fabellum/build/target/debug/demo"))
+            .current_dir(&game)
+            .env("FBL_AUTOCLOSE", "1")
+            .env("FBL_SMOKE_SAVE_AT", slot)
+            .env("FBL_SMOKE_FRAMES", &frames)
+            .output()
+            .unwrap();
+        let log = super::stderr_text(&out);
+        assert!(out.status.success(), "{log}");
+        assert_eq!(log.contains("fabellum: loaded 1"), slot == "2", "{log}");
+        assert!(log.contains(&format!("fabellum: saved {slot}")), "{log}");
+        let path = native_slot_path(project.path(), slot);
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let remaining: std::time::Duration =
+            serde_json::from_value(saved["wait"]["Pause"].clone()).unwrap();
+        assert!(
+            !remaining.is_zero() && remaining < previous,
+            "{remaining:?} after {previous:?}"
+        );
+        previous = remaining;
+        let pause = Frame::read(&frames.join("1.png"));
+        pause.expect_color(480, 300, BACKDROP);
+        assert!(!pause.has_light_text());
+        assert!(Frame::read(&frames.join("2.png")).has_light_text());
+        assert!(!frames.join("3.png").exists());
+    }
 }

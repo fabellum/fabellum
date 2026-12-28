@@ -17,7 +17,7 @@ fn fabellum() -> Command {
     cli
 }
 
-fn terminal_cli(args: &[&str]) -> Command {
+fn test_cli(args: &[&str]) -> Command {
     let mut cli = fabellum();
     if let [verb @ ("run" | "build"), rest @ ..] = args
         && native_backend()
@@ -40,18 +40,25 @@ fn preceding_line_count() -> usize {
     if native_backend() { 1 } else { 2 }
 }
 
-fn script_save(root: &Path, slot: &str) -> serde_json::Value {
-    let dir = root.join("demo/saves");
-    let path = if native_backend() {
-        use std::fmt::Write;
-        let mut name = String::new();
-        for byte in slot.bytes() {
-            write!(name, "{byte:02x}").unwrap();
-        }
-        dir.join("fsm").join(format!("{name}.json"))
+fn native_slot_path(root: &Path, slot: &str) -> PathBuf {
+    use std::fmt::Write;
+    let mut name = String::new();
+    for byte in slot.bytes() {
+        write!(name, "{byte:02x}").unwrap();
+    }
+    root.join("demo/saves/fsm").join(format!("{name}.json"))
+}
+
+fn slot_path(root: &Path, slot: &str) -> PathBuf {
+    if native_backend() {
+        native_slot_path(root, slot)
     } else {
-        dir.join(format!("{slot}.json"))
-    };
+        root.join("demo/saves").join(format!("{slot}.json"))
+    }
+}
+
+fn script_save(root: &Path, slot: &str) -> serde_json::Value {
+    let path = slot_path(root, slot);
     let save: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     if native_backend() {
         assert_eq!(save["slot"], slot);
@@ -84,7 +91,7 @@ impl Drop for Scratch {
 }
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    terminal_cli(args)
+    test_cli(args)
         .current_dir(dir)
         .output()
         .expect("run fabellum")
@@ -142,7 +149,7 @@ fn run_finds_the_binary_when_cargo_target_dir_is_set() {
     // generated game must still own its binary where the CLI looks (AUD-12).
     let shared = scratch.path().join("shared");
     std::fs::create_dir_all(&shared).expect("shared target dir");
-    let out = terminal_cli(&["run", "demo"])
+    let out = test_cli(&["run", "demo"])
         .current_dir(scratch.path())
         .env("CARGO_TARGET_DIR", &shared)
         .output()
