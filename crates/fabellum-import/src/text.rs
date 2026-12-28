@@ -165,8 +165,10 @@ fn is_transition_char(byte: u8) -> bool {
 
 /// Captures a Ren'Py transition expression at the start of `text`: a name
 /// (identifier), optionally followed by a balanced parenthesised argument
-/// list such as `Dissolve(0.5, color="#fff")`. The source slice is returned
-/// verbatim, so the caller emits the transition exactly as written.
+/// list such as `Dissolve(0.5, color="#fff")`; whitespace between the name
+/// and the list (`Dissolve (0.1)`) is allowed, as in Python. The source
+/// slice is returned verbatim, so the caller emits the transition exactly
+/// as written.
 ///
 /// Returns `None` when `text` does not start with an identifier, when the
 /// argument list never closes, or when it contains something Fabellum
@@ -184,7 +186,14 @@ pub(super) fn take_transition(text: &str) -> Option<&str> {
     while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
         end += 1;
     }
-    if bytes.get(end) != Some(&b'(') {
+    // Whitespace between the name and the argument list is fine — Ren'Py
+    // (like Python) parses `Dissolve (0.1)` as a call, so katawashoujo's
+    // `with Dissolve (0.1)` is one parameterised transition.
+    let mut arg = end;
+    while matches!(bytes.get(arg), Some(b' ' | b'\t')) {
+        arg += 1;
+    }
+    if bytes.get(arg) != Some(&b'(') {
         // A bare name: the transition is the identifier itself, and it must
         // end the text or be followed by whitespace — `Foo[1]` is a dynamic
         // transition Fabellum cannot represent.
@@ -196,7 +205,7 @@ pub(super) fn take_transition(text: &str) -> Option<&str> {
     let mut depth = 1i32;
     let mut quote: Option<u8> = None;
     let mut escaped = false;
-    end += 1;
+    end = arg + 1;
     while end < bytes.len() {
         let byte = bytes[end];
         if escaped {
@@ -466,6 +475,15 @@ mod tests {
     fn a_transition_stops_at_the_first_word_after_it() {
         assert_eq!(take_transition("dissolve behind"), Some("dissolve"));
         assert_eq!(take_transition("Dissolve(0.1) x"), Some("Dissolve(0.1)"));
+    }
+
+    #[test]
+    fn a_spaced_parenthesis_is_still_a_parameterised_transition() {
+        // Ren'Py parses `Dissolve (0.1)` as a call — whitespace between
+        // the name and the argument list does not split the transition.
+        assert_eq!(take_transition("Dissolve (0.1)"), Some("Dissolve (0.1)"));
+        assert_eq!(take_transition("Pause (1.0) x"), Some("Pause (1.0)"));
+        assert_eq!(take_transition("Dissolve  (0.1)"), Some("Dissolve  (0.1)"));
     }
 
     #[test]
