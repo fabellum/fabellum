@@ -21,23 +21,43 @@ fn standard_transition(name: &str) -> String {
     }
 }
 
+/// Splits a `scene` header's words into the image-name words and the
+/// clause remainder. Ren'Py joins every word of a scene name into one
+/// image key, so the name runs up to the first `at`/`with` clause; the
+/// `bg`/`cg` prefix is dropped the same way `image` definitions drop it.
+fn split_scene_words<'a, 'b>(words: &'b [&'a str]) -> (&'b [&'a str], &'b [&'a str]) {
+    let split = words
+        .iter()
+        .position(|word| *word == "at" || *word == "with")
+        .unwrap_or(words.len());
+    let name = &words[..split];
+    let name = match name.first() {
+        Some(&"bg" | &"cg") => &name[1..],
+        _ => name,
+    };
+    (name, &words[split..])
+}
+
 impl Mapper {
     pub(super) fn scene(&mut self, line: &Line, tail: &str) {
         // `scene X:` opens a block of transform properties; collect them and
         // create a transform when the block closes.
         if tail.trim_end().ends_with(':') {
-            let mut words = tail.split_whitespace();
-            let first = words.next();
-            let image = if first == Some("bg") || first == Some("cg") {
-                words.next()
-            } else {
-                first
-            };
-            let Some(word) = image.map(|word| word.trim_end_matches(':')) else {
+            let mut words: Vec<&str> = tail.split_whitespace().collect();
+            if let Some(last) = words.last_mut() {
+                *last = last.trim_end_matches(':');
+            }
+            let (name, _) = split_scene_words(&words);
+            if name.is_empty() {
                 self.error(line, "`scene` needs an image");
                 return;
-            };
-            let Some(image) = normalize_display_name(word) else {
+            }
+            let image: Option<String> = name
+                .iter()
+                .map(|word| normalize_display_name(word))
+                .collect::<Option<Vec<String>>>()
+                .map(|words| words.join(" "));
+            let Some(image) = image else {
                 self.warn(
                     line,
                     "`scene` block skipped; the image name must be plain identifier words",
@@ -48,25 +68,25 @@ impl Mapper {
             self.scene_block = Some((line.number, line.indent, image, Vec::new()));
             return;
         }
-        let mut words = tail.split_whitespace();
-        let first = words.next();
-        let image = if first == Some("bg") || first == Some("cg") {
-            words.next()
-        } else {
-            first
-        };
-        let Some(word) = image else {
+        let words: Vec<&str> = tail.split_whitespace().collect();
+        let (name, clauses) = split_scene_words(&words);
+        if name.is_empty() {
             self.error(line, "`scene` needs an image");
             return;
-        };
-        let Some(image) = normalize_display_name(word) else {
+        }
+        let image: Option<String> = name
+            .iter()
+            .map(|word| normalize_display_name(word))
+            .collect::<Option<Vec<String>>>()
+            .map(|words| words.join(" "));
+        let Some(image) = image else {
             self.warn(
                 line,
                 "`scene` skipped; the image name must be plain identifier words",
             );
             return;
         };
-        let rest: Vec<&str> = words.collect();
+        let rest: Vec<&str> = clauses.to_vec();
         let mut at = None;
         let mut with = None;
         let mut dropped = false;

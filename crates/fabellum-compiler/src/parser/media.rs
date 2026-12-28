@@ -86,7 +86,14 @@ impl Parser<'_> {
 
     pub(super) fn parse_scene(&mut self) -> Result<Statement, ParseError> {
         self.bump();
-        let image = self.expect_name()?;
+        // Ren'Py joins every word of a scene name into one image key
+        // (`scene bg school classroom` names `bg school classroom`), the
+        // same rule `image` definitions follow.
+        let mut words = vec![self.expect_name()?];
+        while self.peek().is_some_and(Token::is_name) {
+            words.push(self.expect_name()?);
+        }
+        let image = words.join(" ");
         let mut at = None;
         let mut with = None;
         while matches!(self.peek(), Some(Token::At | Token::With)) {

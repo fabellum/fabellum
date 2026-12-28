@@ -1167,6 +1167,17 @@ fn main() {
     }
 
     #[test]
+    fn emits_multi_word_scene_names_as_one_key() {
+        // A multi-word scene name is one image key at runtime, matching
+        // the joined `image` definition that names the same asset.
+        let source = generate_source("label start:\n    scene kitchen night\n");
+        assert!(
+            source.contains(r#"game.scene("kitchen night").play().await;"#),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn emits_keyword_names_as_plain_strings() {
         // Ren'Py parity: keyword image and character names survive codegen
         // as plain strings (spec §4.3a).

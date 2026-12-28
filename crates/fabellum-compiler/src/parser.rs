@@ -784,6 +784,38 @@ mod tests {
     }
 
     #[test]
+    fn parses_scene_with_multi_word_image_name() {
+        // Ren'Py joins the words of a scene name into one image key
+        // (`scene bg school classroom` names the image `bg school
+        // classroom`); multi-word names must survive parsing so they match
+        // the multi-word `image` definitions that name the same asset.
+        assert_eq!(
+            ast("label start:\n    scene kitchen night\n"),
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Scene {
+                    image: "kitchen night".to_owned(),
+                    at: None,
+                    with: None,
+                }],
+            }]
+        );
+        assert_eq!(
+            ast("label start:\n    scene kitchen night at dusk with fade\n"),
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Scene {
+                    image: "kitchen night".to_owned(),
+                    at: Some("dusk".to_owned()),
+                    with: Some("fade".to_owned()),
+                }],
+            }]
+        );
+    }
+
+    #[test]
     fn parses_scene_without_clauses() {
         assert_eq!(
             ast("label start:\n    scene room\n"),
