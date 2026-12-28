@@ -60,6 +60,19 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
             };
             line(out, &format!("{pad}{call}"));
         }
+        Statement::Ambient { track, fadeout } => {
+            let fade = match fadeout {
+                Some(seconds) => format!("Some({}f32)", rust_float(*seconds)),
+                None => "None".to_string(),
+            };
+            let call = match track {
+                Some(track) => {
+                    format!("game.play_ambient({}, {}).await;", rust_string(track), fade)
+                }
+                None => format!("game.stop_ambient({fade}).await;"),
+            };
+            line(out, &format!("{pad}{call}"));
+        }
         Statement::Sound { path } => {
             line(
                 out,

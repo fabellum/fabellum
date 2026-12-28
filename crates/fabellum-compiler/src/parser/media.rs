@@ -257,6 +257,25 @@ impl Parser<'_> {
         Ok(Statement::Music { track, fadeout })
     }
 
+    /// `ambient "track"` starts a looping background-ambience channel;
+    /// `ambient stop` stops it. An optional `fadeout N` suffix sets the
+    /// ramp-down duration in seconds.
+    pub(super) fn parse_ambient(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let track = match self.bump() {
+            Some(Token::Str(track)) => Some(track.clone()),
+            Some(Token::Ident(word)) if word == "stop" => None,
+            _ => {
+                return Err(Self::error(
+                    "expected a track path or `stop` after `ambient`",
+                ));
+            }
+        };
+        let fadeout = self.parse_fadeout()?;
+        self.end_statement()?;
+        Ok(Statement::Ambient { track, fadeout })
+    }
+
     /// Parses an optional `fadeout N` suffix, where `N` is a float or int
     /// number of seconds. Returns `None` when the suffix is absent.
     fn parse_fadeout(&mut self) -> Result<Option<f64>, ParseError> {

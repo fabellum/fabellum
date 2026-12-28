@@ -156,6 +156,35 @@ impl Renderer for Gpu {
         }
     }
 
+    async fn play_ambient(&mut self, track: &str, fadeout: Option<f32>) {
+        // Replaying the current track changes nothing, fade or not.
+        if self.ambient.is_playing(track) {
+            return;
+        }
+        // A positive fadeout crossfades: detach the outgoing track so it
+        // keeps playing while the new one starts, then ramp it down.
+        let outgoing = match fadeout {
+            Some(seconds) if seconds > 0.0 => self.ambient.detach_current(),
+            _ => None,
+        };
+        self.ambient.play(&mut self.sounds, track).await;
+        if let Some(sound) = outgoing {
+            let seconds = fadeout.unwrap_or_default();
+            self.fade_out(sound, seconds).await;
+        }
+    }
+
+    async fn stop_ambient(&mut self, fadeout: Option<f32>) {
+        match fadeout {
+            Some(seconds) if seconds > 0.0 => {
+                if let Some(sound) = self.ambient.detach_current() {
+                    self.fade_out(sound, seconds).await;
+                }
+            }
+            _ => self.ambient.stop(),
+        }
+    }
+
     async fn play_sound(&mut self, path: &str) {
         if let Some(sound) = self.sounds.load(path).await {
             play_sound_once(&sound);

@@ -12,7 +12,7 @@ use macroquad::text::{Font, load_ttf_font_from_bytes};
 use macroquad::texture::Texture2D;
 
 use crate::assets::TextureBook;
-use crate::audio::{MusicChannel, SoundBook};
+use crate::audio::{LoopChannel, SoundBook};
 use crate::font::FONT_BYTES;
 use crate::overlay::Overlay;
 use crate::transition::{Transition, TransitionState, play_transition, resolve_transition};
@@ -54,7 +54,8 @@ pub struct Gpu {
     scene_texture: Option<Texture2D>,
     textures: TextureBook,
     sounds: SoundBook,
-    music: MusicChannel,
+    music: LoopChannel,
+    ambient: LoopChannel,
     speaker: String,
     text: String,
     sprites: Vec<Sprite>,
@@ -116,7 +117,8 @@ impl Gpu {
             scene_texture: None,
             textures: TextureBook::new(autoclose),
             sounds: SoundBook::new(autoclose),
-            music: MusicChannel::default(),
+            music: LoopChannel::default(),
+            ambient: LoopChannel::default(),
             speaker: String::new(),
             text: String::new(),
             sprites: Vec::new(),

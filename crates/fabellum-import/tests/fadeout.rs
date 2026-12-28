@@ -53,11 +53,3 @@ fn a_malformed_play_fadeout_warns_and_keeps_the_track() {
     assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
     assert!(result.warnings[0].message.contains("fadeout"));
 }
-
-#[test]
-fn stop_ambient_fadeout_still_warns_as_an_unmapped_channel() {
-    let result = import("label start:\n    stop ambient fadeout 1.0\n").expect("import");
-    assert_eq!(result.script, "label start:\n    pass\n");
-    assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
-    assert!(result.warnings[0].message.contains("ambient"));
-}

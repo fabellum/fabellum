@@ -349,12 +349,12 @@ mod tests {
             [Diagnostic {
                 file: Some("b.rpy".to_string()),
                 line: 2,
-                message: "`play` needs music or sound".to_string(),
+                message: "`play` needs music, sound, or ambient".to_string(),
             }]
         );
         assert_eq!(
             errors[0].to_string(),
-            "b.rpy:2: `play` needs music or sound"
+            "b.rpy:2: `play` needs music, sound, or ambient"
         );
     }
 

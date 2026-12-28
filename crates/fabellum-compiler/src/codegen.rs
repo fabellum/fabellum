@@ -804,6 +804,21 @@ fn main() {
     }
 
     #[test]
+    fn generates_ambient_fadeout_commands() {
+        let source = generate_source(
+            "label start:\n    ambient \"crowd.ogg\" fadeout 2.5\n    ambient stop fadeout 1.0\n",
+        );
+        assert!(
+            source.contains("game.play_ambient(\"crowd.ogg\", Some(2.5f32)).await;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("game.stop_ambient(Some(1.0f32)).await;"),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn emits_engine_calls_verbatim() {
         let source = generate_source(
             "label start:\n    $ unlock(\"gallery_art\")\n    if is_unlocked(\"gallery_art\"):\n        narrator \"seen\"\n    else:\n        narrator \"hidden\"\n",

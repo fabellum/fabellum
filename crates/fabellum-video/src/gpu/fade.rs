@@ -8,13 +8,13 @@ use macroquad::audio::{Sound, set_sound_volume, stop_sound};
 use macroquad::time::get_frame_time;
 use macroquad::window::next_frame;
 
-use crate::audio::{MUSIC_VOLUME, fade_fraction};
+use crate::audio::{BACKGROUND_VOLUME, fade_fraction};
 
 use super::Gpu;
 use super::wait::SMOKE_FRAME_CAP;
 
 impl Gpu {
-    /// Ramps `sound`'s volume from [`MUSIC_VOLUME`] down to silence over
+    /// Ramps `sound`'s volume from [`BACKGROUND_VOLUME`] down to silence over
     /// `seconds`, then stops it. Like scene transitions, the ramp blocks the
     /// story for its duration. Smoke mode cuts it short at the autoclose
     /// boundary (and gives up past [`SMOKE_FRAME_CAP`]); a pending save ends
@@ -25,7 +25,7 @@ impl Gpu {
         let mut elapsed = 0.0;
         loop {
             let remaining = 1.0 - fade_fraction(elapsed, seconds);
-            set_sound_volume(&sound, MUSIC_VOLUME * remaining);
+            set_sound_volume(&sound, BACKGROUND_VOLUME * remaining);
             self.draw();
             next_frame().await;
             elapsed += get_frame_time();

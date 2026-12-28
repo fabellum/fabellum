@@ -333,6 +333,25 @@ impl<R: Renderer> Game<R> {
         self.renderer.stop_music(fadeout).await;
     }
 
+    /// Starts a looping background-ambience channel at `track`. Like music, a
+    /// rewind replay leaves the channel alone; the ambience channel is not
+    /// persisted in saves yet (v0.1), so no state is tracked here.
+    pub async fn play_ambient(&mut self, track: &str, fadeout: Option<f32>) {
+        if self.replaying() {
+            return;
+        }
+        self.renderer.play_ambient(track, fadeout).await;
+    }
+
+    /// Stops the ambience channel, optionally fading it out over `fadeout`
+    /// seconds.
+    pub async fn stop_ambient(&mut self, fadeout: Option<f32>) {
+        if self.replaying() {
+            return;
+        }
+        self.renderer.stop_ambient(fadeout).await;
+    }
+
     /// Plays a one-shot sound effect at `path`.
     pub async fn play_sound(&mut self, path: &str) {
         if self.replaying() {
@@ -476,6 +495,7 @@ mod tests {
         PreloadCharacter(String, Option<String>, Option<String>),
         Choose(Option<String>, Vec<String>),
         Music(Option<String>, Option<f32>),
+        Ambient(Option<String>, Option<f32>),
         Sound(String),
         Voice(String),
         Style(Style),
@@ -613,6 +633,14 @@ mod tests {
         }
         async fn stop_music(&mut self, fadeout: Option<f32>) {
             self.events.borrow_mut().push(Event::Music(None, fadeout));
+        }
+        async fn play_ambient(&mut self, track: &str, fadeout: Option<f32>) {
+            self.events
+                .borrow_mut()
+                .push(Event::Ambient(Some(track.to_string()), fadeout));
+        }
+        async fn stop_ambient(&mut self, fadeout: Option<f32>) {
+            self.events.borrow_mut().push(Event::Ambient(None, fadeout));
         }
         async fn play_sound(&mut self, path: &str) {
             self.events
@@ -1048,6 +1076,25 @@ mod tests {
         );
         assert!(
             events.borrow().contains(&Event::Music(None, Some(2.0))),
+            "the stop fadeout duration reaches the renderer"
+        );
+    }
+
+    #[test]
+    fn ambient_fadeout_reaches_the_renderer() {
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.play_ambient("crowd.ogg", Some(1.5)).await;
+            game.stop_ambient(Some(2.0)).await;
+        });
+        assert!(
+            events
+                .borrow()
+                .contains(&Event::Ambient(Some("crowd.ogg".to_string()), Some(1.5))),
+            "the play fadeout duration reaches the renderer"
+        );
+        assert!(
+            events.borrow().contains(&Event::Ambient(None, Some(2.0))),
             "the stop fadeout duration reaches the renderer"
         );
     }

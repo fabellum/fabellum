@@ -216,6 +216,17 @@ pub trait Renderer {
     fn stop_music(&mut self, _fadeout: Option<f32>) -> impl Future<Output = ()> {
         std::future::ready(())
     }
+    /// Starts a looping background-ambience channel at `track`; renderers
+    /// without audio ignore it (default no-op). A `Some(seconds)` fadeout
+    /// crossfades the outgoing track out over that many seconds.
+    fn play_ambient(&mut self, _track: &str, _fadeout: Option<f32>) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
+    /// Stops the ambience channel, optionally fading it out over `fadeout`
+    /// seconds (default no-op).
+    fn stop_ambient(&mut self, _fadeout: Option<f32>) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
     /// Plays a one-shot sound effect at `path`; renderers without audio
     /// ignore it (default no-op).
     fn play_sound(&mut self, _path: &str) -> impl Future<Output = ()> {

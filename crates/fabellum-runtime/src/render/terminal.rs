@@ -166,6 +166,12 @@ impl Renderer for TerminalRenderer {
     async fn stop_music(&mut self, _fadeout: Option<f32>) {
         println!("[music: stop]");
     }
+    async fn play_ambient(&mut self, track: &str, _fadeout: Option<f32>) {
+        println!("[ambient: {track}]");
+    }
+    async fn stop_ambient(&mut self, _fadeout: Option<f32>) {
+        println!("[ambient: stop]");
+    }
     async fn play_sound(&mut self, path: &str) {
         println!("[sound: {path}]");
     }

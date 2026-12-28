@@ -144,6 +144,7 @@ impl Parser<'_> {
             Some(Token::Language) => self.parse_language(),
             Some(Token::Narrator) => self.parse_narrator(),
             Some(Token::Music) => self.parse_music(),
+            Some(Token::Ambient) => self.parse_ambient(),
             Some(Token::Sound) => self.parse_sound(),
             Some(Token::Voice) => self.parse_voice(),
             Some(Token::Save) => self.parse_save(),
@@ -1429,6 +1430,58 @@ mod tests {
     fn music_fadeout_requires_a_duration() {
         assert_eq!(
             error("label start:\n    music stop fadeout\n"),
+            "expected a fadeout duration after `fadeout`"
+        );
+    }
+
+    #[test]
+    fn parses_ambient_start_stop_and_fadeout() {
+        let stmts = ast(
+            "label start:\n    ambient \"crowd.ogg\"\n    ambient stop fadeout 2.5\n    ambient stop\n",
+        );
+        assert_eq!(
+            stmts,
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![
+                    Statement::Ambient {
+                        track: Some("crowd.ogg".to_owned()),
+                        fadeout: None,
+                    },
+                    Statement::Ambient {
+                        track: None,
+                        fadeout: Some(2.5),
+                    },
+                    Statement::Ambient {
+                        track: None,
+                        fadeout: None,
+                    },
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn ambient_play_with_fadeout_crossfades() {
+        let stmts = ast("label start:\n    ambient \"crowd.ogg\" fadeout 1.0\n");
+        assert_eq!(
+            stmts,
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Ambient {
+                    track: Some("crowd.ogg".to_owned()),
+                    fadeout: Some(1.0),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn ambient_fadeout_requires_a_duration() {
+        assert_eq!(
+            error("label start:\n    ambient stop fadeout\n"),
             "expected a fadeout duration after `fadeout`"
         );
     }

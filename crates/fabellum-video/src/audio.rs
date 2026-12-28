@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Audio loading: a cache of loaded sounds and the looping music channel.
+//! Audio loading: a cache of loaded sounds and the looping background channels.
 
 use macroquad::audio::{PlaySoundParams, Sound, load_sound, play_sound, stop_sound};
 use std::collections::HashMap;
 
-/// Background-music volume; sound effects play at full volume.
-pub(crate) const MUSIC_VOLUME: f32 = 0.8;
+/// Volume for the looping background channels (music, ambience); sound
+/// effects play at full volume.
+pub(crate) const BACKGROUND_VOLUME: f32 = 0.8;
 
 /// Loads each sound once and remembers it; in smoke mode (`FBL_AUTOCLOSE`)
 /// every loaded file is announced on stderr so tests can assert real audio
@@ -45,13 +46,14 @@ impl SoundBook {
     }
 }
 
-/// The looping background-music channel: at most one track plays at a time.
+/// A looping background channel (music or ambience): at most one track plays
+/// at a time.
 #[derive(Default)]
-pub(crate) struct MusicChannel {
+pub(crate) struct LoopChannel {
     current: Option<(String, Sound)>,
 }
 
-impl MusicChannel {
+impl LoopChannel {
     /// Plays `track` looped, replacing whatever was playing; repeating the
     /// track that is already playing does nothing.
     pub(crate) async fn play(&mut self, book: &mut SoundBook, track: &str) {
@@ -64,7 +66,7 @@ impl MusicChannel {
                 &sound,
                 PlaySoundParams {
                     looped: true,
-                    volume: MUSIC_VOLUME,
+                    volume: BACKGROUND_VOLUME,
                 },
             );
             self.current = Some((track.to_string(), sound));

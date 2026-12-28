@@ -80,6 +80,14 @@ pub enum Statement {
         track: Option<String>,
         fadeout: Option<f64>,
     },
+    /// `ambient "track"` starts a looping background-ambience channel;
+    /// `ambient stop` stops it. An optional `fadeout N` ramps the volume
+    /// down over `N` seconds while stopping (or, with a track, fades the
+    /// outgoing track out as the new one starts).
+    Ambient {
+        track: Option<String>,
+        fadeout: Option<f64>,
+    },
     /// `sound "path"` plays a one-shot sound effect.
     Sound { path: String },
     /// `voice "path"` plays a one-shot voice line, typically synchronized with dialogue.

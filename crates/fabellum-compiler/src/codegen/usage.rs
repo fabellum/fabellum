@@ -55,6 +55,7 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
         | Statement::Show { .. }
         | Statement::Hide { .. }
         | Statement::Music { .. }
+        | Statement::Ambient { .. }
         | Statement::Sound { .. }
         | Statement::Voice { .. }
         | Statement::Style { .. }

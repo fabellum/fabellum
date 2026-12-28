@@ -141,6 +141,7 @@ fn generate_statement(
         | Statement::Scene { .. }
         | Statement::Hide { .. }
         | Statement::Music { .. }
+        | Statement::Ambient { .. }
         | Statement::Sound { .. }
         | Statement::Voice { .. }
         | Statement::Style { .. }
