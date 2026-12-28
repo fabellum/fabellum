@@ -21,7 +21,7 @@ impl Parser<'_> {
     ///
     /// Returns [`ParseError`] on malformed expressions.
     pub(super) fn parse_expr(&mut self) -> Result<Expr, ParseError> {
-        self.parse_or()
+        self.nested(Self::parse_or)
     }
 
     /// Parses a parenthesized argument list: `(expr, ...)`.
@@ -50,16 +50,25 @@ impl Parser<'_> {
         Ok(args)
     }
 
+    // Left-associative chains grow an AST even without recursive descent.
+    // Bound them while constructing it so error cleanup is stack-safe too.
+    fn binary(&self, op: BinOp, left: Expr, right: Expr) -> Result<Expr, ParseError> {
+        if height(&left).max(height(&right)) >= 64 {
+            return Err(self.nesting_error());
+        }
+        Ok(Expr::Binary {
+            op,
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    }
+
     fn parse_or(&mut self) -> Result<Expr, ParseError> {
         let mut left = self.parse_and()?;
         while matches!(self.peek(), Some(Token::Or)) {
             self.bump();
             let right = self.parse_and()?;
-            left = Expr::Binary {
-                op: BinOp::Or,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
+            left = self.binary(BinOp::Or, left, right)?;
         }
         Ok(left)
     }
@@ -69,11 +78,7 @@ impl Parser<'_> {
         while matches!(self.peek(), Some(Token::And)) {
             self.bump();
             let right = self.parse_not()?;
-            left = Expr::Binary {
-                op: BinOp::And,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
+            left = self.binary(BinOp::And, left, right)?;
         }
         Ok(left)
     }
@@ -87,7 +92,7 @@ impl Parser<'_> {
             return self.parse_comparison();
         }
         self.bump();
-        let expr = self.parse_not()?;
+        let expr = self.nested(Self::parse_not)?;
         Ok(Expr::Unary {
             op: UnaryOp::Not,
             expr: Box::new(expr),
@@ -108,11 +113,7 @@ impl Parser<'_> {
             };
             self.bump();
             let right = self.parse_addition()?;
-            left = Expr::Binary {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
+            left = self.binary(op, left, right)?;
         }
         Ok(left)
     }
@@ -127,11 +128,7 @@ impl Parser<'_> {
             };
             self.bump();
             let right = self.parse_multiplication()?;
-            left = Expr::Binary {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
+            left = self.binary(op, left, right)?;
         }
         Ok(left)
     }
@@ -147,11 +144,7 @@ impl Parser<'_> {
             };
             self.bump();
             let right = self.parse_unary()?;
-            left = Expr::Binary {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
+            left = self.binary(op, left, right)?;
         }
         Ok(left)
     }
@@ -162,7 +155,7 @@ impl Parser<'_> {
             _ => return self.parse_primary(),
         };
         self.bump();
-        let expr = self.parse_unary()?;
+        let expr = self.nested(Self::parse_unary)?;
         Ok(Expr::Unary {
             op,
             expr: Box::new(expr),
@@ -209,5 +202,14 @@ impl Parser<'_> {
         } else {
             Ok(Expr::Var(name))
         }
+    }
+}
+
+fn height(expr: &Expr) -> usize {
+    match expr {
+        Expr::Binary { left, right, .. } => 1 + height(left).max(height(right)),
+        Expr::Unary { expr, .. } => 1 + height(expr),
+        Expr::Call { args, .. } => 1 + args.iter().map(height).max().unwrap_or(0),
+        _ => 1,
     }
 }

@@ -49,10 +49,10 @@ pub fn execute(argv: &[String]) -> i32 {
         Ok(args::Command::Build {
             path,
             release,
-            graphics,
+            backend,
         }) => {
             let dir = Path::new(path.as_deref().unwrap_or("."));
-            match build::build(dir, release, graphics) {
+            match build::build(dir, release, backend) {
                 Ok(()) => {
                     println!("Built {}.", dir.display());
                     0
@@ -66,10 +66,10 @@ pub fn execute(argv: &[String]) -> i32 {
         Ok(args::Command::Run {
             path,
             release,
-            graphics,
+            backend,
         }) => {
             let dir = Path::new(path.as_deref().unwrap_or("."));
-            match play::play(dir, release, graphics) {
+            match play::play(dir, release, backend) {
                 Ok(code) => code,
                 Err(err) => {
                     eprintln!("error: {}", err.message);

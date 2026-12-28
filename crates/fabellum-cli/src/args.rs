@@ -11,6 +11,26 @@
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, Command as ClapCommand};
 
+/// Mutually exclusive renderer and generator combinations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Terminal,
+    Graphics,
+    Machine,
+}
+
+impl Backend {
+    fn selected(args: &ArgMatches) -> Self {
+        if args.get_flag("fsm") {
+            Self::Machine
+        } else if args.get_flag("graphics") {
+            Self::Graphics
+        } else {
+            Self::Terminal
+        }
+    }
+}
+
 /// One parsed CLI invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -20,13 +40,13 @@ pub enum Command {
     Build {
         path: Option<String>,
         release: bool,
-        graphics: bool,
+        backend: Backend,
     },
     /// Build and play the story in `[path]` (default: current dir).
     Run {
         path: Option<String>,
         release: bool,
-        graphics: bool,
+        backend: Backend,
     },
     /// Convert a Ren'Py script `[src.rpy]` to Fabellum Script.
     Import {
@@ -65,7 +85,7 @@ fn new_command() -> ClapCommand {
 }
 
 /// The `build` and `run` subcommands share one shape: a project path plus
-/// two build-mode flags.
+/// build-mode flags.
 fn game_command(name: &'static str, about: &'static str) -> ClapCommand {
     ClapCommand::new(name)
         .about(about)
@@ -76,6 +96,13 @@ fn game_command(name: &'static str, about: &'static str) -> ClapCommand {
                 .long("release")
                 .action(ArgAction::SetTrue)
                 .help("Build an optimized binary"),
+        )
+        .arg(
+            Arg::new("fsm")
+                .long("fsm")
+                .conflicts_with("graphics")
+                .action(ArgAction::SetTrue)
+                .help("Use the experimental native state machine (terminal subset)"),
         )
         .arg(
             Arg::new("graphics")
@@ -122,12 +149,12 @@ pub fn parse(args: &[String]) -> Result<Command, clap::Error> {
         "build" => Command::Build {
             path: sub.get_one::<String>("path").cloned(),
             release: sub.get_flag("release"),
-            graphics: sub.get_flag("graphics"),
+            backend: Backend::selected(sub),
         },
         "run" => Command::Run {
             path: sub.get_one::<String>("path").cloned(),
             release: sub.get_flag("release"),
-            graphics: sub.get_flag("graphics"),
+            backend: Backend::selected(sub),
         },
         "import" => Command::Import {
             source: required_text(sub, "source"),
@@ -197,7 +224,7 @@ mod tests {
             Command::Build {
                 path: None,
                 release: false,
-                graphics: false
+                backend: super::Backend::Terminal
             }
         );
     }
@@ -209,7 +236,7 @@ mod tests {
             Command::Build {
                 path: Some("game".to_string()),
                 release: true,
-                graphics: false
+                backend: super::Backend::Terminal
             }
         );
         assert_eq!(
@@ -217,7 +244,7 @@ mod tests {
             Command::Build {
                 path: Some("game".to_string()),
                 release: true,
-                graphics: false
+                backend: super::Backend::Terminal
             }
         );
     }
@@ -229,7 +256,7 @@ mod tests {
             Command::Run {
                 path: Some("game".to_string()),
                 release: false,
-                graphics: false
+                backend: super::Backend::Terminal
             }
         );
     }
@@ -241,7 +268,7 @@ mod tests {
             Command::Build {
                 path: None,
                 release: false,
-                graphics: true
+                backend: super::Backend::Graphics
             }
         );
         assert_eq!(
@@ -249,7 +276,7 @@ mod tests {
             Command::Run {
                 path: Some("game".to_string()),
                 release: false,
-                graphics: true
+                backend: super::Backend::Graphics
             }
         );
     }
@@ -261,7 +288,7 @@ mod tests {
             Command::Build {
                 path: None,
                 release: true,
-                graphics: false
+                backend: super::Backend::Terminal
             }
         );
         assert_eq!(
@@ -269,7 +296,7 @@ mod tests {
             Command::Run {
                 path: Some("game".to_string()),
                 release: false,
-                graphics: true
+                backend: super::Backend::Graphics
             }
         );
         assert_eq!(
@@ -277,7 +304,7 @@ mod tests {
             Command::Build {
                 path: None,
                 release: true,
-                graphics: true
+                backend: super::Backend::Graphics
             }
         );
     }

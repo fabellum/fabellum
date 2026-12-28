@@ -3,6 +3,7 @@
 
 //! One compiled game per scenario, fresh process per playthrough.
 
+mod machine;
 use super::{Scratch, run, stderr_text, stdout_text};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
@@ -225,5 +226,53 @@ label end:
     }
     for (index, _) in source.char_indices() {
         let _ = fabellum_import::import(&source[..index]);
+    }
+}
+
+fn expect_build_error(tag: &str, source: &str, diagnostic: &str) {
+    let project = Scratch::new(tag);
+    std::fs::write(project.path().join("story.fbl"), source).unwrap();
+    let result = run(project.path(), &["build"]);
+    assert_eq!(result.status.code(), Some(1), "{}", stderr_text(&result));
+    assert!(
+        stderr_text(&result).contains(diagnostic),
+        "{}",
+        stderr_text(&result)
+    );
+}
+
+#[test]
+fn rejects_excessive_nesting_without_aborting() {
+    for expr in [
+        format!("{}1{}", "(".repeat(5000), ")".repeat(5000)),
+        format!("{}1", "-".repeat(100_000)),
+        format!("{}true", "not ".repeat(20_000)),
+        format!("{}1", "1 + ".repeat(20_000)),
+        format!("{}1{}", "f(".repeat(5000), ")".repeat(5000)),
+    ] {
+        expect_build_error(
+            "deep-expression",
+            &format!("label start:\n    let x = {expr}\n"),
+            "nesting limit",
+        );
+    }
+    let mut blocks = String::from("label start:\n");
+    for i in 1..=512 {
+        blocks.push_str(&"    ".repeat(i));
+        blocks.push_str("if true:\n");
+    }
+    blocks.push_str(&"    ".repeat(513));
+    blocks.push_str("return\n");
+    expect_build_error("deep-blocks", &blocks, "nesting limit");
+}
+
+#[test]
+fn rejects_unrepresentable_pause_before_cargo() {
+    for value in ["1e999", "1e30"] {
+        expect_build_error(
+            "pause-overflow",
+            &format!("label start:\n    pause {value}\n"),
+            "pause duration",
+        );
     }
 }

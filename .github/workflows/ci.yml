@@ -76,3 +76,18 @@ jobs:
         run: cargo test --workspace -- --test-threads=2
       - name: Graphics e2e on Xvfb
         run: scripts/test-graphics.sh
+
+  machine-scaling:
+    name: Native FSM scaling
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    container:
+      image: rust:bookworm
+      options: --memory=3g --memory-swap=3g
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked -p fabellum-cli
+      - run: timeout 300 scripts/test-fsm-scaling.sh --large

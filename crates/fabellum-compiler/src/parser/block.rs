@@ -212,7 +212,7 @@ impl Parser<'_> {
         self.expect(&Token::Indent, "an indented block")?;
         let mut items = Vec::new();
         while !self.at_end() && self.peek() != Some(&Token::Dedent) {
-            items.push(parse_item(self)?);
+            items.push(self.nested(&mut parse_item)?);
         }
         if items.is_empty() {
             return Err(Self::error("expected an indented block"));

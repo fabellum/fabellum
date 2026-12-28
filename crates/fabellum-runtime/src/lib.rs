@@ -15,6 +15,7 @@ pub mod dialogue;
 pub mod exec;
 pub mod game;
 pub mod journal;
+pub mod machine;
 pub mod render;
 pub mod save;
 pub mod script;

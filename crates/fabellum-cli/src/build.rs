@@ -3,6 +3,7 @@
 
 //! Transpilation and cargo build of a story project.
 
+use crate::args::Backend;
 use crate::project::{self, ProjectError};
 use fabellum_compiler::codegen::Flavor;
 use std::fmt;
@@ -51,10 +52,21 @@ fn stage<T, E: fmt::Display>(result: Result<T, E>) -> Result<T, BuildError> {
 ///
 /// Returns [`BuildError`] carrying the first failing stage's message.
 pub fn transpile(source: &str, flavor: Flavor) -> Result<String, BuildError> {
+    compile(source, |program| {
+        fabellum_compiler::codegen::generate_with(program, flavor)
+    })
+}
+
+fn compile(
+    source: &str,
+    generate: impl FnOnce(
+        &fabellum_compiler::ast::Program,
+    ) -> Result<String, fabellum_compiler::codegen::CodegenError>,
+) -> Result<String, BuildError> {
     let tokens = stage(fabellum_compiler::lexer::tokenize(source))?;
     let program = stage(fabellum_compiler::parser::parse(&tokens))?;
     stage(fabellum_compiler::analyze::analyze(&program))?;
-    stage(fabellum_compiler::codegen::generate_with(&program, flavor))
+    stage(generate(&program))
 }
 
 /// Absolute path of the `fabellum-runtime` crate, derived from this CLI's
@@ -129,7 +141,8 @@ pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: boo
 /// Returns [`BuildError`] when the story is missing or unreadable, the
 /// pipeline rejects it, files cannot be written, cargo is unavailable, or
 /// compilation fails.
-pub fn build(game_dir: &Path, release: bool, graphics: bool) -> Result<(), BuildError> {
+pub fn build(game_dir: &Path, release: bool, backend: Backend) -> Result<(), BuildError> {
+    let graphics = backend == Backend::Graphics;
     let entry = game_dir.join(project::ENTRY);
     if !entry.is_file() {
         return Err(error(format!(
@@ -145,7 +158,11 @@ pub fn build(game_dir: &Path, release: bool, graphics: bool) -> Result<(), Build
     } else {
         Flavor::Terminal
     };
-    let generated = transpile(&source, flavor)?;
+    let generated = if backend == Backend::Machine {
+        compile(&source, fabellum_compiler::codegen::machine::generate)?
+    } else {
+        transpile(&source, flavor)?
+    };
     let package = project::package_name(game_dir)?;
     let generated_dir = project::gen_dir(game_dir);
     let src = generated_dir.join("src");

@@ -32,7 +32,11 @@ impl std::error::Error for ParseError {}
 ///
 /// Returns [`ParseError`] if the tokens do not form a valid program.
 pub fn parse(tokens: &[Token]) -> Result<Program, ParseError> {
-    let mut parser = Parser { tokens, pos: 0 };
+    let mut parser = Parser {
+        tokens,
+        pos: 0,
+        depth: 0,
+    };
     parser.parse_program()
 }
 
@@ -40,9 +44,32 @@ pub fn parse(tokens: &[Token]) -> Result<Program, ParseError> {
 struct Parser<'t> {
     tokens: &'t [Token],
     pos: usize,
+    depth: usize,
 }
 
 impl Parser<'_> {
+    // Bound recursive descent before allocating another stack frame. Blocks,
+    // grouping, argument expressions and unary operators share one budget.
+    fn nested<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        if self.depth >= 32 {
+            return Err(self.nesting_error());
+        }
+        self.depth += 1;
+        let result = parse(self);
+        self.depth -= 1;
+        result
+    }
+
+    fn nesting_error(&self) -> ParseError {
+        Self::error(format!(
+            "nesting limit exceeded near token {}",
+            self.pos + 1
+        ))
+    }
+
     fn parse_program(&mut self) -> Result<Program, ParseError> {
         let mut statements = Vec::new();
         while !self.at_end() {
@@ -205,7 +232,9 @@ impl Parser<'_> {
             Some(Token::Int(value)) => Some(block::int_as_f64(*value)),
             _ => None,
         };
-        if seconds.is_some() {
+        if let Some(duration) = seconds {
+            std::time::Duration::try_from_secs_f64(duration)
+                .map_err(|_| Self::error("pause duration is out of range"))?;
             self.pos += 1;
         }
         self.end_statement()?;

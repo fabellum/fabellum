@@ -188,6 +188,10 @@ impl<R: Renderer> Game<R> {
     /// Waits up to `seconds` for the player to advance; input ends the wait
     /// early in renderers that support it (spec §4.4b).
     pub async fn pause_for(&mut self, seconds: f64) {
+        if std::time::Duration::try_from_secs_f64(seconds).is_err() {
+            eprintln!("fabellum: invalid pause duration {seconds}");
+            return;
+        }
         if !self.announce(JournalEntry::pause()).await {
             return;
         }
@@ -779,6 +783,16 @@ mod tests {
             game.pause().await;
         });
         assert_eq!(*events.borrow(), vec![Event::Pause]);
+    }
+
+    #[test]
+    fn invalid_timed_pauses_never_reach_the_renderer() {
+        let (mut game, events) = record(&[]);
+        for seconds in [f64::INFINITY, f64::NAN, 1e30, -1.0] {
+            block_on(game.pause_for(seconds));
+        }
+        assert!(events.borrow().is_empty());
+        assert!(game.journal().is_empty());
     }
 
     #[test]

@@ -6,6 +6,7 @@
 mod dispatch;
 mod expr;
 mod labels;
+pub mod machine;
 mod main;
 mod menu;
 mod pace;

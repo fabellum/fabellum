@@ -56,10 +56,10 @@ impl Renderer for TerminalRenderer {
         }
     }
     async fn pause_for(&mut self, seconds: f64) {
-        // The timer is the advance in the terminal: the pause waits out the
-        // duration even without input (spec §4.4b). `from_secs_f64` panics on
-        // negatives, so the duration is clamped to zero.
-        let duration = std::time::Duration::from_secs_f64(seconds.max(0.0));
+        let Ok(duration) = std::time::Duration::try_from_secs_f64(seconds) else {
+            eprintln!("fabellum: invalid pause duration {seconds}");
+            return;
+        };
         tokio::time::sleep(duration).await;
     }
     async fn scene(&mut self, image: &str, variant: Option<&str>, transition: Option<&str>) {

@@ -48,3 +48,17 @@ runner for pixel checks.
 A new regression should first fail on the original behavior. Keep the fixture
 small enough to run on CI. Record large memory and latency experiments
 separately so routine tests stay bounded.
+
+## Native state machine
+
+Run `cargo test -p fabellum-cli --test cli_e2e scenarios::machine` for terminal
+trace comparisons, snapshot and input checks, and page boundaries. To try the
+experimental backend, copy `examples/branching.fbl` to a project's `story.fbl`
+and run `fabellum run --fsm` there. See [the supported subset](../ARCHITECTURE.md).
+
+After `cargo build -p fabellum-cli`, run `scripts/test-fsm-scaling.sh` for small
+native smoke builds. The first builds dependencies and the rest reuse them.
+The CI-only large suite requires cgroup v2 with at most 3 GiB of memory. CI
+limits the script to five minutes. It exercises 800 mixed groups, 65,536
+lines of dialogue, 800 timed pauses and a chain of 10,000 labels. Container
+peak includes the toolchain and page cache, so record process RSS separately.

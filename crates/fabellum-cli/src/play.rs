@@ -3,6 +3,7 @@
 
 //! `fabellum run`: build the story, then play it.
 
+use crate::args::Backend;
 use crate::build::{BuildError, build};
 use crate::project;
 use std::path::Path;
@@ -15,8 +16,8 @@ use std::process::Command;
 /// # Errors
 ///
 /// Returns [`BuildError`] when the build fails or the game cannot be started.
-pub fn play(game_dir: &Path, release: bool, graphics: bool) -> Result<i32, BuildError> {
-    build(game_dir, release, graphics)?;
+pub fn play(game_dir: &Path, release: bool, backend: Backend) -> Result<i32, BuildError> {
+    build(game_dir, release, backend)?;
     // Absolute on purpose: the game runs from its own directory (so `assets/`
     // resolves), which would break a relative binary path.
     let binary =
