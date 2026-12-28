@@ -6,7 +6,9 @@
 use super::expr::{rust_bool, rust_standalone, rust_string, rust_write};
 use super::labels::LabelRef;
 use super::usage::{block_usage, body_saves};
-use super::{CodegenError, error, label_ident, line, rust_ident, save, transfer, ty};
+use super::{
+    CodegenError, error, label_ident, line, param_binding, rust_ident, save, transfer, ty,
+};
 use super::{menu, pace, render};
 use crate::ast::{AssignOp, Branch, Statement};
 use std::cell::RefCell;
@@ -66,7 +68,7 @@ pub(super) fn generate_label(
         let _ = write!(
             signature,
             ", {}: {}",
-            rust_ident(&param.name),
+            param_binding(&param.name),
             param_ty.name()
         );
     }
@@ -78,7 +80,7 @@ pub(super) fn generate_label(
             &format!(
                 "    story.{} = {};",
                 rust_ident(&param.name),
-                rust_ident(&param.name)
+                param_binding(&param.name)
             ),
         );
     }

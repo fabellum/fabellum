@@ -303,6 +303,22 @@ pub(super) fn label_ident(name: &str) -> String {
     }
 }
 
+/// Binding name for a label parameter: [`rust_ident`], except a parameter
+/// named after a runtime binding (`game`, `_game`, `story`, `_story`) takes
+/// the escaped `fbl_` form — the generated signature already binds those
+/// names, and a duplicate parameter is E0124 (CMP-02). The mapping stays
+/// one-to-one: [`rust_ident`] never emits those four forms for any other
+/// name. The story field keeps the parameter's own name, so the body still
+/// reads `story.game`.
+pub(super) fn param_binding(name: &str) -> String {
+    match name {
+        "game" | "_game" | "story" | "_story" => {
+            format!("fbl_{}", escape_underscores(name))
+        }
+        _ => rust_ident(name),
+    }
+}
+
 /// Escapes a `.fbl` label name for a Rust loop label (`'name`): loop labels
 /// are their own namespace, so scaffolding names pass through, but reserved
 /// words take the `fbl_` prefix — a loop label cannot be a raw identifier.
@@ -471,6 +487,39 @@ fn main() {
             message.contains("cannot infer the type of parameter `name`"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_parameter_named_game_does_not_collide_with_the_game_binding() {
+        // A parameter named after a builtin binding takes an escaped binding
+        // name (CMP-02): the signature would otherwise carry `game` twice.
+        // The story field keeps the parameter's own name.
+        let source = generate_source(
+            "label start:\n    call greet(\"mei\")\n\nlabel greet(game):\n    narrator \"hi\"\n",
+        );
+        assert!(source.contains("fbl_game: String"), "{source}");
+        assert!(source.contains("story.game = fbl_game;"), "{source}");
+        assert!(source.contains("game: &mut Game<R>"), "{source}");
+    }
+
+    #[test]
+    fn a_parameter_named_story_does_not_collide_with_the_story_binding() {
+        let source =
+            generate_source("label start:\n    call greet(1)\n\nlabel greet(story):\n    pass\n");
+        assert!(source.contains("fbl_story: i64"), "{source}");
+        assert!(source.contains("story.story = fbl_story;"), "{source}");
+        assert!(source.contains("story: &mut Story"), "{source}");
+    }
+
+    #[test]
+    fn a_parameter_named_underscore_game_does_not_collide_with_the_underscored_binding() {
+        // A body that never touches the game object underlines the builtin
+        // binding (`_game`), so a parameter named `_game` collides with that
+        // form instead and still gets escaped (CMP-02).
+        let source =
+            generate_source("label start:\n    call greet(1)\n\nlabel greet(_game):\n    pass\n");
+        assert!(source.contains("fbl___game: i64"), "{source}");
+        assert!(source.contains("story._game = fbl___game;"), "{source}");
     }
 
     #[test]
