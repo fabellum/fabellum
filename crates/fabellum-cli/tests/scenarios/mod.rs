@@ -318,3 +318,58 @@ fn terminal_suite_writes_the_selected_slot_format() {
     assert_eq!(saves.join("fsm/61.json").is_file(), native);
     assert_eq!(saves.join("a.json").is_file(), !native);
 }
+
+#[test]
+fn save_inside_selected_branch_resumes_without_repeating_the_menu() {
+    let story = Story::build(
+        "branch-save",
+        r#"label start:
+    menu:
+        "New":
+            music "theme.ogg"
+            scene office
+            show mei annoyed
+            save "auto"
+            narrator "back"
+        "Load":
+            load "auto"
+"#,
+    );
+    let first = story.play("1\n");
+    let loaded = story.play("2\n");
+    assert_eq!(stdout_text(&loaded), stdout_text(&first));
+    assert!(stdout_text(&loaded).contains("back"));
+    assert!(!stderr_text(&loaded).contains("saved auto"));
+}
+
+#[test]
+fn loading_before_a_menu_preserves_dialogue_and_accepts_a_new_choice() {
+    let story = Story::build(
+        "menu_save",
+        r#"label start:
+    if has_save("menu_save"):
+        load "menu_save"
+    jump question
+label question:
+    if not has_save("menu_save"):
+        save "menu_save"
+    narrator "Did you bring the package?"
+    menu:
+        "Hand it over":
+            narrator "Thanks"
+        "Deflect":
+            narrator "Suit yourself"
+    narrator "the end"
+"#,
+    );
+    let first = story.play("1\n");
+    assert!(stderr_text(&first).contains("saved menu_save"));
+    assert!(stdout_text(&first).contains("Thanks"));
+    let loaded = story.play("2\n");
+    assert!(stderr_text(&loaded).contains("loaded menu_save"));
+    assert!(!stderr_text(&loaded).contains("saved menu_save"));
+    assert_eq!(
+        stdout_text(&loaded),
+        "Did you bring the package?\n1. Hand it over\n2. Deflect\n> Suit yourself\nthe end\n"
+    );
+}

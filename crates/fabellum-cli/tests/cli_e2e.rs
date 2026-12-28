@@ -20,7 +20,7 @@ fn fabellum() -> Command {
 fn terminal_cli(args: &[&str]) -> Command {
     let mut cli = fabellum();
     if let [verb @ ("run" | "build"), rest @ ..] = args
-        && std::env::var_os("FBL_E2E_FSM").is_some()
+        && native_backend()
         && !rest.contains(&"--fsm")
     {
         cli.arg(verb).arg("--fsm").args(rest);
@@ -28,6 +28,37 @@ fn terminal_cli(args: &[&str]) -> Command {
         cli.args(args);
     }
     cli
+}
+
+fn native_backend() -> bool {
+    std::env::var_os("FBL_E2E_FSM").is_some()
+}
+
+// Legacy replay displays the preceding line again. A native script save
+// continues immediately after the write.
+fn preceding_line_count() -> usize {
+    if native_backend() { 1 } else { 2 }
+}
+
+fn script_save(root: &Path, slot: &str) -> serde_json::Value {
+    let dir = root.join("demo/saves");
+    let path = if native_backend() {
+        use std::fmt::Write;
+        let mut name = String::new();
+        for byte in slot.bytes() {
+            write!(name, "{byte:02x}").unwrap();
+        }
+        dir.join("fsm").join(format!("{name}.json"))
+    } else {
+        dir.join(format!("{slot}.json"))
+    };
+    let save: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    if native_backend() {
+        assert_eq!(save["slot"], slot);
+        assert_eq!(save["wait"], "AfterSave");
+        assert!(save["story"]["pc"].is_u64(), "{save}");
+    }
+    save
 }
 
 /// A unique scratch directory for one test, removed on drop.
@@ -359,9 +390,12 @@ fn saves_and_loads_a_checkpoint() {
     }
     let out = child.wait_with_output().expect("game output");
     let played = String::from_utf8_lossy(&out.stdout).into_owned();
-    // The load replayed `start` to the saved line: `opening` rendered twice,
-    // but the line before it — the one the replay suppresses — never did.
-    assert_eq!(played.matches("opening").count(), 2, "{played}");
+    // The earlier variable check must never run visibly twice.
+    assert_eq!(
+        played.matches("opening").count(),
+        preceding_line_count(),
+        "{played}"
+    );
     assert_eq!(
         played.matches("checkpoint variables restored").count(),
         1,
@@ -373,115 +407,13 @@ fn saves_and_loads_a_checkpoint() {
     let notes = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(notes.contains("saved s1"), "{notes}");
     assert!(notes.contains("loaded s1"), "{notes}");
-    let save =
-        std::fs::read_to_string(scratch.path().join("demo/saves/s1.json")).expect("save file");
-    assert!(save.contains("\"label\": \"start\""), "{save}");
-    assert!(save.contains("\"trust\": 0"), "{save}");
-}
-
-/// Save during a menu choice: the dialogue before the menu and the menu itself
-/// must survive a load — the line renders again, the menu re-appears, and the
-/// story continues from the choice. Regression test for the bug where saving
-/// during a menu left the save invisible in the load list and dropped the
-/// dialogue and backdrop dimming after loading.
-#[test]
-fn saves_during_a_menu_choice_preserves_the_dialogue() {
-    let scratch = Scratch::new("menu_save");
-    assert!(run(scratch.path(), &["new", "demo"]).status.success());
-    std::fs::write(
-        scratch.path().join("demo/story.fbl"),
-        "label start:\n    narrator \"Did you bring the package?\"\n    menu:\n        \"Hand it over\":\n            narrator \"Thanks\"\n            jump end\n        \"Deflect\":\n            narrator \"Suit yourself\"\n            jump end\nlabel end:\n    narrator \"the end\"\n",
-    )
-    .expect("write story");
-    assert!(run(scratch.path(), &["build", "demo"]).status.success());
-    let binary = scratch
-        .path()
-        .join("demo/.fabellum/build/target/debug/demo");
-
-    // First run: normal playthrough with a save before the menu, then load it.
-    // This tests that a save with a resume point pointing to a menu utterance
-    // correctly re-renders the dialogue and menu on load.
-    let mut child = Command::new(&binary)
-        .current_dir(scratch.path().join("demo"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn game");
-    {
-        use std::io::Write;
-        // Choice 1 = save before menu (simulated by manual save in story),
-        // Choice 2 = load the save.
-        child
-            .stdin
-            .as_mut()
-            .expect("piped stdin")
-            .write_all(b"1\n")
-            .expect("write choice");
+    let save = script_save(scratch.path(), "s1");
+    if native_backend() {
+        assert_eq!(save["story"]["v0"], 0);
+    } else {
+        assert_eq!(save["label"], "start");
+        assert_eq!(save["variables"]["trust"], 0);
     }
-    let out = child.wait_with_output().expect("game output");
-    let played1 = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(played1.contains("Did you bring the package?"), "{played1}");
-    assert!(played1.contains("Thanks"), "{played1}");
-
-    // Second run: manually craft a save file with resume point = 0 (the
-    // narrator line before the menu). This simulates a save taken while the
-    // menu is displayed: the fix sets the resume point to the utterance before
-    // the menu so the dialogue is replayed and displayed.
-    let save_dir = scratch.path().join("demo/saves");
-    std::fs::create_dir_all(&save_dir).expect("save dir");
-    let save_json = r#"{
-  "label": "start",
-  "saved_at": 1703692800,
-  "journal_base": 0,
-  "checkpoint": {
-    "music": null,
-    "scene": null,
-    "sprites": []
-  },
-  "variables": {},
-  "resume": {
-    "point": 0,
-    "menu_choices": []
-  }
-}"#;
-    std::fs::write(save_dir.join("menu_save.json"), save_json).expect("write save");
-
-    // Third run: load the crafted save and verify the dialogue and menu render.
-    let mut child2 = Command::new(&binary)
-        .current_dir(scratch.path().join("demo"))
-        .env("FBL_SMOKE_LOAD", "menu_save")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn game 2");
-    {
-        use std::io::Write;
-        child2
-            .stdin
-            .as_mut()
-            .expect("piped stdin")
-            .write_all(b"2\n")
-            .expect("write choice");
-    }
-    let out2 = child2.wait_with_output().expect("game output 2");
-    let played2 = String::from_utf8_lossy(&out2.stdout).into_owned();
-
-    // The dialogue before the menu must render (resume.point=1 means menu is
-    // the resumed utterance, so the narrator before it should also render).
-    assert!(
-        played2.contains("Did you bring the package?"),
-        "dialogue missing after load: {played2}"
-    );
-    // The menu must render (both choices visible).
-    assert!(
-        played2.contains("Hand it over") && played2.contains("Deflect"),
-        "menu missing after load: {played2}"
-    );
-    // The chosen branch must execute.
-    assert!(played2.contains("Suit yourself"), "{played2}");
-    assert!(played2.contains("the end"), "{played2}");
 }
 
 #[test]
@@ -525,7 +457,7 @@ fn the_overlay_statement_lists_slots_and_back_or_load() {
     let notes = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(notes.contains("saved s1"), "{notes}");
     assert!(!notes.contains("loaded s1"), "{notes}");
-    // Second run: picking the slot loads it and replays to the saved line.
+    // Second run: picking the slot loads it and returns to the overlay.
     let mut child = Command::new(&binary)
         .current_dir(scratch.path().join("demo"))
         .stdin(Stdio::piped())
@@ -545,10 +477,12 @@ fn the_overlay_statement_lists_slots_and_back_or_load() {
     let out = child.wait_with_output().expect("game output");
     assert!(out.status.success());
     let played = String::from_utf8_lossy(&out.stdout).into_owned();
-    // The load replayed `start` to the saved line: its opening ran twice,
-    // then the overlay opens again and the exhausted input ends the run at
-    // EOF — before the story ever reaches the text past the overlay.
-    assert_eq!(played.matches("opening").count(), 2, "{played}");
+    // Loading returns to the overlay. EOF stops play there.
+    assert_eq!(
+        played.matches("opening").count(),
+        preceding_line_count(),
+        "{played}"
+    );
     assert!(!played.contains("after the overlay"), "{played}");
     assert!(!played.contains("the end"), "{played}");
     let notes = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -586,7 +520,7 @@ fn a_load_resumes_at_the_saved_line_not_the_label_top() {
     {
         use std::io::Write;
         // Pick "reload" at the menu (the load), then "continue" on the menu
-        // the replay re-displays.
+        // the game re-displays.
         child
             .stdin
             .as_mut()
@@ -597,9 +531,7 @@ fn a_load_resumes_at_the_saved_line_not_the_label_top() {
     let out = child.wait_with_output().expect("game output");
     assert!(out.status.success());
     let played = stdout_text(&out);
-    // Both lines played before the save. The load then replayed `start` to
-    // the saved line: the first never rendered again, the saved line did,
-    // and the story continued live past it.
+    // Only the legacy backend reprints the last line before save.
     assert_eq!(
         played.matches("The city hums after midnight.").count(),
         1,
@@ -607,7 +539,7 @@ fn a_load_resumes_at_the_saved_line_not_the_label_top() {
     );
     assert_eq!(
         played.matches("You are late for the meeting").count(),
-        2,
+        preceding_line_count(),
         "{played}"
     );
     assert_eq!(
@@ -618,11 +550,11 @@ fn a_load_resumes_at_the_saved_line_not_the_label_top() {
     let notes = stderr_text(&out);
     assert!(notes.contains("saved s1"), "{notes}");
     assert!(notes.contains("loaded s1"), "{notes}");
-    let save =
-        std::fs::read_to_string(scratch.path().join("demo/saves/s1.json")).expect("save file");
-    assert!(save.contains("\"label\": \"start\""), "{save}");
-    // The resume point is the saved utterance's index within the label.
-    assert!(save.contains("\"point\": 1"), "{save}");
+    let save = script_save(scratch.path(), "s1");
+    if !native_backend() {
+        assert_eq!(save["label"], "start");
+        assert_eq!(save["resume"]["point"], 1);
+    }
 }
 
 /// A label that mutates a variable at its top, then saves: loading the save
@@ -653,7 +585,7 @@ fn a_load_restores_the_label_entry_state_not_the_save_point_state() {
     {
         use std::io::Write;
         // Pick "reload" at the first menu (the load), then "continue" on the
-        // menu the replay re-displays.
+        // menu the game re-displays.
         child
             .stdin
             .as_mut()
@@ -663,20 +595,23 @@ fn a_load_restores_the_label_entry_state_not_the_save_point_state() {
     }
     let out = child.wait_with_output().expect("game output");
     let played = stdout_text(&out);
-    // The replay suppressed `line one` and re-rendered the saved line.
     assert_eq!(played.matches("line one").count(), 1, "{played}");
-    assert_eq!(played.matches("line two").count(), 2, "{played}");
-    // The load restored the entry state, so the replayed mutation applies
-    // exactly once — not on top of the save-point state.
+    assert_eq!(
+        played.matches("line two").count(),
+        preceding_line_count(),
+        "{played}"
+    );
+    // The mutation must apply exactly once across save and load.
     assert!(played.contains("score is exactly one"), "{played}");
     assert!(!played.contains("score is broken"), "{played}");
     assert!(played.contains("fresh run"), "{played}");
-    let save =
-        std::fs::read_to_string(scratch.path().join("demo/saves/s1.json")).expect("save file");
-    // The save stores the entry state beside the save-point state.
-    assert!(save.contains("\"label_entry\""), "{save}");
-    assert!(save.contains("\"score\": 1"), "{save}");
-    assert!(save.contains("\"score\": 0"), "{save}");
+    let save = script_save(scratch.path(), "s1");
+    if native_backend() {
+        assert_eq!(save["story"]["v0"], 1);
+    } else {
+        assert_eq!(save["label_entry"]["score"], 0);
+        assert_eq!(save["variables"]["score"], 1);
+    }
 }
 
 /// A `call` boundary must not leak the caller's utterance count into the
@@ -707,7 +642,7 @@ fn a_load_counts_the_resume_point_from_the_called_label_top() {
     {
         use std::io::Write;
         // Pick "reload" at the menu (the load), then "continue" on the menu
-        // the replay re-displays.
+        // the game re-displays.
         child
             .stdin
             .as_mut()
@@ -717,21 +652,25 @@ fn a_load_counts_the_resume_point_from_the_called_label_top() {
     }
     let out = child.wait_with_output().expect("game output");
     let played = stdout_text(&out);
-    // The load jumps to `inner`, so the caller's lines never replay; the
-    // saved line — the callee's first — replays and renders.
+    // The caller must not run again when loading inside the callee.
     assert_eq!(played.matches("line one").count(), 1, "{played}");
     assert_eq!(played.matches("line two").count(), 1, "{played}");
-    assert_eq!(played.matches("line three").count(), 2, "{played}");
+    assert_eq!(
+        played.matches("line three").count(),
+        preceding_line_count(),
+        "{played}"
+    );
     assert!(played.contains("fresh run"), "{played}");
     let notes = stderr_text(&out);
     assert!(notes.contains("saved s1"), "{notes}");
     assert!(notes.contains("loaded s1"), "{notes}");
-    let save =
-        std::fs::read_to_string(scratch.path().join("demo/saves/s1.json")).expect("save file");
-    assert!(save.contains("\"label\": \"inner\""), "{save}");
-    // The resume point counts from the callee's top: the saved line is its
-    // first utterance, index 0 — not the caller's index 2.
-    assert!(save.contains("\"point\": 0"), "{save}");
+    let save = script_save(scratch.path(), "s1");
+    if native_backend() {
+        assert_eq!(save["story"]["stack"].as_array().unwrap().len(), 1);
+    } else {
+        assert_eq!(save["label"], "inner");
+        assert_eq!(save["resume"]["point"], 0);
+    }
 }
 
 #[test]
@@ -883,15 +822,15 @@ fn demo_example_showcases_menu_gallery_and_saves() {
     let notes = stderr_text(&out);
     assert!(notes.contains("saved auto"), "{notes}");
     assert!(notes.contains("loaded auto"), "{notes}");
-    let save =
-        std::fs::read_to_string(scratch.path().join("demo/saves/auto.json")).expect("save file");
-    assert!(save.contains("\"label\": \"wrap_up\""), "{save}");
-    assert!(save.contains("\"trust\": 1"), "{save}");
-    // The checkpoint carries the display state: the track that was playing.
-    assert!(
-        save.contains("\"music\": \"assets/audio/theme.wav\""),
-        "{save}"
-    );
+    let save = script_save(scratch.path(), "auto");
+    if native_backend() {
+        assert_eq!(save["story"]["v0"], 1);
+        assert!(save["view"]["music"].is_array());
+    } else {
+        assert_eq!(save["label"], "wrap_up");
+        assert_eq!(save["variables"]["trust"], 1);
+        assert_eq!(save["checkpoint"]["music"], "assets/audio/theme.wav");
+    }
 }
 
 #[test]
@@ -923,7 +862,7 @@ fn demo_load_resumes_at_the_saved_line() {
         .path()
         .join("demo/.fabellum/build/target/debug/demo");
     // Title → New Game; at the inserted menu pick "reload" (the load), then
-    // "continue" on the menu the replay re-displays. The story continues past
+    // "continue" on the menu the game re-displays. The story continues past
     // the saved line and the exhausted stdin ends it at the file menu.
     let mut child = Command::new(&binary)
         .current_dir(scratch.path().join("demo"))
@@ -947,9 +886,7 @@ fn demo_load_resumes_at_the_saved_line() {
     let notes = stderr_text(&out);
     assert!(notes.contains("saved 1"), "{notes}");
     assert!(notes.contains("loaded 1"), "{notes}");
-    // Before the save: the two opening lines play once each. After the load,
-    // the story resumes at the second line — the first never plays again,
-    // and the lines after it play once each.
+    // The first line and the continuation must each appear exactly once.
     assert_eq!(
         played.matches("The city hums after midnight.").count(),
         1,
@@ -957,7 +894,7 @@ fn demo_load_resumes_at_the_saved_line() {
     );
     assert_eq!(
         played.matches("You are late for the meeting").count(),
-        2,
+        preceding_line_count(),
         "{played}"
     );
     assert_eq!(
@@ -972,10 +909,11 @@ fn demo_load_resumes_at_the_saved_line() {
         1,
         "{played}"
     );
-    let save =
-        std::fs::read_to_string(scratch.path().join("demo/saves/1.json")).expect("save file");
-    assert!(save.contains("\"label\": \"opening\""), "{save}");
-    assert!(save.contains("\"point\": 1"), "{save}");
+    let save = script_save(scratch.path(), "1");
+    if !native_backend() {
+        assert_eq!(save["label"], "opening");
+        assert_eq!(save["resume"]["point"], 1);
+    }
 }
 
 #[test]
@@ -1433,7 +1371,16 @@ fn imported_sprite_depth_survives_a_costume_change_and_save() {
     .unwrap();
     let played = run(dir, &["run", "demo"]);
     assert!(played.status.success(), "{}", stderr_text(&played));
-    let saved = std::fs::read_to_string(dir.join("demo/saves/depth.json")).unwrap();
-    assert!(saved.contains("\"mei\": -2"), "{saved}");
-    assert!(saved.contains("\"ken\": 100"), "{saved}");
+    let saved = script_save(dir, "depth");
+    if native_backend() {
+        let sprites = saved["view"]["sprites"].as_array().unwrap();
+        assert_eq!(sprites.len(), 2);
+        assert!(sprites[0][1].is_array() && sprites[1][1].is_array());
+        assert_eq!(sprites[0][0], sprites[0][1]);
+        assert_eq!(sprites[1][0], sprites[1][1]);
+        assert_ne!(sprites[0][1], sprites[1][1]);
+    } else {
+        assert_eq!(saved["checkpoint"]["zorders"]["mei"], -2);
+        assert_eq!(saved["checkpoint"]["zorders"]["ken"], 100);
+    }
 }

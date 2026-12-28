@@ -9,8 +9,10 @@ compiler and the PNG reader. Rust lists windowed cases as ignored.
 Run `scripts/test-terminal-fsm.sh` after the workspace suite. CI runs both.
 The script selects the same CLI tests with `--fsm` on build and run. A slot
 format check verifies that the generated game actually uses the selected
-backend. New terminal tests join the shared suite automatically. Keep checks
-of legacy JSON and replay in the explicit exclusions in the script. Tests
+backend. New terminal tests join the shared suite automatically. Use
+`script_save` for backend-specific JSON assertions. Verify a real load via
+stderr and the subsequent output. Only legacy replay prints the preceding
+line again. `FBL_SMOKE_LOAD` works exclusively in graphics tests. Tests
 under `scenarios::machine` select their own backends and run in the workspace
 suite, including the comparison of music and scene order after a load.
 

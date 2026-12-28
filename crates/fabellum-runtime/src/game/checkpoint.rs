@@ -95,10 +95,13 @@ impl<R: Renderer> Game<R> {
     /// load also clears any sprites left over from an earlier rewind: the
     /// checkpoint rebuilds the stage, so nothing should be hidden at resume.
     pub fn reset_journal(&mut self, base: usize, resume: Option<Resume>) {
-        let (point, menu_choices) = resume.map_or((None, Vec::new()), |resume| {
-            (Some(resume.point), resume.menu_choices)
+        let (point, menu_choices, after_save) = resume.map_or((None, Vec::new(), None), |resume| {
+            (Some(resume.point), resume.menu_choices, resume.after_save)
         });
         self.journal.reset(base, point, menu_choices);
+        if let Some(slot) = after_save {
+            self.journal.resume_after_save(slot);
+        }
         self.pre_rollback_sprites = Vec::new();
         self.call_windows.clear();
         self.renderer.update_journal(self.journal.entries(), 0);
@@ -116,7 +119,7 @@ impl<R: Renderer> Game<R> {
     /// player the context they need to make a choice. The menu itself will be
     /// replayed as a live utterance and wait for input normally.
     #[must_use]
-    pub fn label_resume(&self) -> Option<Resume> {
+    pub(crate) fn label_resume(&self, script_slot: Option<&str>) -> Option<Resume> {
         let point = self.label_utterances.checked_sub(1)?;
 
         // If the last utterance is a menu, resume at the utterance before it.
@@ -126,16 +129,24 @@ impl<R: Renderer> Game<R> {
             .entries()
             .last()
             .is_some_and(|entry| entry.kind == JournalKind::Menu);
-        let point = if last_is_menu && point > 0 {
-            point - 1
-        } else {
-            point
+        // A script save in a chosen branch must consume the menu pick.
+        // An overlay save still belongs to the pending input.
+        let after_save = script_slot.filter(|_| last_is_menu);
+        let point = match (last_is_menu, after_save) {
+            (true, Some(_)) => self.label_utterances,
+            (true, None) => point.saturating_sub(1),
+            _ => point,
         };
 
         Some(Resume {
+            after_save: after_save.map(str::to_owned),
             point,
             menu_choices: self.label_menu_choices(point),
         })
+    }
+
+    pub(crate) fn suppress_save(&mut self, slot: &str) -> bool {
+        self.journal.suppress_save(slot)
     }
 
     /// The player's picks for the current label's menus before utterance

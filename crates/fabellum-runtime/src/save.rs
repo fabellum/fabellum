@@ -80,10 +80,28 @@ pub fn mark_label_entry(game: &mut Game<impl Renderer>, label: &str, story: &imp
 
 /// Saves the current story and display state in the given slot.
 pub fn write_story(
+    game: &mut Game<impl Renderer>,
+    label: &str,
+    slot: &str,
+    story: &impl CheckpointStory,
+) {
+    if !game.suppress_save(slot) {
+        capture_story(
+            game,
+            label,
+            slot,
+            story,
+            game.label_resume(Some(slot)).as_ref(),
+        );
+    }
+}
+
+fn capture_story(
     game: &Game<impl Renderer>,
     label: &str,
     slot: &str,
     story: &impl CheckpointStory,
+    resume: Option<&Resume>,
 ) {
     let entry = game.label_entry(label).cloned();
     write(
@@ -91,7 +109,7 @@ pub fn write_story(
         slot,
         &game.snapshot(),
         game.journal().base(),
-        game.label_resume().as_ref(),
+        resume,
         |payload| {
             story.capture(&mut payload.variables);
             payload.entry = entry;
@@ -135,7 +153,7 @@ pub async fn handle_overlay(
 ) -> bool {
     // Re-wait at this input point so another save captures the same checkpoint.
     while let Some(slot) = game.take_save_request() {
-        write_story(game, label, &slot, story);
+        capture_story(game, label, &slot, story, game.label_resume(None).as_ref());
         game.rewait().await;
     }
     if let Some(slot) = game.take_load_request()
@@ -192,6 +210,9 @@ pub struct Checkpoint {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "serde")]
 pub struct Resume {
+    /// A selected branch resumes immediately after this script save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_save: Option<String>,
     /// Input-statement index within the resumed label to re-render; the
     /// statements before it replay silently.
     pub point: usize,
@@ -529,6 +550,7 @@ mod tests {
     #[test]
     fn a_save_records_where_the_load_resumes() {
         let resume = Resume {
+            after_save: None,
             point: 1,
             menu_choices: vec![0, 1],
         };
@@ -1000,7 +1022,7 @@ mod tests {
         let mut story = ScoreStory::default();
         mark_label_entry(&mut game, "start", &story);
         story.score = 1;
-        write_story(&game, "start", "unit-marked", &story);
+        write_story(&mut game, "start", "unit-marked", &story);
         let text = fs::read_to_string("saves/unit-marked.json").expect("save exists");
         let parsed: Value = serde_json::from_str(&text).expect("valid JSON");
         assert_eq!(parsed["label_entry"]["score"], Value::from(0));

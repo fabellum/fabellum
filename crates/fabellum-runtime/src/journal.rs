@@ -93,6 +93,7 @@ pub enum Utterance {
 /// replay answers its suppressed menus with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Replay {
+    after_save: Option<String>,
     /// The utterance index that renders again; the replay ends there.
     target: usize,
     /// Picks for the menus the replay suppresses, in order. A load replay
@@ -193,6 +194,7 @@ impl Journal {
     /// choice queue stays empty.
     pub fn start_replay(&mut self, target: usize) {
         self.replay = Some(Replay {
+            after_save: None,
             target,
             menu_choices: VecDeque::new(),
         });
@@ -216,9 +218,27 @@ impl Journal {
         self.replay_count = 0;
         self.base = base;
         self.replay = resume.map(|target| Replay {
+            after_save: None,
             target,
             menu_choices: VecDeque::from(menu_choices),
         });
+    }
+
+    pub(crate) fn resume_after_save(&mut self, slot: String) {
+        if let Some(replay) = &mut self.replay {
+            replay.after_save = Some(slot);
+        }
+    }
+
+    /// Suppress writes during replay, including the save that ends a branch replay.
+    pub(crate) fn suppress_save(&mut self, slot: &str) -> bool {
+        let Some(replay) = &self.replay else {
+            return false;
+        };
+        if replay.target == self.replay_count && replay.after_save.as_deref() == Some(slot) {
+            self.replay = None;
+        }
+        true
     }
 
     /// The choice the player recorded for the menu entry just suppressed, so
