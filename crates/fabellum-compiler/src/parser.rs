@@ -157,6 +157,7 @@ impl Parser<'_> {
             Some(Token::Overlay) => self.parse_overlay(),
             Some(Token::Gallery) => self.parse_gallery(),
             Some(Token::MainMenu) => self.parse_main_menu(),
+            Some(Token::Window) => self.parse_window(),
             Some(Token::While) => self.parse_while(),
             Some(Token::Break) => self.parse_break(),
             Some(Token::Continue) => self.parse_continue(),
@@ -240,6 +241,29 @@ impl Parser<'_> {
         };
         self.end_statement()?;
         Ok(Statement::MainMenu { on })
+    }
+
+    /// Parses `window show` and `window hide` — the dialogue textbox
+    /// visibility switch. A trailing transition argument (e.g. `window hide
+    /// dissolve`, `window hide None`) is accepted and ignored: Fabellum has
+    /// no textbox transition yet, so the statement is a plain visibility
+    /// toggle either way.
+    fn parse_window(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let show = match self.bump() {
+            Some(Token::Show) => true,
+            Some(Token::Hide) => false,
+            _ => {
+                return Err(Self::error("expected `show` or `hide` after `window`"));
+            }
+        };
+        // Skip an optional trailing transition argument (`None`, `dissolve`,
+        // …) up to the end of the statement.
+        while !self.at_end() && !matches!(self.peek(), Some(Token::Newline)) {
+            self.bump();
+        }
+        self.end_statement()?;
+        Ok(Statement::Window { show })
     }
 
     fn parse_break(&mut self) -> Result<Statement, ParseError> {
@@ -631,6 +655,58 @@ mod tests {
         ] {
             assert!(
                 error(input).contains("expected `on` or `off` after `main_menu`"),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_window_show_and_hide() {
+        // `window show` restores the dialogue textbox; `window hide` removes
+        // it. A trailing transition argument is accepted and ignored.
+        assert_eq!(
+            ast("label start:\n    window show"),
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Window { show: true }],
+            }]
+        );
+        assert_eq!(
+            ast("label start:\n    window hide"),
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Window { show: false }],
+            }]
+        );
+        assert_eq!(
+            ast("label start:\n    window hide None"),
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Window { show: false }],
+            }]
+        );
+        assert_eq!(
+            ast("label start:\n    window hide dissolve"),
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Window { show: false }],
+            }]
+        );
+    }
+
+    #[test]
+    fn rejects_bad_window_argument() {
+        for input in [
+            "label start:\n    window maybe",
+            "label start:\n    window",
+            "label start:\n    window 1",
+        ] {
+            assert!(
+                error(input).contains("expected `show` or `hide` after `window`"),
                 "{input}"
             );
         }

@@ -64,6 +64,7 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
         | Statement::PreloadScene { .. }
         | Statement::PreloadCharacter { .. }
         | Statement::MainMenu { .. }
+        | Statement::Window { .. }
         // The gallery wait offers no load path, so no overlay check follows.
         | Statement::Gallery => Usage {
             game: true,
@@ -93,10 +94,7 @@ fn statement_usage(stmt: &Statement, has_vars: bool) -> Usage {
             usage
         }
         Statement::Menu { choices, .. } => {
-            let mut usage = Usage {
-                game: true,
-                story: has_vars,
-            };
+            let mut usage = Usage { game: true, story: has_vars };
             for choice in choices {
                 let nested = block_usage(&choice.body, has_vars);
                 usage.game |= nested.game;

@@ -226,12 +226,7 @@ impl Mapper {
             "for" | "try" | "except" | "finally" => {
                 self.skip_python(line, keyword);
             }
-            "window" => {
-                self.warn(
-                    line,
-                    "`window` skipped; window control is not in Fabellum Script",
-                );
-            }
+            "window" => self.window(line, tail),
             "label" => self.label(line, tail),
             "scene" => self.scene(line, tail),
             "show" => self.show(line, tail),
@@ -403,6 +398,32 @@ impl Mapper {
             let _ = write!(self.out[index], " with {transition}");
             self.last_display = Some((index, true));
         }
+    }
+
+    /// `window show` / `window hide` toggle the dialogue textbox (spec
+    /// §4.3a). A trailing transition argument (`window hide None`,
+    /// `window hide dissolve`) is accepted and dropped: Fabellum has no
+    /// textbox transition yet, so the statement is a plain visibility toggle.
+    fn window(&mut self, line: &Line, tail: &str) {
+        let (word, rest) = split_first_word(tail);
+        match word {
+            "show" | "hide" => {}
+            "" => {
+                self.error(line, "`window` needs `show` or `hide`");
+                return;
+            }
+            other => {
+                self.warn(
+                    line,
+                    &format!("`window {other}` skipped; only `show` and `hide` map"),
+                );
+                return;
+            }
+        }
+        if !rest.trim().is_empty() {
+            self.warn(line, "extra `window` details dropped");
+        }
+        self.emit(line, &format!("window {word}"));
     }
 
     pub(super) fn warn(&mut self, line: &Line, message: &str) {

@@ -132,6 +132,11 @@ pub enum Statement {
     /// `main_menu on` / `main_menu off` — switches between main-menu mode
     /// (Esc asks before quitting) and in-game mode (Esc opens the overlay).
     MainMenu { on: bool },
+    /// `window show` / `window hide` — controls the dialogue textbox
+    /// visibility (spec §4.3a). `show` restores it, `hide` removes it; the
+    /// optional transition argument is accepted and ignored (Fabellum has no
+    /// textbox transition yet).
+    Window { show: bool },
     /// `while condition:` with an indented body; the condition is
     /// re-evaluated before every iteration.
     While {

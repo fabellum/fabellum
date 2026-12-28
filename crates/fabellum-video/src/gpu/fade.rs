@@ -11,7 +11,7 @@ use macroquad::window::next_frame;
 use crate::audio::{BACKGROUND_VOLUME, fade_fraction};
 
 use super::Gpu;
-use super::wait::SMOKE_FRAME_CAP;
+use super::smoke_state::FRAME_CAP;
 
 impl Gpu {
     /// Ramps `sound`'s volume from [`BACKGROUND_VOLUME`] down to silence over
@@ -35,11 +35,11 @@ impl Gpu {
             if self.save_request.is_some() {
                 break;
             }
-            if self.autoclose {
+            if self.smoke.autoclose() {
                 if self.frames.is_multiple_of(20) {
                     break;
                 }
-                if self.frames > SMOKE_FRAME_CAP {
+                if self.frames > FRAME_CAP {
                     std::process::exit(1);
                 }
                 continue;

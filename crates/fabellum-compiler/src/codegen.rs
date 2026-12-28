@@ -666,6 +666,16 @@ fn main() {
         assert!(source.contains("game.set_main_menu(false);"), "{source}");
     }
 
+    #[test]
+    fn generates_window_statement() {
+        // `window hide` removes the dialogue textbox, `window show` restores
+        // it; neither suspends, so both emit a plain synchronous call.
+        let source = generate_source("label start:\n    window hide\n");
+        assert!(source.contains("game.hide_window();"), "{source}");
+        let source = generate_source("label start:\n    window show\n");
+        assert!(source.contains("game.show_window();"), "{source}");
+    }
+
     /// Story input for `generates_simple_statements`: one of every statement
     /// kind, spread over three labels.
     const SIMPLE_STORY: &str = r#"label start:

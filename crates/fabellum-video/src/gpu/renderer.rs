@@ -127,6 +127,12 @@ impl Renderer for Gpu {
         self.main_menu = on;
     }
 
+    fn set_window_visible(&mut self, visible: bool) {
+        // `window show/hide`: toggle the dialogue textbox. The text and
+        // speaker are kept so a later `window show` restores the last line.
+        self.window_visible = visible;
+    }
+
     async fn play_music(&mut self, track: &str, fadeout: Option<f32>) {
         // Replaying the current track changes nothing, fade or not.
         if self.music.is_playing(track) {
@@ -245,7 +251,7 @@ impl Renderer for Gpu {
         // The overlay check re-waits here after writing a save, so the line
         // stays on screen instead of advancing. A scripted run has no player
         // to wait for: the pass continues at once.
-        if self.session == Session::Smoke {
+        if self.smoke.session() == Session::Smoke {
             return;
         }
         self.wait_advance().await;

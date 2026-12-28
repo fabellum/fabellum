@@ -11,7 +11,7 @@ use macroquad::window::{next_frame, screen_height, screen_width};
 
 use crate::overlay::Overlay;
 
-use super::{Gpu, wait::SMOKE_FRAME_CAP};
+use super::{Gpu, smoke_state::FRAME_CAP};
 
 impl Gpu {
     /// Renders the CG gallery until the player is done with it — the
@@ -36,11 +36,11 @@ impl Gpu {
             self.preload_overlay_thumbnails();
             self.frames += 1;
             self.exit_if_quitting();
-            if self.autoclose {
+            if self.smoke.autoclose() {
                 // Smoke injection (`FBL_SMOKE_GALLERY=<cell>`): a scripted
                 // click on that tile of the freshly opened gallery.
                 if self.frames == 2
-                    && let Some(cell) = self.smoke_gallery.take()
+                    && let Some(cell) = self.smoke.take_gallery()
                     && let Some(action) =
                         self.overlay.as_mut().map(|overlay| overlay.click_row(cell))
                 {
@@ -54,7 +54,7 @@ impl Gpu {
                     self.frames = 0;
                     return;
                 }
-                if self.frames > SMOKE_FRAME_CAP {
+                if self.frames > FRAME_CAP {
                     std::process::exit(1);
                 }
                 continue;
@@ -73,7 +73,7 @@ impl Gpu {
     /// reopens. The backdrop is stashed and restored around the viewing, and
     /// the dialogue frame is cleared so the picture stands alone.
     async fn view_cg(&mut self, path: &str) -> bool {
-        if self.autoclose {
+        if self.smoke.autoclose() {
             // Smoke marker (`FBL_AUTOCLOSE`): a CG was viewed full-screen.
             eprintln!("fabellum: viewed {path}");
         }
@@ -96,14 +96,14 @@ impl Gpu {
             self.textures.poll_pending();
             self.frames += 1;
             self.exit_if_quitting();
-            if self.autoclose {
+            if self.smoke.autoclose() {
                 if self.frames.is_multiple_of(20) {
                     // Scripted click-out: the gallery reopens.
                     self.scene_texture = previous;
                     self.frames = 0;
                     return true;
                 }
-                if self.frames > SMOKE_FRAME_CAP {
+                if self.frames > FRAME_CAP {
                     std::process::exit(1);
                 }
                 continue;

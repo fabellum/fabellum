@@ -56,6 +56,9 @@ pub struct Game<R> {
     known_labels: Option<Vec<String>>,
     main_menu: bool,
     main_menu_choice: Option<usize>,
+    /// Whether the dialogue textbox is visible: `window show` sets it true,
+    /// `window hide` false. The textbox starts visible (true).
+    window_visible: bool,
     renderer: R,
 }
 
@@ -96,6 +99,7 @@ impl<R: Renderer> Game<R> {
             known_labels: None,
             main_menu: false,
             main_menu_choice: None,
+            window_visible: true,
             renderer,
         }
     }
@@ -233,6 +237,21 @@ impl<R: Renderer> Game<R> {
     pub fn set_main_menu(&mut self, on: bool) {
         self.main_menu = on;
         self.renderer.set_main_menu(on);
+    }
+
+    /// `window show` — makes the dialogue textbox visible again (spec
+    /// §4.3a). Like [`Self::set_main_menu`] this never suspends, so a rewind
+    /// replay applies it like any other state.
+    pub fn show_window(&mut self) {
+        self.window_visible = true;
+        self.renderer.set_window_visible(true);
+    }
+
+    /// `window hide` — removes the dialogue textbox from the screen until the
+    /// next `window show` (spec §4.3a).
+    pub fn hide_window(&mut self) {
+        self.window_visible = false;
+        self.renderer.set_window_visible(false);
     }
 
     /// Puts `character` on stage with an optional expression, transform name,
@@ -499,6 +518,7 @@ mod tests {
         Sound(String),
         Voice(String),
         Style(Style),
+        Window(bool),
     }
 
     #[derive(Default)]
@@ -654,6 +674,9 @@ mod tests {
         }
         async fn set_style(&mut self, style: &Style) {
             self.events.borrow_mut().push(Event::Style(style.clone()));
+        }
+        fn set_window_visible(&mut self, visible: bool) {
+            self.events.borrow_mut().push(Event::Window(visible));
         }
         fn take_save_request(&mut self) -> Option<String> {
             self.save_requests.pop_front()
@@ -1804,6 +1827,32 @@ mod tests {
             "only the story's own input statements are journaled"
         );
         assert_eq!(game.journal().entries()[0].text, "The story begins.");
+    }
+
+    #[test]
+    fn window_hide_and_show_toggle_the_textbox() {
+        // `window hide` removes the dialogue textbox, `window show` restores
+        // it; neither is story text, so neither enters the journal.
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.hide_window();
+            game.narrator("A line shown without a textbox.").await;
+            game.show_window();
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                Event::Window(false),
+                Event::Narrate("A line shown without a textbox.".to_string()),
+                Event::Window(true),
+            ],
+            "hide then show reach the renderer in order"
+        );
+        assert_eq!(
+            game.journal().len(),
+            1,
+            "the narrator line is journaled; the window toggles are not"
+        );
     }
 
     #[test]

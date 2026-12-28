@@ -14,9 +14,7 @@ use crate::menu::row_index_at;
 use crate::overlay::{Action, Input, Nav, Overlay, Screen};
 
 use super::Gpu;
-
-/// Longest a smoke-mode wait draws before the run gives up with exit code 1.
-pub(super) const SMOKE_FRAME_CAP: u64 = 600;
+use super::smoke_state::FRAME_CAP;
 
 const NUMBER_CODES: [KeyCode; 9] = [
     KeyCode::Key1,
@@ -81,13 +79,13 @@ impl Gpu {
             self.preload_overlay_thumbnails();
             self.frames += 1;
             self.exit_if_quitting();
-            if self.autoclose {
+            if self.smoke.autoclose() {
                 if self.frames.is_multiple_of(20) {
                     self.overlay = None;
                     self.frames = 0;
                     return;
                 }
-                if self.frames > SMOKE_FRAME_CAP {
+                if self.frames > FRAME_CAP {
                     std::process::exit(1);
                 }
                 continue;
@@ -120,7 +118,7 @@ impl Gpu {
             // the autoclose branch so smoke saves fire even under
             // `FBL_AUTOCLOSE=1`, which the e2e tests set.
             if self.frames == 1
-                && let Some(slot) = self.smoke_save_at.take()
+                && let Some(slot) = self.smoke.take_save_at()
             {
                 self.save_request = Some(slot);
             }
@@ -133,15 +131,15 @@ impl Gpu {
             }
             // Smoke injection (`FBL_SMOKE_QUIT`): main-menu mode only — the
             // hook proves the whole `main_menu on` → renderer → wait chain.
-            if self.frames == 1 && self.main_menu && self.smoke_quit.take().is_some() {
+            if self.frames == 1 && self.main_menu && self.smoke.take_quit().is_some() {
                 self.quit_request = true;
             }
-            if self.autoclose {
+            if self.smoke.autoclose() {
                 if self.frames.is_multiple_of(20) {
                     self.frames = 0;
                     return;
                 }
-                if self.frames > SMOKE_FRAME_CAP {
+                if self.frames > FRAME_CAP {
                     std::process::exit(1);
                 }
                 continue;
@@ -180,7 +178,7 @@ impl Gpu {
     /// scene — the bug #4 scenario, where the menu underneath must stay
     /// hidden while the overlay is open.
     pub(super) async fn wait_choice(&mut self) -> usize {
-        if let Some(target) = self.smoke_rollback.take() {
+        if let Some(target) = self.smoke.take_rollback() {
             self.smoke_rollback_cycle(target).await;
             return 0;
         }
@@ -193,12 +191,12 @@ impl Gpu {
             self.preload_overlay_thumbnails();
             self.frames += 1;
             self.exit_if_quitting();
-            if self.autoclose {
+            if self.smoke.autoclose() {
                 if self.frames.is_multiple_of(30) {
                     self.frames = 0;
                     return 0;
                 }
-                if self.frames > SMOKE_FRAME_CAP {
+                if self.frames > FRAME_CAP {
                     std::process::exit(1);
                 }
                 continue;

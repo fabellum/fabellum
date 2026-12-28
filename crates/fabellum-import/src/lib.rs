@@ -1525,14 +1525,48 @@ label start:
     }
 
     #[test]
-    fn window_statements_are_skipped_with_warnings() {
+    fn window_statements_map_to_visibility_toggles() {
         let result = imported("label start:\n    window hide\n    mei \"Hi.\"\n");
-        assert_eq!(result.script, "label start:\n    mei \"Hi.\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    window hide\n    mei \"Hi.\"\n"
+        );
+        assert!(
+            !result.warnings.iter().any(|w| w.message.contains("window")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn window_hide_drops_a_transition_argument() {
+        // `window hide None` / `window hide dissolve`: the transition is
+        // accepted and dropped; the statement stays a plain visibility toggle.
+        let result = imported("label start:\n    window hide None\n    mei \"Hi.\"\n");
+        assert_eq!(
+            result.script,
+            "label start:\n    window hide\n    mei \"Hi.\"\n"
+        );
         assert!(
             result.warnings.iter().any(|w| w.message.contains("window")),
             "{:?}",
             result.warnings
         );
+        let result = imported("label start:\n    window show\n");
+        assert_eq!(result.script, "label start:\n    window show\n");
+    }
+
+    #[test]
+    fn window_rejects_other_keywords() {
+        // `window auto` is not a visibility toggle: it is dropped (the batch
+        // falls back to a no-op `pass`) with a warning, not mapped.
+        let result = imported("label start:\n    window auto\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("window")),
+            "{:?}",
+            result.warnings
+        );
+        assert!(!result.script.contains("window auto"), "{}", result.script);
     }
 
     #[test]

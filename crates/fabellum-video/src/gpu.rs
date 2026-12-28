@@ -22,7 +22,10 @@ mod fade;
 mod gallery;
 mod renderer;
 mod smoke;
+mod smoke_state;
 mod wait;
+
+use smoke_state::Smoke;
 
 const TRANSITION_FRAMES: f32 = 30.0;
 
@@ -58,6 +61,9 @@ pub struct Gpu {
     ambient: LoopChannel,
     speaker: String,
     text: String,
+    /// Whether the dialogue textbox is drawn: `window hide` clears it,
+    /// `window show` restores it. The textbox starts visible (true).
+    window_visible: bool,
     sprites: Vec<Sprite>,
     paint_order: Vec<(usize, f32)>,
     menu: Vec<String>,
@@ -78,21 +84,10 @@ pub struct Gpu {
     /// run on it.
     quit_request: bool,
     journal: Vec<JournalEntry>,
-    smoke_load: Option<String>,
-    /// A save requested on the first drawn frame (`FBL_SMOKE_SAVE` or
-    /// `FBL_SMOKE_SAVE_AT`).
-    smoke_save_at: Option<String>,
-    smoke_rollback: Option<usize>,
-    smoke_quit: Option<String>,
-    /// Gallery tile index `FBL_SMOKE_GALLERY` clicks automatically.
-    smoke_gallery: Option<usize>,
     transition: Option<TransitionState>,
     frames: u64,
-    /// `FBL_AUTOCLOSE` enables smoke mode (waits auto-advance, menus pick
-    /// option 0, long waits exit 1).
-    autoclose: bool,
-    /// How the run was started; see [`Session`].
-    session: Session,
+    /// The scripted smoke-mode state read from the environment at startup.
+    smoke: Smoke,
     style: Style,
     font: Font,
 }
@@ -107,11 +102,8 @@ impl Gpu {
     /// the GPU context, so this must run inside a `#[quad_main]` program.
     #[must_use]
     pub fn new() -> Self {
-        let autoclose = std::env::var_os("FBL_AUTOCLOSE").is_some();
-        let smoke = std::env::vars_os().any(|(key, _)| {
-            key == "FBL_AUTOCLOSE" || key.to_string_lossy().starts_with("FBL_SMOKE")
-        });
-        let session = if smoke { Session::Smoke } else { Session::Live };
+        let smoke = Smoke::new();
+        let autoclose = smoke.autoclose();
         Self {
             bg: BLACK,
             scene_texture: None,
@@ -121,6 +113,7 @@ impl Gpu {
             ambient: LoopChannel::default(),
             speaker: String::new(),
             text: String::new(),
+            window_visible: true,
             sprites: Vec::new(),
             paint_order: Vec::new(),
             menu: Vec::new(),
@@ -134,34 +127,9 @@ impl Gpu {
             main_menu: false,
             quit_request: false,
             journal: Vec::new(),
-            smoke_load: std::env::var("FBL_SMOKE_LOAD")
-                .ok()
-                .filter(|slot| !slot.is_empty()),
-            // `FBL_SMOKE_SAVE` and `FBL_SMOKE_SAVE_AT` both request a save
-            // once the first frame has been drawn and its textures polled —
-            // firing earlier would capture a scene whose backdrop has not
-            // loaded yet (a black or half-drawn thumbnail).
-            smoke_save_at: std::env::var("FBL_SMOKE_SAVE")
-                .ok()
-                .filter(|slot| !slot.is_empty())
-                .or_else(|| {
-                    std::env::var("FBL_SMOKE_SAVE_AT")
-                        .ok()
-                        .filter(|s| !s.is_empty())
-                }),
-            smoke_rollback: std::env::var("FBL_SMOKE_ROLLBACK")
-                .ok()
-                .and_then(|value| value.parse().ok()),
-            smoke_quit: std::env::var("FBL_SMOKE_QUIT")
-                .ok()
-                .filter(|value| !value.is_empty()),
-            smoke_gallery: std::env::var("FBL_SMOKE_GALLERY")
-                .ok()
-                .and_then(|value| value.parse().ok()),
             transition: None,
             frames: 0,
-            autoclose,
-            session,
+            smoke,
             style: Style::default(),
             font: load_ttf_font_from_bytes(FONT_BYTES).expect("the bundled font loads"),
         }
@@ -179,7 +147,7 @@ impl Gpu {
         // the previous text or speaker (spec §4.3a).
         self.text.clear();
         self.speaker.clear();
-        let kind = resolve_transition(transition, self.autoclose);
+        let kind = resolve_transition(transition, self.smoke.autoclose());
         if kind == Transition::None {
             self.scene_texture = next;
             self.pump(2).await;

@@ -20,12 +20,12 @@ impl Gpu {
     /// the first drawn frame by the wait loop instead (`FBL_SMOKE_SAVE`,
     /// `FBL_SMOKE_SAVE_AT`), so the capture sees a fully loaded scene.
     pub(super) async fn smoke_takeover(&mut self) -> bool {
-        if let Some(slot) = self.smoke_load.take() {
+        if let Some(slot) = self.smoke.take_load() {
             self.smoke_overlay_cycle().await;
             self.load_request = Some(slot);
             return true;
         }
-        if let Some(target) = self.smoke_rollback.take() {
+        if let Some(target) = self.smoke.take_rollback() {
             self.smoke_rollback_cycle(target).await;
             return true;
         }

@@ -111,7 +111,7 @@ impl Gpu {
         if self.overlay.is_none() {
             self.draw_menu();
         }
-        if textbox_visible(&self.text) {
+        if self.window_visible && textbox_visible(&self.text) {
             self.draw_textbox();
         }
         self.draw_overlay();

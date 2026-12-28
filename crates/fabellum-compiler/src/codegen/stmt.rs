@@ -153,6 +153,10 @@ fn generate_statement(
         | Statement::PreloadScene { .. }
         | Statement::PreloadCharacter { .. } => generate_render(out, stmt, &pad, ctx)?,
         Statement::MainMenu { on } => line(out, &format!("{pad}game.set_main_menu({on});")),
+        Statement::Window { show } => {
+            let method = if *show { "show_window" } else { "hide_window" };
+            line(out, &format!("{pad}game.{method}();"));
+        }
         Statement::Jump { label } => transfer::generate_jump(out, label, depth, ctx),
         Statement::Call { label, args } => transfer::generate_call(out, label, args, depth, ctx)?,
         // A nested label compiles to an inline loop at its position: falling

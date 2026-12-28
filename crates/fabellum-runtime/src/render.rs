@@ -164,6 +164,9 @@ pub trait Renderer {
     /// quitting), `false` is in-game mode (Esc opens the overlay). Renderers
     /// without an overlay ignore it (default).
     fn set_main_menu(&mut self, _on: bool) {}
+    /// Shows (`true`) or hides (`false`) the dialogue textbox (spec §4.3a).
+    /// Renderers without a textbox ignore it (default).
+    fn set_window_visible(&mut self, _visible: bool) {}
     /// Takes the overlay's pending save request (the slot to save to),
     /// clearing it; renderers without an overlay report none (default).
     #[must_use]
