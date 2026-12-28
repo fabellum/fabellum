@@ -149,9 +149,7 @@ fn graphics_stories_compile_without_display() {
     let check = |name: &str, source: &str| {
         fabellum_cli::build::transpile(source, Flavor::Graphics)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
-        if cfg!(all(feature = "gui-e2e", not(target_os = "linux")))
-            || std::env::var_os("FBL_E2E_LINK_GRAPHICS").is_some()
-        {
+        if cfg!(all(feature = "e2e", not(target_os = "linux"))) {
             std::fs::write(game.join("story.fbl"), source).unwrap();
             let mut command = super::super::fabellum();
             command

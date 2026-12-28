@@ -94,7 +94,7 @@ once per checkout:
 git config core.hooksPath .githooks
 ```
 
-Use `cargo test` for the standard suite and `cargo test --features gui-e2e`
+Use `cargo test` for the standard suite and `cargo test --features e2e`
 to include graphics checks. Linux CI runs the games under Xvfb. On macOS
 the feature compiles and links the games without opening windows.
 See [Testing](docs/testing.md) for pixel checks and individual scenarios.

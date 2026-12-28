@@ -29,7 +29,7 @@ fn graphics_project(tag: &str) -> GraphicsProject {
     assert_eq!(
         std::env::var("FBL_E2E_GRAPHICS").as_deref(),
         Ok("1"),
-        "Run scripts/test-graphics.sh to start a virtual display"
+        "Run cargo test --features e2e to start a virtual display"
     );
     let display = DISPLAY
         .lock()
@@ -152,7 +152,7 @@ fn write_wav(path: &Path, samples: u32) {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_story_with_styles_builds_in_graphics_mode() {
     let project = graphics_project("graphics-style");
     let dir = project.path();
@@ -161,7 +161,7 @@ fn a_story_with_styles_builds_in_graphics_mode() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn graphics_build_produces_a_playable_game() {
     let project = graphics_project("graphics");
     let dir = project.path();
@@ -170,7 +170,7 @@ fn graphics_build_produces_a_playable_game() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_graphics_game_loads_real_assets() {
     let project = graphics_project("graphics-assets");
     let dir = project.path();
@@ -190,7 +190,7 @@ fn a_graphics_game_loads_real_assets() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_graphics_game_preloads_assets_in_the_background() {
     let project = graphics_project("graphics-preload");
     let dir = project.path();
@@ -220,7 +220,7 @@ fn a_graphics_game_preloads_assets_in_the_background() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_graphics_game_loads_real_audio() {
     let project = graphics_project("graphics-audio");
     let dir = project.path();
@@ -240,7 +240,7 @@ fn a_graphics_game_loads_real_audio() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_graphics_game_plays_transitions() {
     let project = graphics_project("graphics-transitions");
     let dir = project.path();
@@ -270,7 +270,7 @@ fn a_graphics_game_plays_transitions() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn run_plays_a_graphics_game_from_its_own_directory() {
     // `fabellum run` must start the game inside the game directory so the
     // `assets/` convention resolves; smoke mode announces every loaded asset.
@@ -297,7 +297,7 @@ fn run_plays_a_graphics_game_from_its_own_directory() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_graphics_game_loads_defined_images() {
     let project = graphics_project("graphics-defined");
     let dir = project.path();
@@ -317,7 +317,7 @@ fn a_graphics_game_loads_defined_images() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_graphics_game_applies_transforms() {
     let project = graphics_project("graphics-transforms");
     let dir = project.path();
@@ -382,21 +382,21 @@ fn check_overlay(dir: &Path, wait: &str) {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn the_save_overlay_loads_a_slot_and_warns_when_missing() {
     let project = graphics_project("graphics-saveload");
     check_overlay(project.path(), r#"narrator "One.""#);
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn the_overlay_statement_opens_the_save_overlay() {
     let project = graphics_project("graphics-overlay");
     check_overlay(project.path(), "overlay");
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn the_gallery_statement_views_unlocked_cg_tiles() {
     let project = graphics_project("graphics-gallery");
     let dir = project.path();
@@ -459,7 +459,7 @@ fn the_gallery_statement_views_unlocked_cg_tiles() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_smoke_save_writes_the_slot_and_its_thumbnail() {
     let project = graphics_project("graphics-savesmoke");
     let dir = project.path();
@@ -489,7 +489,7 @@ fn a_smoke_save_writes_the_slot_and_its_thumbnail() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_save_thumbnail_is_upright_not_mirrored() {
     let project = graphics_project("graphics-thumbupright");
     let dir = project.path();
@@ -558,7 +558,7 @@ fn assert_thumbnail_has_pixels(png: &[u8]) {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn an_explicit_save_statement_captures_the_scene_thumbnail() {
     let project = graphics_project("graphics-explicitsave");
     let dir = project.path();
@@ -586,7 +586,7 @@ fn an_explicit_save_statement_captures_the_scene_thumbnail() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_save_requested_mid_dialogue_is_written_without_advancing() {
     let project = graphics_project("graphics-saveduring");
     let dir = project.path();
@@ -616,7 +616,7 @@ fn a_save_requested_mid_dialogue_is_written_without_advancing() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn the_main_menu_statement_routes_esc_to_a_quit_confirmation() {
     // Bug #1B-4 end to end: `main_menu on` switches the renderer to
     // main-menu mode, where Esc opens a confirm-quit dialog instead of the
@@ -653,7 +653,7 @@ fn the_main_menu_statement_routes_esc_to_a_quit_confirmation() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_smoke_rollback_rewinds_the_story() {
     let project = graphics_project("graphics-rollback");
     let dir = project.path();
@@ -677,7 +677,7 @@ fn a_smoke_rollback_rewinds_the_story() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn a_smoke_rollback_from_a_choice_scene_rewinds() {
     // Bug #4's scenario end to end: the player opens the overlay while a
     // choice scene is on screen. The menu is the story's only utterance, so
@@ -726,18 +726,5 @@ fn preview_follows_the_generation_published_in_the_slot() {
     }
 }
 
-#[cfg(feature = "gui-e2e")]
-#[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "Pixel tests require Linux/Xvfb. Graphics fixtures are linked locally."
-)]
-fn gui_e2e() {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/test-graphics.sh");
-    let status = Command::new(script)
-        .arg("--binary")
-        .arg(std::env::current_exe().unwrap())
-        .status()
-        .expect("start the virtual display runner");
-    assert!(status.success(), "graphics runner failed: {status}");
-}
+#[cfg(feature = "e2e")]
+mod runner;

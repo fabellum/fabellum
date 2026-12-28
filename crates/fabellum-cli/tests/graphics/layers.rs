@@ -9,7 +9,7 @@ const FRONT: [u8; 3] = [220, 40, 30];
 const REAR: [u8; 3] = [20, 200, 80];
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn overlapping_sprites_and_dialogue_in_saved_frames() {
     let project = graphics_project("layers");
     let game = project.path().join("demo");
@@ -34,7 +34,7 @@ fn overlapping_sprites_and_dialogue_in_saved_frames() {
 }
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn machine_builds_and_plays_graphics() {
     let project = graphics_project("machine-gpu");
     let game = project.path().join("demo");
@@ -121,7 +121,7 @@ label start:
 "#;
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn machine_restores_a_menu_and_sprites_after_restart() {
     let project = graphics_project("fsm-restore");
     let game = project.path().join("demo");
@@ -171,7 +171,7 @@ pub(super) const TIMER: &str = r#"label start:
 "#;
 
 #[test]
-#[ignore = "virtual display: scripts/test-graphics.sh"]
+#[ignore = "virtual display: cargo test --features e2e"]
 fn machine_restores_timer_and_saves_the_remaining_pause_again() {
     let project = graphics_project("fsm-timer");
     let game = project.path().join("demo");

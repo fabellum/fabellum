@@ -18,7 +18,7 @@ name = "fbl"
 path = "src/bin/fbl.rs"
 
 [features]
-gui-e2e = []
+e2e = []
 
 [dependencies]
 clap = "4.6.10"

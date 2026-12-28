@@ -6,11 +6,11 @@ tests, graphics source generation and the PNG reader. No windows open.
 
 ## GUI feature
 
-Run `cargo test --features gui-e2e` to opt in. On Linux the `gui_e2e`
+Run `cargo test --features e2e` to opt in. On Linux the `gui_e2e`
 test runs the same test binary under Xvfb. It selects only the ignored
 graphics cases and checks the exact pass count. The outer harness still
 lists the windowed cases as ignored. The `gui_e2e` result represents the
-nested run. Use `cargo test --features gui-e2e graphics:: -- --nocapture`
+nested run. Use `cargo test --features e2e graphics:: -- --nocapture`
 to see its output. CI enables this feature.
 
 On macOS this feature compiles and links all graphics fixtures without
@@ -22,10 +22,9 @@ and the Rust toolchain. Games run serially on one virtual display, with
 software rendering, a null audio device and a temporary build cache.
 The runner stops after 15 minutes. Every case has fresh saves and assets.
 
-- `scripts/test-graphics.sh --list` lists windowed cases on any host.
-- `scripts/test-graphics.sh --build-only` links all fixtures without playing.
-- `scripts/test-graphics.sh layers` runs a subset under Xvfb on Linux.
-  An empty selection fails.
+Run `cargo test -p fabellum-cli --test cli_e2e graphics:: -- --ignored --list`
+to list windowed cases. Run `cargo test --features e2e graphics:: -- --nocapture`
+to include only graphics checks.
 
 ## Writing a scenario
 
@@ -38,14 +37,14 @@ The runner stops after 15 minutes. Every case has fresh saves and assets.
   Each call starts a process with the same saves. Check the selected branch,
   absence of competing branches, and what happens on EOF.
 - For graphics, copy the pattern in `tests/graphics/layers.rs`. Mark the
-  windowed test with `#[ignore = "virtual display: scripts/test-graphics.sh"]`.
+  windowed test with `#[ignore = "virtual display: cargo test --features e2e"]`.
   Add a named story to the `stories!` block in `tests/graphics/stories.rs`.
   It will join both the default transpilation check and the optional link
   check. Create a `graphics_project`, write the story and contrasting
   PNGs, then call `play(project.path())`. Use the runner for pixel tests.
 - Capture several stages in one playthrough with distinct `save` slots.
   Use `preview_path(&slot_path(project.path(), name))` to resolve the
-  published PNG for either format. Read the PNGs with `Frame::read`. Probe inside shapes in 960 × 600
+  published PNG. Read the PNGs with `Frame::read`. Probe inside shapes in 960 × 600
   coordinates. The helper tolerates eight levels per RGB channel and maps
   coordinates to the captured resolution. For text, check a region for ink.
   Check the same region after the expected change, such as hiding a sprite.
@@ -69,7 +68,7 @@ existing empty directory on the child process. The renderer writes `1.png`,
 `2.png`, etc. immediately before automatically advancing a line, pause or menu.
 It fails on collisions, capture errors or more than 64 frames. The test
 `graphics::layers::machine_builds_and_plays_graphics` checks seven frames in one
-game. Use `scripts/test-graphics.sh layers` on Linux. A successful build alone
+game. Use `cargo test --features e2e graphics::` on Linux. A successful build alone
 does not verify pixels or input.
 
 Run `cargo test -p fabellum-cli --test cli_e2e machine::saves` for disk
@@ -84,21 +83,24 @@ has less time left. Frame capture verifies the pause and following dialogue.
 Smoke mode advances automatically, so this checks saved time and presentation
 without measuring wall-clock playback duration.
 
-After `cargo build -p fabellum-cli`, run `scripts/test-fsm-scaling.sh` for small
-native smoke builds. The first builds dependencies and the rest reuse them.
-The CI-only large suite requires cgroup v2 with at most 3 GiB of memory. CI
-limits the script to five minutes. It exercises 800 mixed groups, 65,536
-lines of dialogue, 800 timed pauses and a chain of 10,000 labels. Container
-peak includes the toolchain and page cache, so record process RSS separately.
+## Scaling
 
-On Linux the scaling script samples the CLI and its descendants from
-`/proc` at intervals of about 50 ms. Each build reports two figures in KiB.
+Run `cargo test -p fabellum-cli --features e2e --test scaling -- --nocapture`
+for five small builds and the sampler tests. The mixed scene builds dependencies and runs again with edited dialogue.
+Dialogue, pauses and label chains reuse them. Each generated game runs with
+closed input. The test checks its output and reports generation time, build
+time and Rust and binary sizes.
+
+CI runs the ignored `large_games` test separately in the test job. See
+`.github/workflows/ci.yml` for the Docker invocation. A cgroup v2 limit of
+at most 3 GiB is mandatory. The ten-minute timeout includes dependency builds.
+The suite covers 800 mixed groups, 65,536 lines, 800 pauses and 10,000 labels.
+The container peak includes page cache and earlier builds. Linux samples
+the CLI and its descendants every 50 ms. RSS values are unavailable on macOS.
 
 - `tree_rss_kib` is the maximum sampled sum of live RSS, including Cargo,
   rustc and the linker. Shared pages can be counted more than once.
 - `rustc_hwm_kib` is the largest observed VmHWM of one rustc process.
 
 The sampler can miss short-lived processes and peaks between observations.
-It expects a fresh compilation in each case and fails if it observes no
-compiler. Run `bash scripts/test-build-rss.sh` to check the sampler against
-synthetic process snapshots on Linux or macOS.
+Large builds fail if no compiler was observed.

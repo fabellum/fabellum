@@ -49,7 +49,7 @@ jobs:
         # No -D warnings: the forbid lints live in Cargo.toml [lints], and
         # multiple_crate_versions is a deliberate warn (latest-versions policy
         # tolerates dep-graph duplicates such as png 0.17 via `image`).
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --workspace --all-targets --all-features
 
   test:
     name: Test
@@ -73,20 +73,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev xvfb xauth libgl1-mesa-dri libglx-mesa0
       - name: Test workspace including virtual display
-        run: cargo test --workspace --features gui-e2e
-
-  machine-scaling:
-    name: Native FSM scaling
-    needs: lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    container:
-      image: rust:bookworm
-      options: --memory=3g --memory-swap=3g
-    env:
-      CARGO_BUILD_JOBS: 2
-    steps:
-      - uses: actions/checkout@v7
-      - run: cargo build --locked -p fabellum-cli
-      - run: bash scripts/test-build-rss.sh
-      - run: timeout 300 scripts/test-fsm-scaling.sh --large
+        run: cargo test --workspace --features e2e
+      - name: Check large games with a hard memory limit
+        timeout-minutes: 12
+        run: |
+          docker run --rm --memory=3g --memory-swap=3g \
+            -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            -e CARGO_TARGET_DIR=/tmp/target -e CARGO_BUILD_JOBS=2 \
+            rust:bookworm timeout 600 cargo test --locked -p fabellum-cli \
+              --test scaling large_games -- --exact --ignored --nocapture
