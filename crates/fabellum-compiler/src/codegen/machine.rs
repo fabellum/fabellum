@@ -5,10 +5,21 @@
 //! Each emitted function performs native Rust transitions for a bounded
 //! group of positions. Position zero ends the playthrough.
 
-use super::{CodegenError, error, expr::rust_string, render::option_literal, ty};
-use crate::ast::{AssignOp, BinOp, Expr, Program, Statement};
+use super::{CodegenError, error, expr::rust_string, labels, render::option_literal, ty};
+use crate::ast::{AssignOp, Expr, Param, Program, Statement};
 use std::collections::HashMap;
 mod emit;
+mod flow;
+mod source;
+mod value;
+pub use source::compile;
+
+#[derive(Clone, Copy, Default)]
+struct Scope<'a> {
+    cycle: Option<(usize, usize)>,
+    menu: Option<(&'a str, usize)>,
+    nested: Option<(&'a str, usize)>,
+}
 
 const GROUP: usize = 128;
 
@@ -17,6 +28,9 @@ enum Edge<'a> {
     Present(&'a [Statement], usize),
     Select(Vec<usize>),
     Jump(&'a str),
+    Call(&'a str, &'a [Expr], usize),
+    Goto(usize),
+    Reply(usize, usize),
     Write(String, usize),
     Branch(String, usize, usize),
 }
@@ -24,25 +38,30 @@ enum Edge<'a> {
 #[derive(Default)]
 struct Graph<'a> {
     edges: Vec<Edge<'a>>,
+    source: source::Lines,
+    line: usize,
+    positions: Vec<usize>,
     labels: HashMap<&'a str, usize>,
     variables: HashMap<&'a str, usize>,
+    kinds: Vec<ty::RustType>,
+    params: HashMap<&'a str, &'a [Param]>,
+    frames: std::collections::BTreeMap<&'a str, usize>,
 }
 
 impl<'a> Graph<'a> {
     fn push(&mut self, edge: Edge<'a>) -> usize {
+        self.positions.push(self.line);
         self.edges.push(edge);
         self.edges.len()
     }
 
-    fn field(&self, name: &str) -> Result<String, CodegenError> {
-        self.variables
-            .get(name)
-            .map(|id| format!("self.v{id}"))
-            .ok_or_else(|| error(format!("unknown FSM variable {name}")))
-    }
-
     // Lower backwards so both arms of a branch can share a continuation.
-    fn block(&mut self, body: &'a [Statement], mut next: usize) -> Result<usize, CodegenError> {
+    fn block(
+        &mut self,
+        body: &'a [Statement],
+        mut next: usize,
+        scope: Scope<'a>,
+    ) -> Result<usize, CodegenError> {
         let mut end = body.len();
         while end > 0 {
             let stmt = &body[end - 1];
@@ -69,98 +88,139 @@ impl<'a> Graph<'a> {
                 continue;
             }
             end -= 1;
-            let edge = match stmt {
-                Statement::Return => {
-                    next = 0;
-                    continue;
-                }
-                Statement::Pass => continue,
-                Statement::Jump { label } => Edge::Jump(label),
-                Statement::Menu {
-                    label: None,
-                    caption,
-                    say: None,
-                    choices,
-                } => {
-                    let targets = choices
-                        .iter()
-                        .map(|c| self.block(&c.body, next))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let select = self.push(Edge::Select(targets));
-                    let prompts = choices
-                        .iter()
-                        .map(|c| rust_string(&c.prompt))
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    let caption = option_literal(caption.as_deref());
-                    Edge::Wait(format!("Menu({caption}, &[{prompts}])"), select)
-                }
-                Statement::If {
-                    branches,
-                    else_body,
-                } => {
-                    let mut otherwise =
-                        self.block(else_body.as_deref().unwrap_or_default(), next)?;
-                    for branch in branches.iter().rev() {
-                        let yes = self.block(&branch.body, next)?;
-                        let condition = self.condition(&branch.condition)?;
-                        otherwise = self.push(Edge::Branch(condition, yes, otherwise));
-                    }
-                    next = otherwise;
-                    continue;
-                }
-                Statement::Let {
-                    name,
-                    value: Expr::Int(n),
-                    ..
-                }
-                | Statement::Assign {
-                    name,
-                    value: Expr::Int(n),
-                    op: AssignOp::Set,
-                } => Edge::Write(format!("{} = {n}", self.field(name)?), next),
-                Statement::Assign {
-                    name,
-                    value: Expr::Int(n),
-                    op: op @ (AssignOp::Add | AssignOp::Sub),
-                } => {
-                    let field = self.field(name)?;
-                    let method = if *op == AssignOp::Add {
-                        "checked_add"
-                    } else {
-                        "checked_sub"
-                    };
-                    Edge::Write(
-                        format!(
-                            "{field} = {field}.{method}({n}).ok_or(StoryError::ArithmeticOverflow)?"
-                        ),
-                        next,
-                    )
-                }
-                _ => return Err(error(format!("unsupported FSM statement: {stmt:?}"))),
-            };
-            next = self.push(edge);
+            let previous = self.line;
+            self.line = self.source.line(stmt);
+            let result = self
+                .lower(stmt, next, scope)
+                .map_err(|e| source::at(e, self.line));
+            self.line = previous;
+            next = result?;
         }
         Ok(next)
     }
 
-    fn condition(&self, expr: &Expr) -> Result<String, CodegenError> {
-        let Expr::Binary { left, op, right } = expr else {
-            return Err(error("unsupported FSM condition"));
+    fn lower(
+        &mut self,
+        stmt: &'a Statement,
+        next: usize,
+        scope: Scope<'a>,
+    ) -> Result<usize, CodegenError> {
+        let edge = match stmt {
+            Statement::Return => {
+                return Ok(0);
+            }
+            Statement::Pass => return Ok(next),
+            Statement::Jump { label } => {
+                if let Some((_, target)) = [scope.menu, scope.nested]
+                    .into_iter()
+                    .flatten()
+                    .find(|(name, _)| *name == label)
+                {
+                    return Ok(target);
+                }
+                Edge::Jump(label)
+            }
+            Statement::Call { label, args } => {
+                let id = self.frames.len();
+                self.frames.entry(label).or_insert(id);
+                Edge::Call(label, args, next)
+            }
+            Statement::Label { name, params, body } => {
+                let head = self.push(Edge::Goto(0));
+                let inside = Scope {
+                    nested: Some((name, head)),
+                    ..Scope::default()
+                };
+                let target = self.block(body, next, inside)?;
+                self.edges[head - 1] = Edge::Write(self.arguments(params, &[])?, target);
+                return Ok(head);
+            }
+            Statement::While { condition, body } => {
+                let head = self.push(Edge::Goto(0));
+                let inside = Scope {
+                    cycle: Some((head, next)),
+                    ..scope
+                };
+                let body = self.block(body, head, inside)?;
+                let check = self.branch(condition, body, next)?;
+                self.edges[head - 1] = Edge::Goto(check);
+                return Ok(head);
+            }
+            Statement::Break | Statement::Continue => {
+                let (head, exit) = scope
+                    .cycle
+                    .ok_or_else(|| error("loop control outside while"))?;
+                return Ok(if matches!(stmt, Statement::Break) {
+                    exit
+                } else {
+                    head
+                });
+            }
+            Statement::Menu { .. } => return self.menu(stmt, next, scope),
+            Statement::If {
+                branches,
+                else_body,
+            } => {
+                let mut otherwise =
+                    self.block(else_body.as_deref().unwrap_or_default(), next, scope)?;
+                for branch in branches.iter().rev() {
+                    let yes = self.block(&branch.body, next, scope)?;
+                    otherwise = self.branch(&branch.condition, yes, otherwise)?;
+                }
+                return Ok(otherwise);
+            }
+            Statement::Let { name, value, .. } => {
+                Edge::Write(self.write(name, AssignOp::Set, value)?, next)
+            }
+            Statement::Assign { name, op, value } => {
+                Edge::Write(self.write(name, *op, value)?, next)
+            }
+            _ => return Err(error(format!("unsupported FSM statement: {stmt:?}"))),
         };
-        let (Expr::Var(name), Expr::Int(n)) = (&**left, &**right) else {
-            return Err(error("unsupported FSM comparison"));
+        Ok(self.push(edge))
+    }
+
+    fn menu(
+        &mut self,
+        stmt: &'a Statement,
+        next: usize,
+        scope: Scope<'a>,
+    ) -> Result<usize, CodegenError> {
+        let Statement::Menu {
+            label,
+            caption,
+            say,
+            choices,
+        } = stmt
+        else {
+            return Err(error("expected a menu"));
         };
-        let operator = match op {
-            BinOp::Eq => "==",
-            BinOp::NotEq => "!=",
-            BinOp::Gt => ">",
-            BinOp::Ge => ">=",
-            BinOp::Lt => "<",
-            BinOp::Le => "<=",
-            _ => return Err(error("unsupported FSM operator")),
+        let head = self.push(Edge::Goto(0));
+        let inside = Scope {
+            menu: label.as_deref().map(|name| (name, head)).or(scope.menu),
+            ..scope
         };
-        Ok(format!("{} {operator} {n}", self.field(name)?))
+        let targets = choices
+            .iter()
+            .map(|c| self.block(&c.body, next, inside))
+            .collect::<Result<Vec<_>, _>>()?;
+        let select = self.push(Edge::Select(targets));
+        let prompts = choices
+            .iter()
+            .map(|c| rust_string(&c.prompt))
+            .collect::<Vec<_>>()
+            .join(",");
+        let caption = option_literal(caption.as_deref());
+        let menu = self.push(Edge::Wait(format!("Menu({caption}, &[{prompts}])"), select));
+        self.edges[head - 1] = if let Some((name, text)) = say {
+            Edge::Wait(
+                format!("Say(Some({}),{})", rust_string(name), rust_string(text)),
+                menu,
+            )
+        } else {
+            Edge::Goto(menu)
+        };
+        Ok(head)
     }
 
     fn target(&self, name: &str) -> Result<usize, CodegenError> {
@@ -171,74 +231,48 @@ impl<'a> Graph<'a> {
     }
 }
 
-fn action(stmt: &Statement) -> Result<String, CodegenError> {
-    Ok(match stmt {
-        Statement::Scene { image, at, with } => format!(
-            "Scene({}, {}, {})",
-            rust_string(image),
-            option_literal(at.as_deref()),
-            option_literal(with.as_deref())
-        ),
-        Statement::Pause { seconds: None } => "Pause(None)".to_owned(),
-        Statement::Pause {
-            seconds: Some(seconds),
-        } => {
-            let duration = std::time::Duration::try_from_secs_f64(*seconds)
-                .map_err(|_| error("pause duration is out of range"))?;
-            format!(
-                "Pause(Some(std::time::Duration::new({},{})))",
-                duration.as_secs(),
-                duration.subsec_nanos()
-            )
-        }
-        Statement::Show {
-            character,
-            expression,
-            transform: None,
-            with: None,
-            zorder: None,
-        } => format!(
-            "Show({}, {})",
-            rust_string(character),
-            option_literal(expression.as_deref())
-        ),
-        Statement::Narrator { text } => format!("Say(None,{})", rust_string(text)),
-        Statement::Say { speaker, text } => {
-            format!("Say(Some({}),{})", rust_string(speaker), rust_string(text))
-        }
-        _ => return Err(error(format!("unsupported FSM statement: {stmt:?}"))),
-    })
-}
-
 /// Emits a standalone native terminal game from an analyzed story.
 ///
 /// # Errors
 /// Rejects unsupported constructs instead of silently switching backends.
 pub fn generate(program: &Program) -> Result<String, CodegenError> {
+    generate_at(program, source::Lines::default())
+}
+
+fn generate_at(program: &Program, source: source::Lines) -> Result<String, CodegenError> {
     let vars = ty::infer_variables(program)?;
-    let mut graph = Graph::default();
+    let mut graph = Graph {
+        source,
+        ..Graph::default()
+    };
     for (i, (name, kind)) in vars.iter().enumerate() {
-        if *kind != ty::RustType::Int {
-            return Err(error(format!("unsupported FSM variable type for {name}")));
-        }
+        graph.kinds.push(*kind);
         graph.variables.insert(name, i);
     }
-    for stmt in program {
-        match stmt {
-            Statement::Label { name, params, body } if params.is_empty() => {
-                let start = graph
-                    .block(body, 0)
-                    .map_err(|e| error(format!("label {name}: {e}")))?;
-                graph.labels.insert(name, start);
-            }
-            Statement::Let { .. } => (),
-            _ => return Err(error("unsupported FSM top-level declaration")),
-        }
+    for label in labels::collect(program) {
+        graph.params.insert(label.name, label.params);
+        let start = graph
+            .block(label.body, 0, Scope::default())
+            .map_err(|e| error(format!("label {}: {e}", label.name)))?;
+        graph.labels.insert(label.name, start);
     }
     let mut entry = graph.target("start")?;
+    let init = graph.arguments(graph.params["start"], &[])?;
+    if !init.is_empty() {
+        entry = graph.push(Edge::Write(init, entry));
+    }
     for stmt in program.iter().rev() {
-        if matches!(stmt, Statement::Let { .. }) {
-            entry = graph.block(std::slice::from_ref(stmt), entry)?;
+        match stmt {
+            Statement::Let { .. } => {
+                entry = graph.block(std::slice::from_ref(stmt), entry, Scope::default())?;
+            }
+            Statement::Label { .. } => (),
+            _ => {
+                return Err(source::at(
+                    error("unsupported FSM top-level declaration"),
+                    graph.source.line(stmt),
+                ));
+            }
         }
     }
     graph.emit(entry)

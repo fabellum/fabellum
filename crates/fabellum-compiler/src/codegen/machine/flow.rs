@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Conditional transfers and positional label arguments.
+
+use super::{CodegenError, Edge, Graph, error, rust_string};
+use crate::ast::{BinOp, Expr, Param, UnaryOp};
+use std::fmt::Write as _;
+
+impl Graph<'_> {
+    pub(super) fn branch(
+        &mut self,
+        expr: &Expr,
+        yes: usize,
+        no: usize,
+    ) -> Result<usize, CodegenError> {
+        match expr {
+            Expr::Unary {
+                op: UnaryOp::Not,
+                expr,
+            } => self.branch(expr, no, yes),
+            Expr::Binary {
+                left,
+                op: BinOp::And,
+                right,
+            } => {
+                let rhs = self.branch(right, yes, no)?;
+                self.branch(left, rhs, no)
+            }
+            Expr::Binary {
+                left,
+                op: BinOp::Or,
+                right,
+            } => {
+                let rhs = self.branch(right, yes, no)?;
+                self.branch(left, yes, rhs)
+            }
+            Expr::Call { name, args } if name == "has_save" => {
+                let [Expr::Str(slot)] = args.as_slice() else {
+                    return Err(error("expected a literal save slot"));
+                };
+                let reply = self.push(Edge::Reply(yes, no));
+                Ok(self.push(Edge::Wait(format!("HasSave({})", rust_string(slot)), reply)))
+            }
+            _ => {
+                let check = self.value(expr)?.boolean();
+                Ok(self.push(Edge::Branch(check, yes, no)))
+            }
+        }
+    }
+
+    // Evaluate the complete argument tuple before changing any parameter.
+    // In particular call swap(b,a) must read both original values.
+    pub(super) fn arguments(
+        &self,
+        params: &[Param],
+        args: &[Expr],
+    ) -> Result<String, CodegenError> {
+        if args.len() > params.len() {
+            return Err(error("too many arguments"));
+        }
+        if params.is_empty() {
+            return Ok(String::new());
+        }
+        let mut fields = String::new();
+        let mut values = String::new();
+        for (i, p) in params.iter().enumerate() {
+            let field = self.field(&p.name)?;
+            let value = if let Some(arg) = args.get(i).or(p.default.as_ref()) {
+                self.value(arg)?.into_type(field.kind)?
+            } else {
+                field.kind.zero().into()
+            };
+            write!(fields, "{},", field.code).unwrap();
+            write!(values, "{value},").unwrap();
+        }
+        Ok(format!("({fields})=({values});"))
+    }
+
+    pub(super) fn transfer(
+        &self,
+        label: &str,
+        args: &[Expr],
+        resume: Option<usize>,
+    ) -> Result<String, CodegenError> {
+        let target = self.target(label)?;
+        let params = self.params[label];
+        let mut code = String::new();
+        if let Some(next) = resume {
+            let id = self.frames[label];
+            code.push_str(
+                "if self.stack.len() >= 1024 {return Err(StoryError::CallDepth(_site));}",
+            );
+            write!(code, "self.stack.push(Frame::F{id}({next},").unwrap();
+            for p in params {
+                write!(code, "{}.clone(),", self.field(&p.name)?.code).unwrap();
+            }
+            code.push_str("));");
+        }
+        code.push_str(&self.arguments(params, args)?);
+        write!(code, "self.pc={target}; Ok(None)").unwrap();
+        Ok(code)
+    }
+
+    // A frame stores only the shadowed parameter bindings, so mutations to
+    // unrelated story variables survive a return.
+    pub(super) fn frames_source(&self) -> Result<(String, String), CodegenError> {
+        let mut types = String::from("#[derive(Clone)] enum Frame {");
+        let mut restore = String::from(
+            "let Some(frame)=self.stack.pop() else {return Ok(Action::Finished)}; match frame {",
+        );
+        for (label, id) in &self.frames {
+            write!(types, "F{id}(usize,").unwrap();
+            write!(restore, "Frame::F{id}(pc,").unwrap();
+            let mut bindings = String::new();
+            for (i, p) in self.params[label].iter().enumerate() {
+                let field = self.field(&p.name)?;
+                write!(types, "{},", field.kind.name()).unwrap();
+                write!(restore, "p{i},").unwrap();
+                write!(bindings, "{}=p{i};", field.code).unwrap();
+            }
+            types.push_str("),");
+            write!(restore, ")=>{{self.pc=pc;{bindings}}},").unwrap();
+        }
+        types.push_str("}\n");
+        restore.push_str("} continue;");
+        Ok((types, restore))
+    }
+}

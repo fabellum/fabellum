@@ -8,6 +8,7 @@ mod scan;
 mod tokens;
 
 pub use error::LexError;
+pub(crate) use scan::located;
 pub use scan::tokenize;
 pub use tokens::Token;
 

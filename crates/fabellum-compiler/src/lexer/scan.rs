@@ -18,8 +18,15 @@ use std::str::Chars;
 /// strings, unknown escapes, out-of-range numbers, or mismatched indentation.
 pub fn tokenize(input: &str) -> Result<Vec<Token>, LexError> {
     let mut scan = Scan::new(input);
-    scan.run()?;
+    scan.run(None)?;
     Ok(scan.tokens)
+}
+
+pub(crate) fn located(input: &str) -> Result<(Vec<Token>, Vec<usize>), LexError> {
+    let mut scan = Scan::new(input);
+    let mut lines = Vec::new();
+    scan.run(Some(&mut lines))?;
+    Ok((scan.tokens, lines))
 }
 
 /// Mutable state of the lexer: the input cursor, emitted tokens, and the
@@ -52,12 +59,16 @@ impl<'a> Scan<'a> {
     /// # Errors
     ///
     /// Propagates errors from token scanning and indent resolution.
-    fn run(&mut self) -> Result<(), LexError> {
+    fn run(&mut self, mut lines: Option<&mut Vec<usize>>) -> Result<(), LexError> {
         while let Some(&c) = self.chars.peek() {
             if self.at_line_start && self.skip_line_prefix()? {
                 continue;
             }
+            let line = self.line + 1;
             self.scan_token(c)?;
+            if let Some(list) = lines.as_deref_mut() {
+                list.resize(self.tokens.len(), line);
+            }
         }
         while self.indent_stack.len() > 1 {
             self.indent_stack.pop();

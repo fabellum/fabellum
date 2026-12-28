@@ -4,6 +4,7 @@
 //! Recursive-descent parser: token stream → AST.
 
 mod block;
+mod control;
 mod expr;
 mod media;
 
@@ -32,7 +33,15 @@ impl std::error::Error for ParseError {}
 ///
 /// Returns [`ParseError`] if the tokens do not form a valid program.
 pub fn parse(tokens: &[Token]) -> Result<Program, ParseError> {
+    parse_recording(tokens, None)
+}
+
+pub(crate) fn parse_recording(
+    tokens: &[Token],
+    starts: Option<&mut Vec<usize>>,
+) -> Result<Program, ParseError> {
     let mut parser = Parser {
+        starts,
         tokens,
         pos: 0,
         depth: 0,
@@ -43,6 +52,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, ParseError> {
 /// A cursor over the token stream.
 struct Parser<'t> {
     tokens: &'t [Token],
+    starts: Option<&'t mut Vec<usize>>,
     pos: usize,
     depth: usize,
 }
@@ -159,6 +169,9 @@ impl Parser<'_> {
     }
 
     fn parse_statement(&mut self) -> Result<Statement, ParseError> {
+        if let Some(starts) = self.starts.as_deref_mut() {
+            starts.push(self.pos);
+        }
         match self.peek() {
             Some(Token::Label) => self.parse_label(),
             Some(Token::Scene) => self.parse_scene(),
@@ -196,33 +209,6 @@ impl Parser<'_> {
             Some(Token::Ident(_)) => self.parse_ident_statement(),
             _ => Err(Self::error("expected a statement")),
         }
-    }
-
-    fn parse_jump(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let label = self.expect_name()?;
-        self.end_statement()?;
-        Ok(Statement::Jump { label })
-    }
-
-    /// `call label(args)` — the arguments bind positionally to the target
-    /// label's parameters (spec §4.1); the parenthesized list is optional.
-    fn parse_call(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let label = self.expect_name()?;
-        let args = if self.peek() == Some(&Token::LParen) {
-            self.parse_args()?
-        } else {
-            Vec::new()
-        };
-        self.end_statement()?;
-        Ok(Statement::Call { label, args })
-    }
-
-    fn parse_return(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        self.end_statement()?;
-        Ok(Statement::Return)
     }
 
     fn parse_pause(&mut self) -> Result<Statement, ParseError> {
@@ -293,24 +279,6 @@ impl Parser<'_> {
         }
         self.end_statement()?;
         Ok(Statement::Window { show })
-    }
-
-    fn parse_break(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        self.end_statement()?;
-        Ok(Statement::Break)
-    }
-
-    fn parse_continue(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        self.end_statement()?;
-        Ok(Statement::Continue)
-    }
-
-    fn parse_pass(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        self.end_statement()?;
-        Ok(Statement::Pass)
     }
 
     fn parse_let(&mut self) -> Result<Statement, ParseError> {

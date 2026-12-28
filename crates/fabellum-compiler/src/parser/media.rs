@@ -288,6 +288,9 @@ impl Parser<'_> {
             Some(Token::Int(value)) => super::block::int_as_f64(*value),
             _ => return Err(Self::error("expected a fadeout duration after `fadeout`")),
         };
+        if seconds > f64::from(f32::MAX) || !seconds.is_finite() {
+            return Err(Self::error("fadeout duration exceeds the audio range"));
+        }
         Ok(Some(seconds))
     }
 

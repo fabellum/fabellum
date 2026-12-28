@@ -52,21 +52,10 @@ fn stage<T, E: fmt::Display>(result: Result<T, E>) -> Result<T, BuildError> {
 ///
 /// Returns [`BuildError`] carrying the first failing stage's message.
 pub fn transpile(source: &str, flavor: Flavor) -> Result<String, BuildError> {
-    compile(source, |program| {
-        fabellum_compiler::codegen::generate_with(program, flavor)
-    })
-}
-
-fn compile(
-    source: &str,
-    generate: impl FnOnce(
-        &fabellum_compiler::ast::Program,
-    ) -> Result<String, fabellum_compiler::codegen::CodegenError>,
-) -> Result<String, BuildError> {
     let tokens = stage(fabellum_compiler::lexer::tokenize(source))?;
     let program = stage(fabellum_compiler::parser::parse(&tokens))?;
     stage(fabellum_compiler::analyze::analyze(&program))?;
-    stage(generate(&program))
+    stage(fabellum_compiler::codegen::generate_with(&program, flavor))
 }
 
 /// Absolute path of the `fabellum-runtime` crate, derived from this CLI's
@@ -159,7 +148,7 @@ pub fn build(game_dir: &Path, release: bool, backend: Backend) -> Result<(), Bui
         Flavor::Terminal
     };
     let generated = if backend == Backend::Machine {
-        compile(&source, fabellum_compiler::codegen::machine::generate)?
+        stage(fabellum_compiler::codegen::machine::compile(&source))?
     } else {
         transpile(&source, flavor)?
     };

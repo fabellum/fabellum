@@ -12,6 +12,8 @@ pub enum Event {
     Completed,
     Choice(usize),
     ResumeWork,
+    Cancel,
+    Answer(bool),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +23,7 @@ pub enum Action {
     Show(&'static str, Option<&'static str>),
     Say(Option<&'static str>, &'static str),
     Menu(Option<&'static str>, &'static [&'static str]),
+    HasSave(&'static str),
     Yield,
     Finished,
 }
@@ -30,7 +33,9 @@ pub enum StoryError {
     StaleEvent,
     UnexpectedEvent,
     InvalidPosition,
-    ArithmeticOverflow,
+    DivisionByZero(&'static str),
+    ArithmeticOverflow(&'static str),
+    CallDepth(&'static str),
 }
 
 /// Generated transitions accept only events validated by the session.
@@ -90,8 +95,14 @@ impl<S: Story> Session<S> {
         if ticket != self.ticket {
             return Err(StoryError::StaleEvent);
         }
+        if event == Event::Cancel && self.pending() == Some(Action::Yield) {
+            self.state.pending = Some(Action::Finished);
+            self.ticket.0 = self.ticket.0.wrapping_add(1);
+            return Ok(Action::Finished);
+        }
         let accepted = match (self.pending(), event) {
-            (None, Event::Start)
+            (Some(Action::HasSave(_)), Event::Answer(_))
+            | (None, Event::Start)
             | (Some(Action::Say(..)), Event::Advance)
             | (Some(Action::Show(..) | Action::Scene(..) | Action::Pause(_)), Event::Completed)
             | (Some(Action::Yield), Event::ResumeWork) => true,
@@ -122,6 +133,7 @@ pub async fn play(story: impl Story) -> Result<(), StoryError> {
     let mut event = Event::Start;
     loop {
         event = match session.step(session.ticket(), event)? {
+            Action::HasSave(slot) => Event::Answer(crate::save::has(slot)),
             Action::Finished => return Ok(()),
             Action::Yield => {
                 tokio::task::yield_now().await;
@@ -160,5 +172,29 @@ pub async fn play(story: impl Story) -> Result<(), StoryError> {
             }
             Action::Menu(caption, prompts) => Event::Choice(game.menu(caption, prompts).await),
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[derive(Clone)]
+    struct Busy;
+    impl Story for Busy {
+        fn transition(&mut self, _event: Event) -> Result<Action, StoryError> {
+            Ok(Action::Yield)
+        }
+    }
+
+    #[test]
+    fn cancellation_stops_a_busy_story_and_expires_its_wait() {
+        let mut game = Session::new(Busy);
+        assert_eq!(game.step(game.ticket(), Event::Start), Ok(Action::Yield));
+        let ticket = game.ticket();
+        assert_eq!(game.step(ticket, Event::Cancel), Ok(Action::Finished));
+        assert_eq!(
+            game.step(ticket, Event::ResumeWork),
+            Err(StoryError::StaleEvent)
+        );
     }
 }

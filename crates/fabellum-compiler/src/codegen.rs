@@ -292,7 +292,16 @@ pub(super) fn rust_ident(name: &str) -> String {
 /// entry point, the runtime bindings a call site can shadow a label function
 /// with (`game`, `story`, `label`), and the Graphics flavor's explicit
 /// import. A label taking any of them takes the `fbl_` prefix instead.
-const SCAFFOLDING_LABELS: [&str; 5] = ["main", "game", "story", "label", "window_conf"];
+const SCAFFOLDING_LABELS: [&str; 8] = [
+    "main",
+    "game",
+    "story",
+    "label",
+    "window_conf",
+    "has_save",
+    "is_unlocked",
+    "unlock",
+];
 
 /// Escapes a `.fbl` label name for the function namespace: [`rust_ident`],
 /// plus the scaffolding names a label function must not take (AUD-08).

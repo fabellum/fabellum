@@ -156,3 +156,5 @@ fn machine_runs_examples_and_long_cross_page_traces() {
     assert!(result.status.success(), "{}", stderr_text(&result));
     assert!(!stderr_text(&result).contains("unreachable expression"));
 }
+
+mod control;

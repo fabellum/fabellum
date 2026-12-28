@@ -174,6 +174,7 @@ fn infer_block(
                 infer_params(name, params, calls, vars)?;
                 infer_block(body, vars, calls)?;
             }
+            Statement::While { body, .. } => infer_block(body, vars, calls)?,
             Statement::Menu { choices, .. } => {
                 for choice in choices {
                     infer_block(&choice.body, vars, calls)?;

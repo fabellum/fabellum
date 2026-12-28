@@ -276,3 +276,16 @@ fn rejects_unrepresentable_pause_before_cargo() {
         );
     }
 }
+
+#[test]
+fn oversized_fades_are_rejected_before_codegen() {
+    for channel in ["music", "ambient"] {
+        for duration in ["1e999", "1e40"] {
+            expect_build_error(
+                "fade-range",
+                &format!("label start:\n    {channel} stop fadeout {duration}\n"),
+                "fadeout duration",
+            );
+        }
+    }
+}

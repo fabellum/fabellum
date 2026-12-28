@@ -4,7 +4,7 @@
 //! Emit synchronous native control flow. Static slices contain only
 //! presentation requests and cannot alter variables or branch.
 
-use super::{CodegenError, Edge, GROUP, Graph, action};
+use super::{CodegenError, Edge, GROUP, Graph, Statement, error, option_literal, rust_string};
 use std::fmt::Write as _;
 
 impl Graph<'_> {
@@ -16,15 +16,26 @@ impl Graph<'_> {
             Edge::Present(stmts, next) => {
                 let mut data = String::new();
                 for stmt in *stmts {
-                    writeln!(data, "Action::{},", action(stmt)?).unwrap();
+                    writeln!(
+                        data,
+                        "Action::{},",
+                        action(stmt).map_err(|e| super::source::at(e, self.source.line(stmt)))?
+                    )
+                    .unwrap();
                 }
                 format!(
                     "static ITEMS:&[Action]=&[\n{data}]; let item=ITEMS[self.offset]; self.offset+=1; if self.offset==ITEMS.len() {{self.offset=0; self.pc={next};}} Ok(Some(item))"
                 )
             }
-            Edge::Jump(name) => format!("self.pc={}; Ok(None)", self.target(name)?),
+            Edge::Jump(name) => self.transfer(name, &[], None)?,
+            Edge::Call(name, args, next) => self.transfer(name, args, Some(*next))?,
+            Edge::Goto(next) => format!("self.pc={next}; Ok(None)"),
+            Edge::Reply(yes, no) => format!(
+                "let Event::Answer(value)=event else {{return Err(StoryError::UnexpectedEvent)}}; self.pc=if value {{{yes}}} else {{{no}}}; Ok(None)"
+            ),
             Edge::Write(code, next) => format!("{code}; self.pc={next}; Ok(None)"),
             Edge::Branch(condition, yes, no) => {
+                let condition = super::value::standalone(condition);
                 format!("self.pc=if {condition} {{ {yes} }} else {{ {no} }}; Ok(None)")
             }
             Edge::Select(targets) => format!(
@@ -34,15 +45,22 @@ impl Graph<'_> {
     }
 
     pub(super) fn emit(&self, entry: usize) -> Result<String, CodegenError> {
-        let mut out = String::from(
-            "use fabellum_runtime::machine::{Action,Event,StoryError};\n#[derive(Clone)]\nstruct Story {pc:usize,",
-        );
+        let (frames, restore) = if self.frames.is_empty() {
+            (String::new(), "return Ok(Action::Finished);".to_string())
+        } else {
+            self.frames_source()?
+        };
+        let mut out = frames
+            + "use fabellum_runtime::machine::{Action,Event,StoryError};\n#[derive(Clone)]\nstruct Story {pc:usize,";
+        if !self.frames.is_empty() {
+            out.push_str("stack:Vec<Frame>,");
+        }
         let has_series = self.edges.iter().any(|e| matches!(e, Edge::Present(..)));
         if has_series {
             out.push_str("offset:usize,");
         }
-        for i in 0..self.variables.len() {
-            write!(out, "v{i}:i64,").unwrap();
+        for (i, kind) in self.kinds.iter().enumerate() {
+            write!(out, "v{i}:{},", kind.name()).unwrap();
         }
         write!(
             out,
@@ -52,8 +70,11 @@ impl Graph<'_> {
         if has_series {
             out.push_str("offset:0,");
         }
-        for i in 0..self.variables.len() {
-            write!(out, "v{i}:0,").unwrap();
+        if !self.frames.is_empty() {
+            out.push_str("stack:Vec::new(),");
+        }
+        for (i, kind) in self.kinds.iter().enumerate() {
+            write!(out, "v{i}:{},", kind.zero()).unwrap();
         }
         out.push_str("}}}\nimpl Story {\n");
         let mut dispatch = String::new();
@@ -63,9 +84,11 @@ impl Graph<'_> {
             for (offset, edge) in chunk.iter().enumerate() {
                 writeln!(
                     out,
-                    "{} => {{ {} }}",
+                    "{} => {{ let _site=\"story.fbl:{}\"; {} }}",
                     page * GROUP + offset + 1,
-                    self.arm(edge)?
+                    self.positions[page * GROUP + offset],
+                    self.arm(edge)
+                        .map_err(|e| super::source::at(e, self.positions[page * GROUP + offset]))?
                 )
                 .unwrap();
             }
@@ -80,7 +103,7 @@ impl Graph<'_> {
 impl fabellum_runtime::machine::Story for Story {{
     fn transition(&mut self,event:Event)->Result<Action,StoryError>{{
         for _ in 0..1024 {{
-            if self.pc==0 {{ return Ok(Action::Finished); }}
+            if self.pc==0 {{ {restore} }}
             let action = match (self.pc-1)/{GROUP} {{
                 {dispatch}
                 _ => return Err(StoryError::InvalidPosition),
@@ -97,4 +120,42 @@ fn main()->Result<(),StoryError>{{
         .unwrap();
         Ok(out)
     }
+}
+fn action(stmt: &Statement) -> Result<String, CodegenError> {
+    Ok(match stmt {
+        Statement::Scene { image, at, with } => format!(
+            "Scene({}, {}, {})",
+            rust_string(image),
+            option_literal(at.as_deref()),
+            option_literal(with.as_deref())
+        ),
+        Statement::Pause { seconds: None } => "Pause(None)".to_owned(),
+        Statement::Pause {
+            seconds: Some(seconds),
+        } => {
+            let duration = std::time::Duration::try_from_secs_f64(*seconds)
+                .map_err(|_| error("pause duration is out of range"))?;
+            format!(
+                "Pause(Some(std::time::Duration::new({},{})))",
+                duration.as_secs(),
+                duration.subsec_nanos()
+            )
+        }
+        Statement::Show {
+            character,
+            expression,
+            transform: None,
+            with: None,
+            zorder: None,
+        } => format!(
+            "Show({}, {})",
+            rust_string(character),
+            option_literal(expression.as_deref())
+        ),
+        Statement::Narrator { text } => format!("Say(None,{})", rust_string(text)),
+        Statement::Say { speaker, text } => {
+            format!("Say(Some({}),{})", rust_string(speaker), rust_string(text))
+        }
+        _ => return Err(error(format!("unsupported FSM statement: {stmt:?}"))),
+    })
 }
