@@ -43,6 +43,7 @@ pub(crate) use mapped::Mapped;
 pub(crate) use params::{arg_value, call_sites, candidates, kind_of, retained};
 pub(crate) use screen::Screens;
 use std::rc::Rc;
+pub(crate) use transform::emitted_transform_names;
 pub(crate) use translate::merge_pairs;
 
 /// Words that introduce a position or transition, never a sprite expression.
@@ -53,6 +54,9 @@ const POSITION_WORDS: [&str; 5] = ["at", "with", "behind", "zorder", "before"];
 pub(super) fn map(lines: &[Line]) -> Mapped {
     let labels = labels::label_names(lines);
     let params = params::retained(params::candidates(lines), &params::call_sites(lines));
+    // A single script is its own project: the transform names it emits are
+    // exactly the ones its `show ... at …` may reference.
+    let emitted_transforms = transform::emitted_transform_names(lines);
     map_with(
         lines,
         &mut HashSet::new(),
@@ -60,6 +64,7 @@ pub(super) fn map(lines: &[Line]) -> Mapped {
         &labels,
         &params,
         &Rc::new(Screens::collect([lines])),
+        &emitted_transforms,
     )
 }
 
@@ -76,6 +81,9 @@ pub(super) fn map(lines: &[Line]) -> Mapped {
 /// `params` carries the label parameter lists the pre-pass retained
 /// (see [`params`]): a `label` header emits its list, a `call` its
 /// arguments, and a condition reading a parameter name gets no phantom.
+/// `emitted_transforms` is the project-wide set of transform names a
+/// `show ... at …` may reference; it holds only names whose block emits at
+/// least one property, so a reference is never left dangling.
 pub(super) fn map_with(
     lines: &[Line],
     known: &mut HashSet<String>,
@@ -83,15 +91,12 @@ pub(super) fn map_with(
     labels: &HashSet<String>,
     params: &HashMap<String, Vec<String>>,
     screens: &Rc<Screens>,
+    emitted_transforms: &HashSet<String>,
 ) -> Mapped {
-    // Which transforms `show ... at …` may reference is decided before the
-    // mapping starts, so a reference is never left dangling when its block
-    // turns out to emit nothing.
-    let emitted_transforms = transform::emitted_transform_names(lines);
     let flat = flat::flat_labels(lines);
     let mut mapper = Mapper {
         screens: Rc::clone(screens),
-        emitted_transforms,
+        emitted_transforms: emitted_transforms.clone(),
         flat,
         declared: std::mem::take(known),
         kinds: std::mem::take(kinds),

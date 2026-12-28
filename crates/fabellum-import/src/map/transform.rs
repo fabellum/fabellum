@@ -51,7 +51,7 @@ pub(super) fn is_builtin_placement(name: &str) -> bool {
 /// The scan mirrors [`Mapper::line`]: config bodies that Mapper skips
 /// (python, screen, style, `init python`) are not scanned either, while
 /// plain `init` bodies are.
-pub(super) fn emitted_transform_names(lines: &[Line]) -> HashSet<String> {
+pub(crate) fn emitted_transform_names(lines: &[Line]) -> HashSet<String> {
     let mut names = HashSet::new();
     let mut skip_from: Option<usize> = None;
     let mut skip_init = false;

@@ -17,8 +17,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::map::{
-    Mapped, arg_value, call_sites, candidates, declare_phantoms, declare_stub_labels, kind_of,
-    label_names, map_with, retained,
+    Mapped, arg_value, call_sites, candidates, declare_phantoms, declare_stub_labels,
+    emitted_transform_names, kind_of, label_names, map_with, retained,
 };
 use crate::map::{Screens, merge_pairs};
 use crate::scan;
@@ -57,6 +57,14 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
         sites.extend(call_sites(lines));
     }
     let params = retained(param_candidates, &sites);
+    // The transform names the whole project defines — `show ... at NAME` in
+    // one script resolves a transform defined in another, mirroring the
+    // label set and parameter lists. Only names whose block emits at least
+    // one property are in the set, so a reference is never left dangling.
+    let emitted_transforms: HashSet<String> = scans
+        .iter()
+        .flat_map(|lines| emitted_transform_names(lines))
+        .collect();
     // Pass 1: the names the whole project introduces with `define`/`default`
     // — every script maps knowing them, so a `$ x += 1` in one script sees
     // the `default x` of another.
@@ -74,6 +82,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
                 &labels,
                 &params,
                 &screens,
+                &emitted_transforms,
             )
             .defined,
         );
@@ -87,7 +96,15 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     let mut merged = Mapped::default();
     let mut errors = Vec::new();
     for (file, lines) in files.iter().zip(&scans) {
-        let mapped = map_with(lines, &mut known, &mut kinds, &labels, &params, &screens);
+        let mapped = map_with(
+            lines,
+            &mut known,
+            &mut kinds,
+            &labels,
+            &params,
+            &screens,
+            &emitted_transforms,
+        );
         for mut warning in mapped.warnings {
             warning.file = Some(file.name.clone());
             merged.warnings.push(warning);
@@ -335,6 +352,30 @@ mod tests {
              label start:\n    narrator \"opening\"\n    return\n\
              label later:\n    narrator \"later\"\n    return\n"
         );
+    }
+
+    #[test]
+    fn a_transform_defined_in_one_file_is_referenced_from_another() {
+        let files = [
+            file(
+                "ui.rpy",
+                "transform tworight:\n    xpos 0.7\n    xanchor 0.5\n",
+            ),
+            file(
+                "script.rpy",
+                "label start:\n    show monika at tworight\n    return\n",
+            ),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        // The transform is hoisted from its own file, and the `show … at`
+        // in the other file resolves against the project-wide set of
+        // transform names instead of being dropped as an extra detail.
+        assert_eq!(
+            result.script,
+            "transform tworight:\n    xpos 0.7\n    xanchor 0.5\n\
+             label start:\n    show monika at tworight\n    return\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 
     #[test]
