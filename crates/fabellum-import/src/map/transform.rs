@@ -19,27 +19,42 @@ const SUPPORTED_PROPS: [&str; 9] = [
     "xalign", "yalign", "xpos", "xanchor", "ypos", "yanchor", "zoom", "rotate", "alpha",
 ];
 
-/// Ren'Py's built-in placements (`game/common/placements.rpy`): the eight
-/// static positions, as (name, xalign, yalign) pairs. Fabellum's `xalign`
-/// and `yalign` follow Ren'Py semantics (spec §4.3b), so each placement has
-/// an exact equivalent as a static `transform` block; [`Mapper::place_builtin`]
-/// hoists one the first time a statement references the name.
-const BUILTIN_PLACEMENTS: [(&str, f64, f64); 8] = [
-    ("left", 0.0, 0.5),
-    ("right", 1.0, 0.5),
-    ("center", 0.5, 0.5),
-    ("truecenter", 0.5, 0.5),
-    ("topleft", 0.0, 0.0),
-    ("topright", 1.0, 0.0),
-    ("bottomleft", 0.0, 1.0),
-    ("bottomright", 1.0, 1.0),
+/// Ren'Py's built-in placements (`renpy/common/00definitions.rpy`): the
+/// static positions, each as the property lines its `transform` block
+/// emits. Fabellum's placement properties follow Ren'Py semantics
+/// (spec §4.3b), so each placement has an exact equivalent as a static
+/// `transform` block; [`Mapper::place_builtin`] hoists one the first time
+/// a statement references the name.
+///
+/// The eight aligning placements use Fabellum's `xalign`/`yalign`
+/// convention. The two off-screen placements carry Ren'Py's off-edge
+/// geometry verbatim — `offscreenleft` anchors the sprite's right edge
+/// (`xanchor 1`) at `xpos 0`, so the sprite sits fully outside the left
+/// screen edge; `offscreenright` mirrors it — with the same centered
+/// vertical alignment as `left`/`right`, so a sprite slides in without
+/// a vertical jump.
+const BUILTIN_PLACEMENTS: [(&str, &[(&str, f64)]); 10] = [
+    ("left", &[("xalign", 0.0), ("yalign", 0.5)]),
+    ("right", &[("xalign", 1.0), ("yalign", 0.5)]),
+    ("center", &[("xalign", 0.5), ("yalign", 0.5)]),
+    ("truecenter", &[("xalign", 0.5), ("yalign", 0.5)]),
+    ("topleft", &[("xalign", 0.0), ("yalign", 0.0)]),
+    ("topright", &[("xalign", 1.0), ("yalign", 0.0)]),
+    ("bottomleft", &[("xalign", 0.0), ("yalign", 1.0)]),
+    ("bottomright", &[("xalign", 1.0), ("yalign", 1.0)]),
+    (
+        "offscreenleft",
+        &[("xanchor", 1.0), ("xpos", 0.0), ("yalign", 0.5)],
+    ),
+    (
+        "offscreenright",
+        &[("xanchor", 0.0), ("xpos", 1.0), ("yalign", 0.5)],
+    ),
 ];
 
-/// True when `name` is one of Ren'Py's eight built-in placements.
+/// True when `name` is one of Ren'Py's built-in placements.
 pub(super) fn is_builtin_placement(name: &str) -> bool {
-    BUILTIN_PLACEMENTS
-        .iter()
-        .any(|(placed, _, _)| *placed == name)
+    BUILTIN_PLACEMENTS.iter().any(|(placed, _)| *placed == name)
 }
 
 /// Names of the `transform` blocks that emit at least one property.
@@ -158,9 +173,9 @@ impl Mapper {
     /// placement does nothing — a project-defined transform of the same name
     /// never reaches this method, because its own block already emits.
     pub(super) fn place_builtin(&mut self, name: &str) {
-        let Some((_, xalign, yalign)) = BUILTIN_PLACEMENTS
+        let Some(&(_, props)) = BUILTIN_PLACEMENTS
             .iter()
-            .find(|(placed, _, _)| *placed == name)
+            .find(|(placed, _)| *placed == name)
         else {
             return;
         };
@@ -168,8 +183,9 @@ impl Mapper {
             return;
         }
         self.transforms.push(format!("transform {name}:"));
-        self.transforms.push(format!("    xalign {xalign}"));
-        self.transforms.push(format!("    yalign {yalign}"));
+        for (prop, value) in props {
+            self.transforms.push(format!("    {prop} {value}"));
+        }
     }
 
     /// `transform NAME:` — a reusable placement (spec §4.3b). Property lines
