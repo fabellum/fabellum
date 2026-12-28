@@ -29,7 +29,11 @@ fi
 
 measure() {
     TIMEFORMAT="build_seconds=%3R"
-    time "$cli" build --fsm "$game"
+    if [[ -r /proc/self/status ]]; then
+        time bash scripts/measure-build.sh /proc "$cli" build --fsm "$game"
+    else
+        time "$cli" build --fsm "$game"
+    fi
     local output="$tmp/$1.out"
     "$project/target/debug/scale" </dev/null >"$output"
     [[ $(wc -l <"$output") -eq $2 ]]

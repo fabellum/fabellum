@@ -91,3 +91,15 @@ The CI-only large suite requires cgroup v2 with at most 3 GiB of memory. CI
 limits the script to five minutes. It exercises 800 mixed groups, 65,536
 lines of dialogue, 800 timed pauses and a chain of 10,000 labels. Container
 peak includes the toolchain and page cache, so record process RSS separately.
+
+On Linux the scaling script samples the CLI and its descendants from
+`/proc` at intervals of about 50 ms. Each build reports two figures in KiB.
+
+- `tree_rss_kib` is the maximum sampled sum of live RSS, including Cargo,
+  rustc and the linker. Shared pages can be counted more than once.
+- `rustc_hwm_kib` is the largest observed VmHWM of one rustc process.
+
+The sampler can miss short-lived processes and peaks between observations.
+It expects a fresh compilation in each case and fails if it observes no
+compiler. Run `bash scripts/test-build-rss.sh` to check the sampler against
+synthetic process snapshots on Linux or macOS.
