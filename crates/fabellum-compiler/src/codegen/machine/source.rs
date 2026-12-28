@@ -13,6 +13,14 @@ use std::collections::HashMap;
 /// # Errors
 /// Returns diagnostics from scanning, parsing, analysis or lowering.
 pub fn compile(source: &str) -> Result<String, CodegenError> {
+    compile_for(source, super::Flavor::Terminal)
+}
+
+/// Compile a native story for a specific renderer.
+///
+/// # Errors
+/// Returns diagnostics from scanning, parsing, analysis or lowering.
+pub fn compile_for(source: &str, flavor: super::Flavor) -> Result<String, CodegenError> {
     let (tokens, lines) = lexer::located(source).map_err(|e| error(e.to_string()))?;
     let mut starts = Vec::new();
     let program =
@@ -24,7 +32,7 @@ pub fn compile(source: &str) -> Result<String, CodegenError> {
     if input.next().is_some() {
         return Err(error("extra statement location"));
     }
-    generate_at(&program, map)
+    generate_at(&program, map, flavor)
 }
 
 #[derive(Default)]

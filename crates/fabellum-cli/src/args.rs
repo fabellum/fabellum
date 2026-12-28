@@ -17,11 +17,14 @@ pub enum Backend {
     Terminal,
     Graphics,
     Machine,
+    MachineGraphics,
 }
 
 impl Backend {
     fn selected(args: &ArgMatches) -> Self {
-        if args.get_flag("fsm") {
+        if args.get_flag("fsm") && args.get_flag("graphics") {
+            Self::MachineGraphics
+        } else if args.get_flag("fsm") {
             Self::Machine
         } else if args.get_flag("graphics") {
             Self::Graphics
@@ -100,9 +103,8 @@ fn game_command(name: &'static str, about: &'static str) -> ClapCommand {
         .arg(
             Arg::new("fsm")
                 .long("fsm")
-                .conflicts_with("graphics")
                 .action(ArgAction::SetTrue)
-                .help("Use the experimental native state machine (terminal subset)"),
+                .help("Use the experimental native state machine"),
         )
         .arg(
             Arg::new("graphics")

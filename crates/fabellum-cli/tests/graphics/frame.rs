@@ -49,6 +49,15 @@ impl Frame {
         );
     }
 
+    pub(super) fn has_menu_text(&self) -> bool {
+        (240..360).any(|y| {
+            (40..400).any(|x| {
+                let [r, g, _] = self.rgb(x, y);
+                r > 210 && g > 210
+            })
+        })
+    }
+
     pub(super) fn has_light_text(&self) -> bool {
         (450..600).any(|y| (40..400).any(|x| self.rgb(x, y).iter().all(|&channel| channel > 210)))
     }

@@ -54,7 +54,7 @@ fn restore() {
     let mut game = Session::new(Story::default());
     let mut send = |event| game.step(game.ticket(),event).unwrap();
     assert_eq!(send(Event::Start),Action::Scene("street",None,None));
-    assert_eq!(send(Event::Completed),Action::Show("alice",Some("happy")));
+    assert_eq!(send(Event::Completed),Action::Show("alice",Some("happy"),None,None,None));
     assert_eq!(send(Event::Completed),Action::Say(Some("alice"),"Hello"));
     let menu = send(Event::Advance);
     assert_eq!(menu, Action::Menu(None,&["Greet","Leave"]));
@@ -63,11 +63,11 @@ fn restore() {
     assert!(game.step(ticket,Event::Choice(2)).is_err());
     assert!(game.step(ticket,Event::Advance).is_err());
     let friend = Action::Say(None,"friend");
-    assert_eq!(game.step(ticket,Event::Choice(0)),Ok(friend));
+    assert_eq!(game.step(ticket,Event::Choice(0)),Ok(friend.clone()));
     game.restore(&saved);
     assert_eq!(game.pending(),Some(menu));
     assert!(game.step(ticket,Event::Choice(0)).is_err());
-    assert_eq!(game.step(game.ticket(),Event::Choice(0)),Ok(friend));
+    assert_eq!(game.step(game.ticket(),Event::Choice(0)),Ok(friend.clone()));
     game.restore(&saved);
     assert_eq!(game.step(game.ticket(),Event::Choice(1)),Ok(Action::Say(None,"bye")));
     assert_eq!(game.step(game.ticket(),Event::Advance),Ok(Action::Finished));
@@ -158,3 +158,4 @@ fn machine_runs_examples_and_long_cross_page_traces() {
 }
 
 mod control;
+mod effects;

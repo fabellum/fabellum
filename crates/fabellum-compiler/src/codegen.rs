@@ -99,7 +99,7 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
         })
         .collect();
     let mut inits: Vec<String> = Vec::new();
-    let mut defines: Vec<String> = Vec::new();
+    let defines: Vec<_> = image_table(program).into_iter().collect();
     let mut transforms: Vec<String> = Vec::new();
     let mut tables: Vec<String> = Vec::new();
     for stmt in program {
@@ -112,23 +112,9 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
                 rust_ident(name),
                 expr::rust_write(&vars, name, value)?
             )),
-            // Top-level `image` registers an image definition at startup.
-            Statement::Image { name, path } => defines.push(format!(
-                "    game.define_image({}, {});",
-                expr::rust_string(name),
-                expr::rust_string(path)
-            )),
-            // Top-level `transform` registers a reusable placement at startup.
-            Statement::Transform { name, props } => transforms.push(format!(
-                "    game.define_transform({});",
-                transform_literal(name, props)
-            )),
-            // Top-level `table` registers a translation table at startup.
-            Statement::Table { name, pairs } => tables.push(format!(
-                "    game.define_table({}, &[{}]);",
-                expr::rust_string(name),
-                table_pairs_literal(pairs)
-            )),
+            Statement::Image { .. } => (),
+            Statement::Transform { .. } => transforms.extend(registration(stmt)),
+            Statement::Table { .. } => tables.extend(registration(stmt)),
             _ => return Err(error("statement outside a label is not supported")),
         }
     }
@@ -190,6 +176,38 @@ pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, Codege
 fn line(out: &mut String, text: &str) {
     out.push_str(text);
     out.push('\n');
+}
+
+fn image_table(program: &Program) -> Option<String> {
+    let mut pairs = String::new();
+    for stmt in program {
+        if let Statement::Image { name, path } = stmt {
+            let _ = writeln!(
+                pairs,
+                "({}, {}),",
+                expr::rust_string(name),
+                expr::rust_string(path)
+            );
+        }
+    }
+    (!pairs.is_empty()).then(|| format!("    game.define_images(&[\n{pairs}]);"))
+}
+
+fn registration(stmt: &Statement) -> Option<String> {
+    match stmt {
+        // Top-level `transform` registers a reusable placement at startup.
+        Statement::Transform { name, props } => Some(format!(
+            "    game.define_transform({});",
+            transform_literal(name, props)
+        )),
+        // Top-level `table` registers a translation table at startup.
+        Statement::Table { name, pairs } => Some(format!(
+            "    game.define_table({}, &[{}]);",
+            expr::rust_string(name),
+            table_pairs_literal(pairs)
+        )),
+        _ => None,
+    }
 }
 
 /// Emits the runtime literal for a `transform` definition (spec §4.3b):
@@ -2171,11 +2189,11 @@ label end:
              label start:\n    narrator \"Hi.\"\n",
         );
         assert!(
-            source.contains("game.define_image(\"street\", \"art/street.png\");"),
+            source.contains("(\"street\", \"art/street.png\"),"),
             "{source}"
         );
         assert!(
-            source.contains("game.define_image(\"eileen happy\", \"art/happy.png\");"),
+            source.contains("(\"eileen happy\", \"art/happy.png\"),"),
             "{source}"
         );
     }
@@ -2188,7 +2206,7 @@ label end:
         let program = parse(&tokens).expect("valid program");
         let source = generate_with(&program, Flavor::Graphics).expect("generation succeeds");
         assert!(
-            source.contains("game.define_image(\"street\", \"art/street.png\");"),
+            source.contains("(\"street\", \"art/street.png\"),"),
             "{source}"
         );
     }

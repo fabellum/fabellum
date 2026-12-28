@@ -19,12 +19,13 @@ impl Graph<'_> {
                     writeln!(
                         data,
                         "Action::{},",
-                        action(stmt).map_err(|e| super::source::at(e, self.source.line(stmt)))?
+                        action(stmt, &self.transforms)
+                            .map_err(|e| super::source::at(e, self.source.line(stmt)))?
                     )
                     .unwrap();
                 }
                 format!(
-                    "static ITEMS:&[Action]=&[\n{data}]; let item=ITEMS[self.offset]; self.offset+=1; if self.offset==ITEMS.len() {{self.offset=0; self.pc={next};}} Ok(Some(item))"
+                    "static ITEMS:&[Action]=&[\n{data}]; let item=ITEMS[self.offset].clone(); self.offset+=1; if self.offset==ITEMS.len() {{self.offset=0; self.pc={next};}} Ok(Some(item))"
                 )
             }
             Edge::Jump(name) => self.transfer(name, &[], None)?,
@@ -44,7 +45,24 @@ impl Graph<'_> {
         })
     }
 
-    pub(super) fn emit(&self, entry: usize) -> Result<String, CodegenError> {
+    pub(super) fn emit(
+        &self,
+        entry: usize,
+        flavor: super::Flavor,
+        setup: &str,
+    ) -> Result<String, CodegenError> {
+        let (main, game, run) = match flavor {
+            super::Flavor::Terminal => (
+                "fn main()->Result<(),StoryError>",
+                "Game::new()",
+                "fabellum_runtime::block_on(play)",
+            ),
+            super::Flavor::Graphics => (
+                "use fabellum_video::window_conf; #[fabellum_video::quad_main(window_conf)] async fn main()",
+                "Game::with_renderer(fabellum_video::Gpu::new())",
+                r#"if let Err(err)=play.await {eprintln!("Story error: {err:?}");std::process::exit(1);}"#,
+            ),
+        };
         let (frames, restore) = if self.frames.is_empty() {
             (String::new(), "return Ok(Action::Finished);".to_string())
         } else {
@@ -113,15 +131,28 @@ impl fabellum_runtime::machine::Story for Story {{
         Ok(Action::Yield)
     }}
 }}
-fn main()->Result<(),StoryError>{{
-    fabellum_runtime::block_on(fabellum_runtime::machine::play(Story::default()))
-}}"
+use fabellum_runtime::prelude::*;
+{main} {{
+    let game={game};
+    {mutable}
+    {setup}
+    let play=fabellum_runtime::machine::play(game,Story::default());
+    {run}
+}}",
+            mutable = if setup.is_empty() {
+                ""
+            } else {
+                "let mut game=game;"
+            }
         )
         .unwrap();
         Ok(out)
     }
 }
-fn action(stmt: &Statement) -> Result<String, CodegenError> {
+fn action(
+    stmt: &Statement,
+    transforms: &std::collections::HashSet<&str>,
+) -> Result<String, CodegenError> {
     Ok(match stmt {
         Statement::Scene { image, at, with } => format!(
             "Scene({}, {}, {})",
@@ -144,12 +175,53 @@ fn action(stmt: &Statement) -> Result<String, CodegenError> {
         Statement::Show {
             character,
             expression,
-            transform: None,
-            with: None,
-            zorder: None,
-        } => format!(
-            "Show({}, {})",
+            transform,
+            with,
+            zorder,
+        } => {
+            if let Some(name) = transform
+                && !name.contains('(')
+                && !transforms.contains(name.as_str())
+            {
+                return Err(error(format!("unknown transform `{name}`")));
+            }
+            format!(
+                "Show({}, {}, {}, {}, {zorder:?})",
+                rust_string(character),
+                option_literal(expression.as_deref()),
+                option_literal(transform.as_deref()),
+                option_literal(with.as_deref())
+            )
+        }
+        Statement::Music { track, fadeout } | Statement::Ambient { track, fadeout } => {
+            let channel = if matches!(stmt, Statement::Music { .. }) {
+                "Music"
+            } else {
+                "Ambient"
+            };
+            let fade = fadeout.map_or_else(
+                || "None".to_owned(),
+                |seconds| format!("Some({}f32)", super::super::expr::rust_float(seconds)),
+            );
+            format!("{channel}({},{fade})", option_literal(track.as_deref()))
+        }
+        Statement::Sound { path } => format!("Sound({})", rust_string(path)),
+        Statement::Voice { path } => format!("Voice({})", rust_string(path)),
+        Statement::Hide { character, with } => format!(
+            "Hide({},{})",
             rust_string(character),
+            option_literal(with.as_deref())
+        ),
+        Statement::Language { lang } => format!("Language({})", rust_string(lang)),
+        Statement::Window { show } => format!("Window({show})"),
+        Statement::PreloadScene { name, variant } => format!(
+            "PreloadScene({},{})",
+            rust_string(name),
+            option_literal(variant.as_deref())
+        ),
+        Statement::PreloadCharacter { name, expression } => format!(
+            "PreloadCharacter({},{})",
+            rust_string(name),
             option_literal(expression.as_deref())
         ),
         Statement::Narrator { text } => format!("Say(None,{})", rust_string(text)),

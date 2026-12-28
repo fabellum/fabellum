@@ -3,12 +3,15 @@
 
 //! Protocol for synchronous, generated stories. Only the driver awaits I/O.
 
-use crate::game::Game;
+use crate::render::Style;
+mod driver;
+pub use driver::play;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Event {
     Start,
     Advance,
+    Skip,
     Completed,
     Choice(usize),
     ResumeWork,
@@ -16,13 +19,34 @@ pub enum Event {
     Answer(bool),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Scene(&'static str, Option<&'static str>, Option<&'static str>),
     Pause(Option<std::time::Duration>),
-    Show(&'static str, Option<&'static str>),
+    Show(
+        &'static str,
+        Option<&'static str>,
+        Option<&'static str>,
+        Option<&'static str>,
+        Option<i32>,
+    ),
+    Hide(&'static str, Option<&'static str>),
+    Window(bool),
+    Music(Option<&'static str>, Option<f32>),
+    Ambient(Option<&'static str>, Option<f32>),
+    Sound(&'static str),
+    Voice(&'static str),
+    Language(&'static str),
+    Style(Box<Style>),
+    PreloadScene(&'static str, Option<&'static str>),
+    PreloadCharacter(&'static str, Option<&'static str>),
     Say(Option<&'static str>, &'static str),
     Menu(Option<&'static str>, &'static [&'static str]),
+    Overlay,
+    Gallery,
+    MainMenu(bool),
+    Unlock(&'static str),
+    IsUnlocked(&'static str),
     HasSave(&'static str),
     Yield,
     Finished,
@@ -33,6 +57,8 @@ pub enum StoryError {
     StaleEvent,
     UnexpectedEvent,
     InvalidPosition,
+    AchievementWrite(&'static str, std::io::ErrorKind),
+    UnsupportedSlotRequest,
     DivisionByZero(&'static str),
     ArithmeticOverflow(&'static str),
     CallDepth(&'static str),
@@ -81,11 +107,26 @@ impl<S: Story> Session<S> {
     }
 
     pub fn pending(&self) -> Option<Action> {
-        self.state.pending
+        self.state.pending.clone()
     }
 
     pub fn ticket(&self) -> Ticket {
         self.ticket
+    }
+
+    /// Account for time actually spent waiting. Time in an overlay or
+    /// outside the running session must be excluded by the adapter.
+    /// # Errors
+    /// Only the current timed wait accepts elapsed time.
+    pub fn elapse(&mut self, ticket: Ticket, delta: std::time::Duration) -> Result<(), StoryError> {
+        if self.ticket != ticket {
+            return Err(StoryError::StaleEvent);
+        }
+        let Some(Action::Pause(Some(left))) = &mut self.state.pending else {
+            return Err(StoryError::UnexpectedEvent);
+        };
+        *left = left.saturating_sub(delta);
+        Ok(())
     }
 
     /// # Errors
@@ -100,11 +141,36 @@ impl<S: Story> Session<S> {
             self.ticket.0 = self.ticket.0.wrapping_add(1);
             return Ok(Action::Finished);
         }
-        let accepted = match (self.pending(), event) {
-            (Some(Action::HasSave(_)), Event::Answer(_))
+        let event = match (&self.state.pending, event) {
+            (Some(Action::Pause(_)), Event::Skip) => Event::Completed,
+            _ => event,
+        };
+        let accepted = match (&self.state.pending, event) {
+            (Some(Action::HasSave(_) | Action::IsUnlocked(_)), Event::Answer(_))
             | (None, Event::Start)
             | (Some(Action::Say(..)), Event::Advance)
-            | (Some(Action::Show(..) | Action::Scene(..) | Action::Pause(_)), Event::Completed)
+            | (
+                Some(
+                    Action::Show(..)
+                    | Action::Overlay
+                    | Action::Gallery
+                    | Action::MainMenu(_)
+                    | Action::Unlock(_)
+                    | Action::Scene(..)
+                    | Action::Pause(_)
+                    | Action::Music(..)
+                    | Action::Ambient(..)
+                    | Action::Sound(_)
+                    | Action::Voice(_)
+                    | Action::Hide(..)
+                    | Action::Window(_)
+                    | Action::Language(_)
+                    | Action::Style(_)
+                    | Action::PreloadScene(..)
+                    | Action::PreloadCharacter(..),
+                ),
+                Event::Completed,
+            )
             | (Some(Action::Yield), Event::ResumeWork) => true,
             (Some(Action::Menu(_, options)), Event::Choice(index)) => index < options.len(),
             _ => false,
@@ -116,62 +182,10 @@ impl<S: Story> Session<S> {
         let action = next.transition(event)?;
         self.state = Snapshot {
             story: next,
-            pending: Some(action),
+            pending: Some(action.clone()),
         };
         self.ticket.0 = self.ticket.0.wrapping_add(1);
         Ok(action)
-    }
-}
-
-/// Drives a terminal story without storing its position on the async stack.
-///
-/// # Errors
-/// Returns any rejected event or failed generated transition.
-pub async fn play(story: impl Story) -> Result<(), StoryError> {
-    let mut game = Game::new();
-    let mut session = Session::new(story);
-    let mut event = Event::Start;
-    loop {
-        event = match session.step(session.ticket(), event)? {
-            Action::HasSave(slot) => Event::Answer(crate::save::has(slot)),
-            Action::Finished => return Ok(()),
-            Action::Yield => {
-                tokio::task::yield_now().await;
-                Event::ResumeWork
-            }
-            Action::Pause(duration) => {
-                if let Some(duration) = duration {
-                    game.pause_for(duration.as_secs_f64()).await;
-                } else {
-                    game.pause().await;
-                }
-                Event::Completed
-            }
-            Action::Scene(image, at, transition) => {
-                let mut scene = game.scene(image);
-                if let Some(variant) = at {
-                    scene.at(variant);
-                }
-                if let Some(effect) = transition {
-                    scene.with(effect);
-                }
-                scene.play().await;
-                Event::Completed
-            }
-            Action::Show(character, expression) => {
-                game.show(character, expression, None, None, None).await;
-                Event::Completed
-            }
-            Action::Say(speaker, text) => {
-                if let Some(name) = speaker {
-                    game.say(name, text).await;
-                } else {
-                    game.narrator(text).await;
-                }
-                Event::Advance
-            }
-            Action::Menu(caption, prompts) => Event::Choice(game.menu(caption, prompts).await),
-        };
     }
 }
 
@@ -195,6 +209,51 @@ mod tests {
         assert_eq!(
             game.step(ticket, Event::ResumeWork),
             Err(StoryError::StaleEvent)
+        );
+    }
+
+    #[derive(Clone)]
+    struct Timed;
+    impl Story for Timed {
+        fn transition(&mut self, event: Event) -> Result<Action, StoryError> {
+            match event {
+                Event::Start => Ok(Action::Pause(Some(std::time::Duration::from_secs(10)))),
+                Event::Completed => Ok(Action::Say(None, "after")),
+                _ => Err(StoryError::UnexpectedEvent),
+            }
+        }
+    }
+
+    #[test]
+    fn pause_survives_restore_with_only_the_unspent_time() {
+        use std::time::Duration;
+        let mut game = Session::new(Timed);
+        game.step(game.ticket(), Event::Start).unwrap();
+        let ticket = game.ticket();
+        game.elapse(ticket, Duration::from_secs(4)).unwrap();
+        let saved = game.snapshot();
+        assert_eq!(
+            game.step(ticket, Event::Skip),
+            Ok(Action::Say(None, "after"))
+        );
+        game.restore(&saved);
+        assert_eq!(
+            game.elapse(ticket, Duration::from_secs(7)),
+            Err(StoryError::StaleEvent)
+        );
+        assert_eq!(
+            game.pending(),
+            Some(Action::Pause(Some(Duration::from_secs(6))))
+        );
+        game.elapse(game.ticket(), Duration::from_secs(7)).unwrap();
+        assert_eq!(game.pending(), Some(Action::Pause(Some(Duration::ZERO))));
+        assert_eq!(
+            game.step(game.ticket(), Event::Completed),
+            Ok(Action::Say(None, "after"))
+        );
+        assert_eq!(
+            game.step(game.ticket(), Event::Skip),
+            Err(StoryError::UnexpectedEvent)
         );
     }
 }

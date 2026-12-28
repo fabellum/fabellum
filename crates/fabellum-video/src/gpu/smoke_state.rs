@@ -18,6 +18,7 @@ pub(super) struct Smoke {
     /// `FBL_AUTOCLOSE` enables smoke mode (waits auto-advance, menus pick
     /// option 0, long waits exit 1).
     autoclose: bool,
+    frames: Option<Frames>,
     /// `FBL_SMOKE_LOAD`: the save slot the scripted run loads on the first
     /// wait.
     load: Option<String>,
@@ -45,6 +46,9 @@ impl Smoke {
         let session = if smoke { Session::Smoke } else { Session::Live };
         Self {
             autoclose,
+            frames: std::env::var_os("FBL_SMOKE_FRAMES")
+                .filter(|dir| autoclose && !dir.is_empty())
+                .map(|dir| Frames::new(dir.into())),
             load: std::env::var("FBL_SMOKE_LOAD")
                 .ok()
                 .filter(|slot| !slot.is_empty()),
@@ -106,5 +110,64 @@ impl Smoke {
     /// Takes the pending `FBL_SMOKE_GALLERY` tile index, if any.
     pub(super) fn take_gallery(&mut self) -> Option<usize> {
         self.gallery.take()
+    }
+}
+
+struct Frames {
+    dir: std::path::PathBuf,
+    count: u32,
+}
+
+impl Frames {
+    fn new(dir: std::path::PathBuf) -> Self {
+        Self { dir, count: 0 }
+    }
+
+    fn write(&mut self, png: &[u8]) -> std::io::Result<()> {
+        use std::io::Write as _;
+        self.count += 1;
+        if self.count > 64 {
+            return Err(std::io::Error::other("smoke capture limit reached"));
+        }
+        std::fs::File::create_new(self.dir.join(format!("{}.png", self.count)))?.write_all(png)
+    }
+}
+
+impl super::Gpu {
+    pub(super) fn capture_wait(&mut self) {
+        use fabellum_runtime::render::Renderer as _;
+        if self.smoke.frames.is_none() {
+            return;
+        }
+        let Some(png) = self.screenshot() else {
+            eprintln!("failed to capture smoke frame");
+            std::process::exit(1);
+        };
+        if let Some(frames) = &mut self.smoke.frames
+            && let Err(err) = frames.write(&png)
+        {
+            eprintln!("failed to write smoke frame: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    #[test]
+    fn captures_are_numbered_and_never_replace_an_existing_frame() {
+        let dir = std::env::temp_dir().join(format!("fsm-frames-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut frames = super::Frames::new(dir.clone());
+        frames.write(b"first").unwrap();
+        frames.write(b"second").unwrap();
+        assert!(
+            super::Frames::new(dir.clone())
+                .write(b"replacement")
+                .is_err()
+        );
+        assert_eq!(std::fs::read(dir.join("1.png")).unwrap(), b"first");
+        assert_eq!(std::fs::read(dir.join("2.png")).unwrap(), b"second");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

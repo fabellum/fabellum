@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Experimental terminal backend. Edges exist only during compilation.
+//! Experimental native backend. Edges exist only during compilation.
 //! Each emitted function performs native Rust transitions for a bounded
 //! group of positions. Position zero ends the playthrough.
 
-use super::{CodegenError, error, expr::rust_string, labels, render::option_literal, ty};
+use super::{CodegenError, Flavor, error, expr::rust_string, labels, render::option_literal, ty};
 use crate::ast::{AssignOp, Expr, Param, Program, Statement};
 use std::collections::HashMap;
 mod emit;
 mod flow;
 mod source;
 mod value;
-pub use source::compile;
+pub use source::{compile, compile_for};
 
 #[derive(Clone, Copy, Default)]
 struct Scope<'a> {
@@ -37,6 +37,7 @@ enum Edge<'a> {
 
 #[derive(Default)]
 struct Graph<'a> {
+    transforms: std::collections::HashSet<&'a str>,
     edges: Vec<Edge<'a>>,
     source: source::Lines,
     line: usize,
@@ -79,6 +80,15 @@ impl<'a> Graph<'a> {
                             | Statement::Scene { .. }
                             | Statement::Show { .. }
                             | Statement::Pause { .. }
+                            | Statement::Hide { .. }
+                            | Statement::Music { .. }
+                            | Statement::Ambient { .. }
+                            | Statement::Sound { .. }
+                            | Statement::Voice { .. }
+                            | Statement::Window { .. }
+                            | Statement::Language { .. }
+                            | Statement::PreloadScene { .. }
+                            | Statement::PreloadCharacter { .. }
                     )
                 })
                 .count();
@@ -106,6 +116,21 @@ impl<'a> Graph<'a> {
         scope: Scope<'a>,
     ) -> Result<usize, CodegenError> {
         let edge = match stmt {
+            Statement::Style { name, props } => Edge::Wait(
+                format!("Style(Box::new({}))", super::style_literal(name, props)),
+                next,
+            ),
+            Statement::Overlay => Edge::Wait("Overlay".to_owned(), next),
+            Statement::Gallery => Edge::Wait("Gallery".to_owned(), next),
+            Statement::MainMenu { on } => Edge::Wait(format!("MainMenu({on})"), next),
+            Statement::Expr {
+                expr: Expr::Call { name, args },
+            } if name == "unlock" => {
+                let [Expr::Str(key)] = args.as_slice() else {
+                    return Err(error("expected a literal achievement name"));
+                };
+                Edge::Wait(format!("Unlock({})", rust_string(key)), next)
+            }
             Statement::Return => {
                 return Ok(0);
             }
@@ -180,49 +205,6 @@ impl<'a> Graph<'a> {
         Ok(self.push(edge))
     }
 
-    fn menu(
-        &mut self,
-        stmt: &'a Statement,
-        next: usize,
-        scope: Scope<'a>,
-    ) -> Result<usize, CodegenError> {
-        let Statement::Menu {
-            label,
-            caption,
-            say,
-            choices,
-        } = stmt
-        else {
-            return Err(error("expected a menu"));
-        };
-        let head = self.push(Edge::Goto(0));
-        let inside = Scope {
-            menu: label.as_deref().map(|name| (name, head)).or(scope.menu),
-            ..scope
-        };
-        let targets = choices
-            .iter()
-            .map(|c| self.block(&c.body, next, inside))
-            .collect::<Result<Vec<_>, _>>()?;
-        let select = self.push(Edge::Select(targets));
-        let prompts = choices
-            .iter()
-            .map(|c| rust_string(&c.prompt))
-            .collect::<Vec<_>>()
-            .join(",");
-        let caption = option_literal(caption.as_deref());
-        let menu = self.push(Edge::Wait(format!("Menu({caption}, &[{prompts}])"), select));
-        self.edges[head - 1] = if let Some((name, text)) = say {
-            Edge::Wait(
-                format!("Say(Some({}),{})", rust_string(name), rust_string(text)),
-                menu,
-            )
-        } else {
-            Edge::Goto(menu)
-        };
-        Ok(head)
-    }
-
     fn target(&self, name: &str) -> Result<usize, CodegenError> {
         self.labels
             .get(name)
@@ -236,10 +218,14 @@ impl<'a> Graph<'a> {
 /// # Errors
 /// Rejects unsupported constructs instead of silently switching backends.
 pub fn generate(program: &Program) -> Result<String, CodegenError> {
-    generate_at(program, source::Lines::default())
+    generate_at(program, source::Lines::default(), Flavor::Terminal)
 }
 
-fn generate_at(program: &Program, source: source::Lines) -> Result<String, CodegenError> {
+fn generate_at(
+    program: &Program,
+    source: source::Lines,
+    flavor: Flavor,
+) -> Result<String, CodegenError> {
     let vars = ty::infer_variables(program)?;
     let mut graph = Graph {
         source,
@@ -248,6 +234,16 @@ fn generate_at(program: &Program, source: source::Lines) -> Result<String, Codeg
     for (i, (name, kind)) in vars.iter().enumerate() {
         graph.kinds.push(*kind);
         graph.variables.insert(name, i);
+    }
+    let mut setup = super::image_table(program).unwrap_or_default();
+    for stmt in program {
+        if let Some(line) = super::registration(stmt) {
+            setup.push_str(&line);
+            setup.push('\n');
+        }
+        if let Statement::Transform { name, .. } = stmt {
+            graph.transforms.insert(name);
+        }
     }
     for label in labels::collect(program) {
         graph.params.insert(label.name, label.params);
@@ -266,7 +262,10 @@ fn generate_at(program: &Program, source: source::Lines) -> Result<String, Codeg
             Statement::Let { .. } => {
                 entry = graph.block(std::slice::from_ref(stmt), entry, Scope::default())?;
             }
-            Statement::Label { .. } => (),
+            Statement::Label { .. }
+            | Statement::Transform { .. }
+            | Statement::Image { .. }
+            | Statement::Table { .. } => (),
             _ => {
                 return Err(source::at(
                     error("unsupported FSM top-level declaration"),
@@ -275,5 +274,5 @@ fn generate_at(program: &Program, source: source::Lines) -> Result<String, Codeg
             }
         }
     }
-    graph.emit(entry)
+    graph.emit(entry, flavor, &setup)
 }

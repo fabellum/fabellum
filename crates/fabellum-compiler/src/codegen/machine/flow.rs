@@ -3,11 +3,54 @@
 
 //! Conditional transfers and positional label arguments.
 
-use super::{CodegenError, Edge, Graph, error, rust_string};
+use super::{CodegenError, Edge, Graph, Scope, Statement, error, option_literal, rust_string};
 use crate::ast::{BinOp, Expr, Param, UnaryOp};
 use std::fmt::Write as _;
 
-impl Graph<'_> {
+impl<'a> Graph<'a> {
+    pub(super) fn menu(
+        &mut self,
+        stmt: &'a Statement,
+        next: usize,
+        scope: Scope<'a>,
+    ) -> Result<usize, CodegenError> {
+        let Statement::Menu {
+            label,
+            caption,
+            say,
+            choices,
+        } = stmt
+        else {
+            return Err(error("expected a menu"));
+        };
+        let head = self.push(Edge::Goto(0));
+        let inside = Scope {
+            menu: label.as_deref().map(|name| (name, head)).or(scope.menu),
+            ..scope
+        };
+        let targets = choices
+            .iter()
+            .map(|c| self.block(&c.body, next, inside))
+            .collect::<Result<Vec<_>, _>>()?;
+        let select = self.push(Edge::Select(targets));
+        let prompts = choices
+            .iter()
+            .map(|c| rust_string(&c.prompt))
+            .collect::<Vec<_>>()
+            .join(",");
+        let caption = option_literal(caption.as_deref());
+        let menu = self.push(Edge::Wait(format!("Menu({caption}, &[{prompts}])"), select));
+        self.edges[head - 1] = if let Some((name, text)) = say {
+            Edge::Wait(
+                format!("Say(Some({}),{})", rust_string(name), rust_string(text)),
+                menu,
+            )
+        } else {
+            Edge::Goto(menu)
+        };
+        Ok(head)
+    }
+
     pub(super) fn branch(
         &mut self,
         expr: &Expr,
@@ -35,12 +78,17 @@ impl Graph<'_> {
                 let rhs = self.branch(right, yes, no)?;
                 self.branch(left, yes, rhs)
             }
-            Expr::Call { name, args } if name == "has_save" => {
+            Expr::Call { name, args } if name == "has_save" || name == "is_unlocked" => {
                 let [Expr::Str(slot)] = args.as_slice() else {
-                    return Err(error("expected a literal save slot"));
+                    return Err(error("expected a literal query argument"));
+                };
+                let query = if name == "has_save" {
+                    "HasSave"
+                } else {
+                    "IsUnlocked"
                 };
                 let reply = self.push(Edge::Reply(yes, no));
-                Ok(self.push(Edge::Wait(format!("HasSave({})", rust_string(slot)), reply)))
+                Ok(self.push(Edge::Wait(format!("{query}({})", rust_string(slot)), reply)))
             }
             _ => {
                 let check = self.value(expr)?.boolean();

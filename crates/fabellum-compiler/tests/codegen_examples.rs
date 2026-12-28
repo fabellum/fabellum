@@ -56,7 +56,8 @@ fn demo_vn_compiles_through_the_full_pipeline() {
     // `pause 2.5` (spec §4.4b), which groups with the following narration
     // into one interpretable script run.
     assert!(rust.contains("game.gallery().await;"));
-    assert!(rust.contains("game.define_image(\"cg_street\", \"assets/scenes/street.png\");"));
+    assert!(rust.contains("game.define_images(&["));
+    assert!(rust.contains("(\"cg_street\", \"assets/scenes/street.png\"),"));
     assert!(rust.contains("fabellum_runtime::script::run("));
     assert!(rust.contains("Step::Pause(Some(2.5)),"));
     // The load menu goes through the `overlay` statement (spec §4.12) instead

@@ -56,6 +56,15 @@ trace comparisons, snapshot and input checks, and page boundaries. To try the
 experimental backend, copy `examples/branching.fbl` to a project's `story.fbl`
 and run `fabellum run --fsm` there. See [the supported subset](../ARCHITECTURE.md).
 
+To compare actual GPU frames without writing saves, build with `--fsm --graphics`
+in the virtual display suite. Set `FBL_AUTOCLOSE=1` and `FBL_SMOKE_FRAMES` to an
+existing empty directory on the child process. The renderer writes `1.png`,
+`2.png`, etc. immediately before automatically advancing a line, pause or menu.
+It fails on collisions, capture errors or more than 64 frames. The test
+`graphics::layers::machine_builds_and_plays_graphics` checks seven frames in one
+game. Use `scripts/test-graphics.sh layers` on Linux. A successful build alone
+does not verify pixels or input.
+
 After `cargo build -p fabellum-cli`, run `scripts/test-fsm-scaling.sh` for small
 native smoke builds. The first builds dependencies and the rest reuse them.
 The CI-only large suite requires cgroup v2 with at most 3 GiB of memory. CI

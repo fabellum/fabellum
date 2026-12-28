@@ -25,11 +25,16 @@ const STORE: &str = "achievements.json";
 /// Failures (unwritable store, full disk) warn on stderr and leave the story
 /// running.
 pub fn unlock(name: &str) {
-    match record(Path::new(STORE), name) {
-        Ok(true) => eprintln!("fabellum: unlocked {name}"),
-        Ok(false) => {}
-        Err(error) => eprintln!("fabellum: cannot record {name} ({error})"),
+    if let Err(error) = try_unlock(name) {
+        eprintln!("fabellum: cannot record {name} ({error})");
     }
+}
+
+pub(crate) fn try_unlock(name: &str) -> io::Result<()> {
+    if record(Path::new(STORE), name)? {
+        eprintln!("fabellum: unlocked {name}");
+    }
+    Ok(())
 }
 
 /// Whether achievement `name` is in the store; a missing or corrupt store

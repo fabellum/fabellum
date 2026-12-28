@@ -102,7 +102,7 @@ impl Gpu {
     /// The shared frame loop: `timed` ends the wait once the duration
     /// elapses, in addition to input; Esc opens the overlay either way.
     async fn wait_frames(&mut self, timed: Option<f64>) {
-        let start = get_time();
+        let mut clock = WaitClock::new(get_time());
         loop {
             self.draw();
             next_frame().await;
@@ -110,6 +110,7 @@ impl Gpu {
             self.preload_overlay_thumbnails();
             self.frames += 1;
             self.exit_if_quitting();
+            let expired = clock.expired(get_time(), timed, self.overlay.is_some());
             // Smoke injection (`FBL_SMOKE_SAVE`, `FBL_SMOKE_SAVE_AT`):
             // request a save once the first frame has been drawn and its
             // textures polled — the bug-#1 scenario where the player saves
@@ -136,6 +137,7 @@ impl Gpu {
             }
             if self.smoke.autoclose() {
                 if self.frames.is_multiple_of(20) {
+                    self.capture_wait();
                     self.frames = 0;
                     return;
                 }
@@ -162,9 +164,7 @@ impl Gpu {
                 self.frames = 0;
                 return;
             }
-            if let Some(seconds) = timed
-                && get_time() - start >= seconds
-            {
+            if expired {
                 self.frames = 0;
                 return;
             }
@@ -193,6 +193,7 @@ impl Gpu {
             self.exit_if_quitting();
             if self.smoke.autoclose() {
                 if self.frames.is_multiple_of(30) {
+                    self.capture_wait();
                     self.frames = 0;
                     return 0;
                 }
@@ -358,5 +359,43 @@ impl Gpu {
                 false
             }
         }
+    }
+}
+
+struct WaitClock {
+    previous: f64,
+    elapsed: f64,
+}
+
+impl WaitClock {
+    fn new(now: f64) -> Self {
+        Self {
+            previous: now,
+            elapsed: 0.0,
+        }
+    }
+
+    fn expired(&mut self, now: f64, timed: Option<f64>, overlay: bool) -> bool {
+        let delta = now - self.previous;
+        self.previous = now;
+        if overlay {
+            return false;
+        }
+        self.elapsed += delta.max(0.0);
+        timed.is_some_and(|seconds| self.elapsed >= seconds)
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    #[test]
+    fn closing_an_overlay_preserves_the_unspent_pause() {
+        let mut clock = super::WaitClock::new(100.0);
+        let pause = Some(10.0);
+        assert!(!clock.expired(104.0, pause, false));
+        assert!(!clock.expired(150.0, pause, true));
+        assert!(!clock.expired(155.0, pause, false));
+        assert!(clock.expired(156.0, pause, false));
+        assert!(!clock.expired(200.0, None, false));
     }
 }

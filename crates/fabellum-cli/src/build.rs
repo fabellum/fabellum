@@ -131,7 +131,7 @@ pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: boo
 /// pipeline rejects it, files cannot be written, cargo is unavailable, or
 /// compilation fails.
 pub fn build(game_dir: &Path, release: bool, backend: Backend) -> Result<(), BuildError> {
-    let graphics = backend == Backend::Graphics;
+    let graphics = matches!(backend, Backend::Graphics | Backend::MachineGraphics);
     let entry = game_dir.join(project::ENTRY);
     if !entry.is_file() {
         return Err(error(format!(
@@ -147,8 +147,10 @@ pub fn build(game_dir: &Path, release: bool, backend: Backend) -> Result<(), Bui
     } else {
         Flavor::Terminal
     };
-    let generated = if backend == Backend::Machine {
-        stage(fabellum_compiler::codegen::machine::compile(&source))?
+    let generated = if matches!(backend, Backend::Machine | Backend::MachineGraphics) {
+        stage(fabellum_compiler::codegen::machine::compile_for(
+            &source, flavor,
+        ))?
     } else {
         transpile(&source, flavor)?
     };

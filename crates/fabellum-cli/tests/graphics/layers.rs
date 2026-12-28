@@ -10,6 +10,11 @@ const REAR: [u8; 3] = [20, 200, 80];
 
 #[test]
 fn layers_story_transpiles_without_a_display() {
+    fabellum_compiler::codegen::machine::compile_for(
+        MACHINE,
+        fabellum_compiler::codegen::Flavor::Graphics,
+    )
+    .unwrap();
     fabellum_cli::build::transpile(STORY, fabellum_compiler::codegen::Flavor::Graphics)
         .expect("transpile graphics fixture");
 }
@@ -20,13 +25,7 @@ fn overlapping_sprites_and_dialogue_in_saved_frames() {
     let project = graphics_project("layers");
     let game = project.path().join("demo");
     std::fs::write(game.join("story.fbl"), STORY).unwrap();
-    for (asset, color) in [
-        ("scenes/studio.png", BACKDROP),
-        ("characters/front.png", FRONT),
-        ("characters/rear.png", REAR),
-    ] {
-        write_png(&game.join("assets").join(asset), 16, 16, color);
-    }
+    assets(&game);
     play(project.path());
     let frame = |name| Frame::read(&game.join(format!("saves/{name}.png")));
     let both = frame("both");
@@ -44,3 +43,71 @@ fn overlapping_sprites_and_dialogue_in_saved_frames() {
     cleared.expect_color(900, 560, BACKDROP);
     assert!(!cleared.has_light_text(), "stale text after scene change");
 }
+
+#[test]
+#[ignore = "virtual display: scripts/test-graphics.sh"]
+fn machine_builds_and_plays_graphics() {
+    let project = graphics_project("machine-gpu");
+    let game = project.path().join("demo");
+    assets(&game);
+    std::fs::write(game.join("story.fbl"), MACHINE).unwrap();
+    let frames = game.join("frames");
+    std::fs::create_dir(&frames).unwrap();
+    let result = super::run(project.path(), &["build", "demo", "--fsm", "--graphics"]);
+    assert!(result.status.success(), "{}", super::stderr_text(&result));
+    let out = std::process::Command::new(game.join(".fabellum/build/target/debug/demo"))
+        .current_dir(game)
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_FRAMES", &frames)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", super::stderr_text(&out));
+
+    let frame = |n| Frame::read(&frames.join(format!("{n}.png")));
+    frame(1).expect_color(480, 300, FRONT);
+    frame(1).expect_color(120, 300, BACKDROP);
+    frame(2).expect_color(480, 300, REAR);
+    assert!(frame(3).has_light_text());
+    frame(3).expect_color(900, 560, [20, 30, 50]);
+    frame(4).expect_color(900, 560, BACKDROP);
+    assert!(!frame(4).has_light_text());
+    assert!(frame(5).has_light_text());
+    assert!(frame(6).has_menu_text());
+    frame(7).expect_color(900, 560, BACKDROP);
+    assert!(!frame(7).has_menu_text());
+    assert!(!frames.join("8.png").exists());
+}
+
+fn assets(game: &std::path::Path) {
+    for (asset, color) in [
+        ("scenes/studio.png", BACKDROP),
+        ("characters/front.png", FRONT),
+        ("characters/rear.png", REAR),
+    ] {
+        write_png(&game.join("assets").join(asset), 16, 16, color);
+    }
+}
+
+const MACHINE: &str = r#"transform middle:
+    xalign 0.5
+    yalign 0.5
+label start:
+    scene studio
+    show front at middle zorder 4
+    show rear at middle zorder -2
+    pause
+    hide front
+    pause
+    hide rear
+    narrator "Text on screen"
+    window hide
+    pause
+    window show
+    pause
+    menu:
+        "Clear scene":
+            scene studio
+            pause
+        "Other":
+            return
+"#;
