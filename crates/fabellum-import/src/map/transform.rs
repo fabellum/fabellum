@@ -15,7 +15,9 @@ use crate::text::{is_definition_name, split_first_word};
 use super::Mapper;
 
 /// The transform properties Fabellum Script v0.1 supports (spec §4.3b).
-const SUPPORTED_PROPS: [&str; 5] = ["xalign", "yalign", "zoom", "rotate", "alpha"];
+const SUPPORTED_PROPS: [&str; 9] = [
+    "xalign", "yalign", "xpos", "xanchor", "ypos", "yanchor", "zoom", "rotate", "alpha",
+];
 
 /// Ren'Py's built-in placements (`game/common/placements.rpy`): the eight
 /// static positions, as (name, xalign, yalign) pairs. Fabellum's `xalign`
@@ -117,11 +119,37 @@ fn transform_name(tail: &str) -> String {
         .to_string()
 }
 
-/// True when `keyword` + `tail` is a supported property with a finite
-/// numeric value — the same acceptance test [`Mapper::transform_prop`]
-/// applies when emitting the property line.
+/// Splits a transform property line into `(name, value)` pairs.
+///
+/// Ren'Py packs several properties onto one line (`xpos 0.3 xanchor 0.5`),
+/// while Fabellum Script takes one per line, so the importer expands a line
+/// into its pairs. A line is a property list only when every word alternates
+/// name and value, every name is supported, and every value is a finite
+/// number; anything else — an ATL command (`linear 1.0 xalign 0.5`), an
+/// expression (`xpos 0.5 + 0.1`), or a malformed line — yields `None` and is
+/// skipped whole, so a partial or wrong value never leaks into the output.
+fn property_list(keyword: &str, tail: &str) -> Option<Vec<(String, f64)>> {
+    if !SUPPORTED_PROPS.contains(&keyword) {
+        return None;
+    }
+    let mut words = std::iter::once(keyword).chain(tail.split_whitespace());
+    let mut pairs = Vec::new();
+    while let Some(name) = words.next() {
+        // An odd word count leaves a name without a value: not a property list.
+        let value = words.next()?;
+        if !SUPPORTED_PROPS.contains(&name) {
+            return None;
+        }
+        let number = value.parse::<f64>().ok().filter(|n| n.is_finite())?;
+        pairs.push((name.to_string(), number));
+    }
+    Some(pairs)
+}
+
+/// True when `keyword` + `tail` contributes at least one property — the same
+/// acceptance test [`Mapper::transform_prop`] applies when emitting the line.
 fn is_supported_prop(keyword: &str, tail: &str) -> bool {
-    SUPPORTED_PROPS.contains(&keyword) && tail.trim().parse::<f64>().is_ok_and(f64::is_finite)
+    property_list(keyword, tail).is_some()
 }
 
 impl Mapper {
@@ -161,40 +189,44 @@ impl Mapper {
         self.transform_block = Some((line.indent, line.number, name, Vec::new()));
     }
 
-    /// One line inside a `transform` block: emits the five static Fabellum
-    /// properties with finite numeric values, warns about everything else.
-    /// Values are normalized through `f64`'s Display, so `2.0` becomes `2`
-    /// and `1e3` becomes `1000` — both lex fine in Fabellum Script.
+    /// One line inside a `transform` block: expands it into its static
+    /// Fabellum properties (a line may pack several, Ren'Py-style), warns
+    /// about anything that is not a clean property list. Values are
+    /// normalized through `f64`'s Display, so `2.0` becomes `2` and `1e3`
+    /// becomes `1000` — both lex fine in Fabellum Script.
     pub(super) fn transform_prop(&mut self, line: &Line, keyword: &str, tail: &str) {
-        if !SUPPORTED_PROPS.contains(&keyword) {
-            self.warn(
-                line,
-                &format!(
-                    "transform property `{keyword}` skipped; only xalign, yalign, \
-                     zoom, rotate and alpha are supported"
-                ),
-            );
-            return;
+        if let Some(pairs) = property_list(keyword, tail) {
+            for (name, number) in pairs {
+                self.push_transform_prop(&name, number);
+            }
+        } else {
+            let message = if SUPPORTED_PROPS.contains(&keyword) {
+                format!("transform property `{keyword}` skipped; expected a numeric value")
+            } else {
+                format!(
+                    "transform property `{keyword}` skipped; only {} are supported",
+                    SUPPORTED_PROPS.join(", ")
+                )
+            };
+            self.warn(line, &message);
         }
-        let Some(number) = tail.trim().parse::<f64>().ok().filter(|n| n.is_finite()) else {
-            self.warn(
-                line,
-                &format!("transform property `{keyword}` skipped; expected a numeric value"),
-            );
+    }
+
+    /// Records one property in the block being collected, replacing an
+    /// earlier property of the same name in place. A property set more than
+    /// once — most often by an `on show:` and an `on hide:` sub-block both
+    /// naming `alpha` — must not produce a duplicated field (Rust E0062);
+    /// Ren'Py lets the later property win, so the last value is the sprite's
+    /// resting state.
+    fn push_transform_prop(&mut self, keyword: &str, number: f64) {
+        let Some((_, _, _, props)) = self.transform_block.as_mut() else {
             return;
         };
-        if let Some((_, _, _, props)) = self.transform_block.as_mut() {
-            // A property set more than once — most often by an `on show:` and
-            // an `on hide:` sub-block both naming `alpha` — must not produce a
-            // duplicated field (Rust E0062). Ren'Py lets the later property
-            // win, so an existing property of the same keyword is replaced in
-            // place; the last value is the sprite's resting state.
-            let entry = format!("    {keyword} {number}");
-            let prefix = format!("    {keyword} ");
-            match props.iter().position(|prop| prop.starts_with(&prefix)) {
-                Some(index) => props[index] = entry,
-                None => props.push(entry),
-            }
+        let entry = format!("    {keyword} {number}");
+        let prefix = format!("    {keyword} ");
+        match props.iter().position(|prop| prop.starts_with(&prefix)) {
+            Some(index) => props[index] = entry,
+            None => props.push(entry),
         }
     }
 

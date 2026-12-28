@@ -1174,6 +1174,32 @@ mod tests {
     }
 
     #[test]
+    fn parses_position_transform_props() {
+        assert_eq!(
+            ast(
+                "transform twoleft:\n    xpos 0.3\n    xanchor 0.5\n    ypos 1.0\n    yanchor 1.0\n"
+            ),
+            vec![Statement::Transform {
+                name: "twoleft".to_owned(),
+                props: vec![
+                    ("xpos".to_owned(), 0.3),
+                    ("xanchor".to_owned(), 0.5),
+                    ("ypos".to_owned(), 1.0),
+                    ("yanchor".to_owned(), 1.0),
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn transform_rejects_duplicate_property() {
+        assert_eq!(
+            error("transform center:\n    xpos 0.3\n    xpos 0.7\n"),
+            "duplicate transform property `xpos`"
+        );
+    }
+
+    #[test]
     fn parses_style_block() {
         assert_eq!(
             ast("style dark:\n    size 28\n    color \"#ffffff\"\n"),

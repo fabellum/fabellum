@@ -41,6 +41,11 @@ pub(crate) struct Placement {
 /// free space (0.0 = left/top edge, 1.0 = right/bottom edge, Ren'Py
 /// semantics), `zoom` scales around the slot center, `rotate` is in
 /// degrees, and `alpha` is opacity.
+///
+/// `xpos`/`ypos` place the sprite's anchor point (Ren'Py `xpos`/`ypos`):
+/// the left/top edge lands at `pos * screen - anchor * sprite`, where the
+/// anchor (`xanchor`/`yanchor`, a fraction of the sprite) defaults to 0.5.
+/// An explicit `xpos`/`ypos` overrides the matching `xalign`/`yalign`.
 #[must_use]
 pub(crate) fn placement(
     row_x: f32,
@@ -56,16 +61,22 @@ pub(crate) fn placement(
     // screen edge even while zoomed. Without one, the sprite keeps its slot:
     // centered in the slot horizontally, on the sprite row vertically.
     let row_y = screen_height - TEXTBOX_HEIGHT - SPRITE_HEIGHT - 20.0;
-    let x = transform
-        .xalign
-        .map_or(row_x + (SPRITE_WIDTH - width) / 2.0, |f| {
-            f * (screen_width - width)
-        });
-    let y = transform
-        .yalign
-        .map_or(row_y + (SPRITE_HEIGHT - height) / 2.0, |f| {
-            f * (screen_height - height)
-        });
+    let x = match transform.xpos {
+        Some(xpos) => xpos * screen_width - transform.xanchor.unwrap_or(0.5) * width,
+        None => transform
+            .xalign
+            .map_or(row_x + (SPRITE_WIDTH - width) / 2.0, |f| {
+                f * (screen_width - width)
+            }),
+    };
+    let y = match transform.ypos {
+        Some(ypos) => ypos * screen_height - transform.yanchor.unwrap_or(0.5) * height,
+        None => transform
+            .yalign
+            .map_or(row_y + (SPRITE_HEIGHT - height) / 2.0, |f| {
+                f * (screen_height - height)
+            }),
+    };
     Placement {
         x,
         y,
@@ -189,6 +200,55 @@ mod tests {
         };
         let placed = placement(ROW_1, 800.0, 600.0, Some(&both));
         assert_eq!(placed.x + placed.width, 800.0);
+    }
+
+    #[test]
+    fn position_and_anchor_place_by_the_renpy_formula() {
+        // Ren'Py `xpos X xanchor A` puts the sprite's left edge at
+        // `X * width - A * sprite_width`. On the 800×600 stage with a
+        // 180×380 sprite: xpos 0.25 xanchor 0.5 → 200 − 90 = 110.
+        let positioned = Transform {
+            xpos: Some(0.25),
+            xanchor: Some(0.5),
+            ..Transform::default()
+        };
+        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&positioned)).x, 110.0);
+        // ypos 1.0 yanchor 1.0 → 600 − 380 = 220, the same as yalign 1.0
+        // (the tied case), so a bottom-aligned sprite stays flush.
+        let bottom = Transform {
+            ypos: Some(1.0),
+            yanchor: Some(1.0),
+            ..Transform::default()
+        };
+        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&bottom)).y, 220.0);
+        // The anchor defaults to 0.5 (center) when xpos is set but xanchor
+        // is not: xpos 0.75 → 600 − 90 = 510.
+        let centered = Transform {
+            xpos: Some(0.75),
+            ..Transform::default()
+        };
+        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&centered)).x, 510.0);
+    }
+
+    #[test]
+    fn xpos_overrides_xalign_and_uses_the_zoomed_footprint() {
+        // An explicit xpos wins over the xalign shortcut when both are set.
+        let both = Transform {
+            xalign: Some(1.0),
+            xpos: Some(0.25),
+            xanchor: Some(0.5),
+            ..Transform::default()
+        };
+        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&both)).x, 110.0);
+        // The anchor is a fraction of the zoomed footprint: xpos 0.5
+        // xanchor 0.5 zoom 2.0 → 400 − 180 = 220 (sprite 360 wide).
+        let zoomed = Transform {
+            xpos: Some(0.5),
+            xanchor: Some(0.5),
+            zoom: Some(2.0),
+            ..Transform::default()
+        };
+        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&zoomed)).x, 220.0);
     }
 
     #[test]

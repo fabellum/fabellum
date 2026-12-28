@@ -993,6 +993,35 @@ label start:
     }
 
     #[test]
+    fn a_multi_property_transform_line_is_expanded() {
+        // Ren'Py packs several properties onto one line; Fabellum Script
+        // takes one per line, so the importer expands the list.
+        let result = imported(
+            "transform twoleft:\n    xpos 0.3 xanchor 0.5 ypos 1.0 yanchor 1.0\n\
+             label start:\n    show mei at twoleft\n",
+        );
+        assert_eq!(
+            result.script,
+            "transform twoleft:\n    xpos 0.3\n    xanchor 0.5\n    ypos 1\n    yanchor 1\n\
+             label start:\n    show mei at twoleft\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn an_expression_transform_value_is_skipped() {
+        // An expression is not a clean property list, so the whole line is
+        // skipped — never partially emitted as a wrong value.
+        let result = imported("transform t:\n    xpos 0.5 + 0.1\n    zoom 2\n");
+        assert_eq!(result.script, "transform t:\n    zoom 2\n");
+        assert!(
+            result.warnings.iter().any(|w| w.message.contains("xpos")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
     fn unsupported_transform_properties_are_skipped() {
         let result = imported(
             "transform fancy:\n    pos (0.5, 1.0)\n    xalign 0.5\n\

@@ -213,13 +213,22 @@ transform center:
 
 Each line sets one property to a numeric value (optionally negative):
 
-| Property | Meaning                                   |
-| -------- | ----------------------------------------- |
-| `xalign` | horizontal anchor, 0.0 (left) to 1.0 (right) |
-| `yalign` | vertical anchor, 0.0 (top) to 1.0 (bottom)  |
-| `zoom`   | scale factor, 1.0 is the natural size       |
-| `rotate` | rotation in degrees, clockwise              |
-| `alpha`  | opacity, 1.0 fully opaque, 0.0 invisible    |
+| Property  | Meaning                                                         |
+| --------- | --------------------------------------------------------------- |
+| `xalign`  | horizontal anchor, 0.0 (left) to 1.0 (right)                     |
+| `yalign`  | vertical anchor, 0.0 (top) to 1.0 (bottom)                       |
+| `xpos`    | horizontal anchor point, fraction of screen width; overrides `xalign` |
+| `xanchor` | horizontal anchor of the sprite, fraction of its width (default 0.5) |
+| `ypos`    | vertical anchor point, fraction of screen height; overrides `yalign` |
+| `yanchor` | vertical anchor of the sprite, fraction of its height (default 0.5)  |
+| `zoom`    | scale factor, 1.0 is the natural size                            |
+| `rotate`  | rotation in degrees, clockwise                                   |
+| `alpha`   | opacity, 1.0 fully opaque, 0.0 invisible                         |
+
+`xpos`/`ypos` place the sprite's anchor point (Ren'Py `xpos`/`ypos`): the left/top edge
+lands at `pos * screen − anchor * sprite`, where the anchor (`xanchor`/`yanchor`, a
+fraction of the sprite) defaults to 0.5. An explicit `xpos`/`ypos` overrides the matching
+`xalign`/`yalign`; the tied case `xpos 0.5 xanchor 0.5` is exactly `xalign 0.5`.
 
 Unset properties keep the renderer's default. Animated properties (tweens, e.g.
 `linear 1.0 xalign 0.5`) are deferred — v0.1 values are static.
@@ -797,7 +806,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `define MAX = 3`      | `let MAX = 3`              | `Character(...)` definitions are skipped — character names are implicit |
 | `image bg x = "..."`  | `image x = "..."`          | `bg`/`cg` stripped; definitions hoisted to the top (§4.3a) |
 | `image splash-glitch2 = "..."` | `image splash_glitch2 = "..."` | hyphens are not identifier characters (§2.3); declarations and every reference map `-` to `_`, so lookup keys keep matching |
-| `transform x:` block  | `transform x:`             | static properties only (xalign, yalign, zoom, rotate, alpha); hoisted (§4.3b) |
+| `transform x:` block  | `transform x:`             | static properties only (xalign, yalign, xpos, xanchor, ypos, yanchor, zoom, rotate, alpha); a line packing several properties is expanded to one per line; hoisted (§4.3b) |
 | `style x:` block      | — (skipped)                | Ren'Py style classes don't map to Fabellum's positional `style` (§4.3c) |
 | `show mei at x`       | `show mei at x`            | user-defined transforms map; built-in placements hoist a static block; parameterized calls (`Move(1, 2)`) pass through as opaque strings (§4.3b, §6) |
 | `jump label`          | `jump label`               | identical                               |

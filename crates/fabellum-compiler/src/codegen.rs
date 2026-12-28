@@ -2173,6 +2173,22 @@ label end:
     }
 
     #[test]
+    fn emits_position_transform_props() {
+        let source = generate_source(
+            "transform twoleft:\n    xpos 0.3\n    xanchor 0.5\n    ypos 1.0\n    yanchor 1.0\n\
+             label start:\n    show mei at twoleft\n",
+        );
+        assert!(
+            source.contains(
+                "game.define_transform(Transform { name: \"twoleft\".to_string(), \
+                 xpos: Some(0.3), xanchor: Some(0.5), ypos: Some(1.0), yanchor: Some(1.0), \
+                 ..Transform::default() });"
+            ),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn emits_define_transform_calls_in_graphics_main() {
         let tokens =
             tokenize("transform center:\n    zoom 2\nlabel start:\n    show mei at center\n")

@@ -10,7 +10,9 @@ use crate::lexer::Token;
 use super::{ParseError, Parser};
 
 /// The transform properties accepted in v0.1 (spec §4.3b).
-const TRANSFORM_PROPS: &[&str] = &["xalign", "yalign", "zoom", "rotate", "alpha"];
+const TRANSFORM_PROPS: &[&str] = &[
+    "xalign", "yalign", "xpos", "xanchor", "ypos", "yanchor", "zoom", "rotate", "alpha",
+];
 
 impl Parser<'_> {
     /// Parses `label name(params):` followed by an indented block; the
@@ -73,12 +75,20 @@ impl Parser<'_> {
     ///
     /// # Errors
     ///
-    /// Returns [`ParseError`] on malformed transforms or properties.
+    /// Returns [`ParseError`] on malformed transforms, unknown or duplicate
+    /// properties, or non-numeric values.
     pub(super) fn parse_transform(&mut self) -> Result<Statement, ParseError> {
         self.bump();
         let name = self.expect_ident()?;
         self.expect(&Token::Colon, "`:`")?;
         let props = self.parse_indented_block(Self::parse_transform_prop)?;
+        for (index, (prop, _)) in props.iter().enumerate() {
+            if props[..index].iter().any(|(earlier, _)| earlier == prop) {
+                return Err(Self::error(format!(
+                    "duplicate transform property `{prop}`"
+                )));
+            }
+        }
         Ok(Statement::Transform { name, props })
     }
 

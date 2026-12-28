@@ -22,6 +22,22 @@ pub struct Transform {
     pub xalign: Option<f32>,
     /// Vertical anchor of the sprite, from 0.0 (top) to 1.0 (bottom).
     pub yalign: Option<f32>,
+    /// Horizontal position of the sprite's anchor point, as a fraction of
+    /// the screen width (Ren'Py `xpos`). When set it overrides `xalign`:
+    /// the sprite's left edge lands at `xpos * screen_width - xanchor *
+    /// sprite_width`.
+    pub xpos: Option<f32>,
+    /// Horizontal anchor point of the sprite, as a fraction of the sprite
+    /// width (Ren'Py `xanchor`) — the point placed at `xpos`. Defaults to
+    /// 0.5 (center) when `xpos` is set but this is not.
+    pub xanchor: Option<f32>,
+    /// Vertical position of the sprite's anchor point, as a fraction of the
+    /// screen height (Ren'Py `ypos`). When set it overrides `yalign`.
+    pub ypos: Option<f32>,
+    /// Vertical anchor point of the sprite, as a fraction of the sprite
+    /// height (Ren'Py `yanchor`) — the point placed at `ypos`. Defaults to
+    /// 0.5 (center) when `ypos` is set but this is not.
+    pub yanchor: Option<f32>,
     /// Scale factor: 1.0 is the sprite's natural size.
     pub zoom: Option<f32>,
     /// Rotation in degrees, clockwise.
