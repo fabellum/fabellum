@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Static display-list simulation behind `behind`/`before` placements.
+//! Static display-list simulation behind `behind`/`before` placements and
+//! `onlayer` layer bands.
 //!
 //! Ren'Py stacks sprites in a display list and places a newly shown sprite
-//! relative to one already on screen (`show X behind Y`). Fabellum Script
-//! carries only an absolute `zorder` per sprite, so the importer simulates
-//! the display list while mapping: every mapped `show` takes the depth it
-//! would carry on screen, emitted as a `zorder` clause. The runtime paints
-//! by a stable sort on depth with show-order tiebreak, so the simulated
-//! depths reproduce the intended stacking without runtime changes.
+//! relative to one already on screen (`show X behind Y`), on a layer
+//! (`show X onlayer screens`). Fabellum Script carries only an absolute
+//! `zorder` per sprite, so the importer simulates the display list while
+//! mapping: every mapped `show` takes the depth it would carry on screen,
+//! emitted as a `zorder` clause. The runtime paints by a stable sort on
+//! depth with show-order tiebreak, so the simulated depths reproduce the
+//! intended stacking without runtime changes.
 
 use crate::scan::Line;
 use crate::text::normalize_display_name;
@@ -22,6 +24,25 @@ use super::Mapper;
 /// collides with either.
 const BASE: i64 = 0;
 const GAP: i64 = 8;
+
+/// Ren'Py layers and the depth bands they map to: `master` stays on the
+/// base stack, `screens` and `transient` rise one band each, and an unknown
+/// layer name (a game's custom layer) rises above all known ones. The bands
+/// dominate any plausible stack depth — a file would need over 125000 plain
+/// shows to reach the first band — so layer membership always beats stack
+/// order.
+const BAND: i64 = 1_000_000;
+const KNOWN_LAYERS: [(&str, i64); 3] = [("master", 0), ("screens", BAND), ("transient", 2 * BAND)];
+/// The band an unknown layer name maps to: above every known layer.
+const UNKNOWN_BAND: i64 = 3 * BAND;
+
+/// The depth band a layer name rises above the base stack.
+fn layer_band(name: &str) -> i64 {
+    KNOWN_LAYERS
+        .iter()
+        .find(|(layer, _)| *layer == name)
+        .map_or(UNKNOWN_BAND, |(_, band)| *band)
+}
 
 /// The sprites mapped so far, bottom to top by depth, each with the depth
 /// its `show` carries. Ties keep mapping order — the runtime's stable sort
@@ -154,22 +175,51 @@ impl Mapper {
         }
     }
 
+    /// Extracts the `onlayer` clause into its layer name. A clause whose
+    /// target is not a plain name is dropped with a warning; an unknown
+    /// layer name warns once per name and maps above every known layer.
+    pub(super) fn take_layer(&mut self, line: &Line, words: &mut Vec<&str>) -> Option<String> {
+        let index = words.iter().position(|word| *word == "onlayer")?;
+        if let Some(name) = words
+            .get(index + 1)
+            .and_then(|word| normalize_display_name(word))
+        {
+            let known = KNOWN_LAYERS.iter().any(|(layer, _)| *layer == name);
+            if !known && !self.warned_layers.contains(&name) {
+                self.warned_layers.push(name.clone());
+                self.warn(
+                    line,
+                    &format!("`{name}` is an unknown layer; mapped above the known layers"),
+                );
+            }
+            words.drain(index..index + 2);
+            Some(name)
+        } else {
+            let taken = usize::from(words.get(index + 1).is_some());
+            words.drain(index..index + 1 + taken);
+            self.warn(line, "`onlayer` dropped; expected a layer name");
+            None
+        }
+    }
+
     /// The `zorder` clause a mapped `show` carries: the depth the sprite
-    /// takes on the simulated display list. Zero is the runtime default
-    /// and is omitted; a depth outside the signed 32-bit range clamps
-    /// with a warning.
+    /// takes on the simulated display list, raised by its layer's band.
+    /// Zero is the runtime default and is omitted; a depth outside the
+    /// signed 32-bit range clamps with a warning.
     pub(super) fn depth_suffix(
         &mut self,
         line: &Line,
         character: &str,
         explicit: Option<i32>,
         relative: Option<(String, bool)>,
+        layer: Option<String>,
     ) -> String {
         let depth = match (explicit, relative) {
             (Some(value), _) => self.depth.show_with(character, i64::from(value)),
             (None, Some((target, behind))) => self.depth.place(character, &target, behind),
             (None, None) => self.depth.show(character),
         };
+        let depth = depth + layer.map_or(0, |name| layer_band(&name));
         let Ok(depth) = i32::try_from(depth) else {
             self.warn(line, "`zorder` clamped to the signed 32-bit range");
             return if depth > 0 {

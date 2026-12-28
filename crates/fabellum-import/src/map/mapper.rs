@@ -118,6 +118,9 @@ pub(super) struct Mapper {
     /// Simulated display list behind `behind`/`before` placements: the
     /// depth each mapped `show` carries on screen (see `depth`).
     pub(super) depth: super::depth::Depth,
+    /// Unknown `onlayer` names already warned about, so a layer a game
+    /// uses on many lines warns once per name.
+    pub(super) warned_layers: Vec<String>,
 }
 
 /// One open `menu:` header (AUD-07). `indent` is the level at or below which

@@ -190,7 +190,8 @@ impl Mapper {
         }
         let explicit = self.take_zorder(line, &mut rest);
         let relative = self.take_relative(line, &mut rest);
-        let depth = self.depth_suffix(line, &character, explicit, relative);
+        let layer = self.take_layer(line, &mut rest);
+        let depth = self.depth_suffix(line, &character, explicit, relative, layer);
         // `at` introduces the placement; everything before it is the sprite
         // expression and extra details, everything after it is the placement.
         let at = rest.iter().position(|word| *word == "at");
@@ -327,6 +328,9 @@ impl Mapper {
                 extras.splice(index..=index, []);
             }
         }
+        // `hide` carries no depth, but the clause still names the layer the
+        // sprite left; consuming it keeps it out of the dropped extras.
+        self.take_layer(line, &mut extras);
         if !extras.is_empty() {
             self.warn(line, "extra `hide` details dropped");
         }
