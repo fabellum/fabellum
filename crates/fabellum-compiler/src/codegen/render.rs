@@ -49,10 +49,14 @@ pub(super) fn generate(out: &mut String, stmt: &Statement, pad: &str) -> Result<
                 ),
             );
         }
-        Statement::Music { track } => {
+        Statement::Music { track, fadeout } => {
+            let fade = match fadeout {
+                Some(seconds) => format!("Some({}f32)", rust_float(*seconds)),
+                None => "None".to_string(),
+            };
             let call = match track {
-                Some(track) => format!("game.play_music({}).await;", rust_string(track)),
-                None => "game.stop_music().await;".to_string(),
+                Some(track) => format!("game.play_music({}, {}).await;", rust_string(track), fade),
+                None => format!("game.stop_music({fade}).await;"),
             };
             line(out, &format!("{pad}{call}"));
         }

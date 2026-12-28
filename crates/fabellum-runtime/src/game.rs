@@ -313,22 +313,24 @@ impl<R: Renderer> Game<R> {
     }
 
     /// Starts looping background music at `track`. A rewind replay leaves the
-    /// soundtrack alone (v0.1 does not roll back music).
-    pub async fn play_music(&mut self, track: &str) {
+    /// soundtrack alone (v0.1 does not roll back music). A `Some(seconds)`
+    /// fadeout crossfades the outgoing track out over that many seconds.
+    pub async fn play_music(&mut self, track: &str, fadeout: Option<f32>) {
         if self.replaying() {
             return;
         }
         self.music = Some(track.to_string());
-        self.renderer.play_music(track).await;
+        self.renderer.play_music(track, fadeout).await;
     }
 
-    /// Stops the background music.
-    pub async fn stop_music(&mut self) {
+    /// Stops the background music, optionally fading it out over `fadeout`
+    /// seconds.
+    pub async fn stop_music(&mut self, fadeout: Option<f32>) {
         if self.replaying() {
             return;
         }
         self.music = None;
-        self.renderer.stop_music().await;
+        self.renderer.stop_music(fadeout).await;
     }
 
     /// Plays a one-shot sound effect at `path`.
@@ -473,7 +475,7 @@ mod tests {
         PreloadScene(String, Option<String>, Option<String>),
         PreloadCharacter(String, Option<String>, Option<String>),
         Choose(Option<String>, Vec<String>),
-        Music(Option<String>),
+        Music(Option<String>, Option<f32>),
         Sound(String),
         Voice(String),
         Style(Style),
@@ -604,13 +606,13 @@ mod tests {
                 self.picks.pop_front().unwrap_or(0)
             })
         }
-        async fn play_music(&mut self, track: &str) {
+        async fn play_music(&mut self, track: &str, fadeout: Option<f32>) {
             self.events
                 .borrow_mut()
-                .push(Event::Music(Some(track.to_string())));
+                .push(Event::Music(Some(track.to_string()), fadeout));
         }
-        async fn stop_music(&mut self) {
-            self.events.borrow_mut().push(Event::Music(None));
+        async fn stop_music(&mut self, fadeout: Option<f32>) {
+            self.events.borrow_mut().push(Event::Music(None, fadeout));
         }
         async fn play_sound(&mut self, path: &str) {
             self.events
@@ -1005,18 +1007,18 @@ mod tests {
     fn audio_commands_render_events() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.play_music("theme.ogg").await;
+            game.play_music("theme.ogg", None).await;
             game.play_sound("click.ogg").await;
             game.play_voice("hello.ogg").await;
-            game.stop_music().await;
+            game.stop_music(None).await;
         });
         assert_eq!(
             *events.borrow(),
             vec![
-                Event::Music(Some("theme.ogg".to_string())),
+                Event::Music(Some("theme.ogg".to_string()), None),
                 Event::Sound("click.ogg".to_string()),
                 Event::Voice("hello.ogg".to_string()),
-                Event::Music(None),
+                Event::Music(None, None),
             ]
         );
     }
@@ -1025,10 +1027,29 @@ mod tests {
     fn music_state_tracks_what_plays() {
         let (mut game, _events) = record(&[]);
         assert_eq!(game.music(), None);
-        block_on(game.play_music("theme.ogg"));
+        block_on(game.play_music("theme.ogg", None));
         assert_eq!(game.music(), Some("theme.ogg"));
-        block_on(game.stop_music());
+        block_on(game.stop_music(None));
         assert_eq!(game.music(), None);
+    }
+
+    #[test]
+    fn music_fadeout_reaches_the_renderer() {
+        let (mut game, events) = record(&[]);
+        block_on(async {
+            game.play_music("theme.ogg", Some(1.5)).await;
+            game.stop_music(Some(2.0)).await;
+        });
+        assert!(
+            events
+                .borrow()
+                .contains(&Event::Music(Some("theme.ogg".to_string()), Some(1.5))),
+            "the play fadeout duration reaches the renderer"
+        );
+        assert!(
+            events.borrow().contains(&Event::Music(None, Some(2.0))),
+            "the stop fadeout duration reaches the renderer"
+        );
     }
 
     #[test]
@@ -1039,7 +1060,7 @@ mod tests {
         assert!(
             events
                 .borrow()
-                .contains(&Event::Music(Some("theme.ogg".to_string()))),
+                .contains(&Event::Music(Some("theme.ogg".to_string()), None)),
             "the restored track reaches the renderer"
         );
     }
@@ -1047,7 +1068,7 @@ mod tests {
     #[test]
     fn restore_music_skips_a_track_that_already_plays() {
         let (mut game, events) = record(&[]);
-        block_on(game.play_music("theme.ogg"));
+        block_on(game.play_music("theme.ogg", None));
         let before = events.borrow().len();
         block_on(game.restore_music(Some("theme.ogg".to_string())));
         assert_eq!(events.borrow().len(), before, "no restart, no crackle");
@@ -1056,11 +1077,11 @@ mod tests {
     #[test]
     fn restore_music_stops_when_the_save_was_silent() {
         let (mut game, events) = record(&[]);
-        block_on(game.play_music("theme.ogg"));
+        block_on(game.play_music("theme.ogg", None));
         block_on(game.restore_music(None));
         assert_eq!(game.music(), None);
         assert!(
-            events.borrow().contains(&Event::Music(None)),
+            events.borrow().contains(&Event::Music(None, None)),
             "silence reaches the renderer"
         );
     }
@@ -1118,7 +1139,7 @@ mod tests {
         block_on(async {
             game.scene("street").at("night").play().await;
             game.show("mei", Some("happy"), None, None, None).await;
-            game.play_music("theme.ogg").await;
+            game.play_music("theme.ogg", None).await;
         });
         let snapshot = game.snapshot();
         assert_eq!(snapshot.music.as_deref(), Some("theme.ogg"));
@@ -1590,11 +1611,11 @@ mod tests {
     #[test]
     fn replay_leaves_the_soundtrack_alone() {
         let (mut game, events) = record(&[]);
-        block_on(game.play_music("theme.ogg"));
+        block_on(game.play_music("theme.ogg", None));
         block_on(game.narrator("One."));
         game.rollback_to(0);
         events.borrow_mut().clear();
-        block_on(game.play_music("theme.ogg"));
+        block_on(game.play_music("theme.ogg", None));
         block_on(game.narrator("One."));
         assert_eq!(*events.borrow(), vec![Event::Narrate("One.".to_string())]);
         assert_eq!(game.music(), Some("theme.ogg"));

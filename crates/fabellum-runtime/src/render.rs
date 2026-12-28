@@ -206,12 +206,14 @@ pub trait Renderer {
         None
     }
     /// Starts looping background music at `track`; renderers without audio
-    /// ignore it (default no-op).
-    fn play_music(&mut self, _track: &str) -> impl Future<Output = ()> {
+    /// ignore it (default no-op). A `Some(seconds)` fadeout crossfades the
+    /// outgoing track out over that many seconds.
+    fn play_music(&mut self, _track: &str, _fadeout: Option<f32>) -> impl Future<Output = ()> {
         std::future::ready(())
     }
-    /// Stops the background music (default no-op).
-    fn stop_music(&mut self) -> impl Future<Output = ()> {
+    /// Stops the background music, optionally fading it out over `fadeout`
+    /// seconds (default no-op).
+    fn stop_music(&mut self, _fadeout: Option<f32>) -> impl Future<Output = ()> {
         std::future::ready(())
     }
     /// Plays a one-shot sound effect at `path`; renderers without audio

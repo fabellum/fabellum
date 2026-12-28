@@ -774,7 +774,7 @@ fn main() {
             "label start:\n    music \"theme.ogg\"\n    sound \"click.ogg\"\n    voice \"hello.ogg\"\n    music stop\n",
         );
         assert!(
-            source.contains("game.play_music(\"theme.ogg\").await;"),
+            source.contains("game.play_music(\"theme.ogg\", None).await;"),
             "{source}"
         );
         assert!(
@@ -785,7 +785,22 @@ fn main() {
             source.contains("game.play_voice(\"hello.ogg\").await;"),
             "{source}"
         );
-        assert!(source.contains("game.stop_music().await;"), "{source}");
+        assert!(source.contains("game.stop_music(None).await;"), "{source}");
+    }
+
+    #[test]
+    fn generates_music_fadeout_commands() {
+        let source = generate_source(
+            "label start:\n    music \"theme.ogg\" fadeout 2.5\n    music stop fadeout 1.0\n",
+        );
+        assert!(
+            source.contains("game.play_music(\"theme.ogg\", Some(2.5f32)).await;"),
+            "{source}"
+        );
+        assert!(
+            source.contains("game.stop_music(Some(1.0f32)).await;"),
+            "{source}"
+        );
     }
 
     #[test]

@@ -1363,13 +1363,73 @@ mod tests {
                 body: vec![
                     Statement::Music {
                         track: Some("theme.ogg".to_owned()),
+                        fadeout: None,
                     },
                     Statement::Sound {
                         path: "click.ogg".to_owned(),
                     },
-                    Statement::Music { track: None },
+                    Statement::Music {
+                        track: None,
+                        fadeout: None,
+                    },
                 ],
             }]
+        );
+    }
+
+    #[test]
+    fn parses_music_stop_with_fadeout() {
+        let stmts = ast("label start:\n    music stop fadeout 2.5\n");
+        assert_eq!(
+            stmts,
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Music {
+                    track: None,
+                    fadeout: Some(2.5),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_music_with_fadeout() {
+        let stmts = ast("label start:\n    music \"theme.ogg\" fadeout 1.0\n");
+        assert_eq!(
+            stmts,
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Music {
+                    track: Some("theme.ogg".to_owned()),
+                    fadeout: Some(1.0),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn music_fadeout_accepts_an_integer_duration() {
+        let stmts = ast("label start:\n    music stop fadeout 2\n");
+        assert_eq!(
+            stmts,
+            vec![Statement::Label {
+                params: vec![],
+                name: "start".to_owned(),
+                body: vec![Statement::Music {
+                    track: None,
+                    fadeout: Some(2.0),
+                }],
+            }]
+        );
+    }
+
+    #[test]
+    fn music_fadeout_requires_a_duration() {
+        assert_eq!(
+            error("label start:\n    music stop fadeout\n"),
+            "expected a fadeout duration after `fadeout`"
         );
     }
 

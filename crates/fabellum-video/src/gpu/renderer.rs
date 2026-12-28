@@ -127,12 +127,33 @@ impl Renderer for Gpu {
         self.main_menu = on;
     }
 
-    async fn play_music(&mut self, track: &str) {
+    async fn play_music(&mut self, track: &str, fadeout: Option<f32>) {
+        // Replaying the current track changes nothing, fade or not.
+        if self.music.is_playing(track) {
+            return;
+        }
+        // A positive fadeout crossfades: detach the outgoing track so it
+        // keeps playing while the new one starts, then ramp it down.
+        let outgoing = match fadeout {
+            Some(seconds) if seconds > 0.0 => self.music.detach_current(),
+            _ => None,
+        };
         self.music.play(&mut self.sounds, track).await;
+        if let Some(sound) = outgoing {
+            let seconds = fadeout.unwrap_or_default();
+            self.fade_out(sound, seconds).await;
+        }
     }
 
-    async fn stop_music(&mut self) {
-        self.music.stop();
+    async fn stop_music(&mut self, fadeout: Option<f32>) {
+        match fadeout {
+            Some(seconds) if seconds > 0.0 => {
+                if let Some(sound) = self.music.detach_current() {
+                    self.fade_out(sound, seconds).await;
+                }
+            }
+            _ => self.music.stop(),
+        }
     }
 
     async fn play_sound(&mut self, path: &str) {
