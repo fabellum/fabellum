@@ -196,5 +196,6 @@ pub(super) fn write<S: Durable>(
     if let Some(image) = old {
         let _ = fs::remove_file(image);
     }
+    eprintln!("fabellum: saved {slot}");
     Ok(())
 }

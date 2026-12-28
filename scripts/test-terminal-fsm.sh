@@ -17,5 +17,4 @@ FBL_E2E_FSM=1 cargo test -p fabellum-cli --test cli_e2e -- --test-threads=2 \
     --skip a_load_counts_the_resume_point_from_the_called_label_top \
     --skip demo_example_showcases_menu_gallery_and_saves \
     --skip demo_load_resumes_at_the_saved_line \
-    --skip imported_sprite_depth_survives_a_costume_change_and_save \
-    --skip scenarios::two_saved_choices_replay_in_order_without_reprompting
+    --skip imported_sprite_depth_survives_a_costume_change_and_save

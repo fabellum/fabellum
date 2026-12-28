@@ -72,6 +72,7 @@ pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Resul
                 display.restore::<S, R>(&mut game, &view).await;
                 view = display;
                 session.restore(&saved);
+                eprintln!("fabellum: loaded {slot}");
                 action = match session.pending() {
                     Some(Action::Save(_) | Action::Overlay) => {
                         session.step(session.ticket(), Event::Completed)?

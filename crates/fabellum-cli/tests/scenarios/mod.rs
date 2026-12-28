@@ -148,7 +148,7 @@ fn project_import_skips_translations_and_preserves_output_on_failure() {
 }
 
 #[test]
-fn two_saved_choices_replay_in_order_without_reprompting() {
+fn two_saved_choices_resume_without_reprompting() {
     let story = Story::build(
         "two-picks",
         r#"label start:
@@ -171,11 +171,20 @@ label chapter:
     narrator "The end"
 "#,
     );
-    let first = stdout_text(&story.play("2\n1\n"));
-    assert!(first.contains("Just here"), "{first}");
+    let run = story.play("2\n1\n");
+    assert!(stderr_text(&run).contains("saved mid"));
+    let first = stdout_text(&run);
+    assert!(first.ends_with("Just here\nThe end\n"), "{first}");
     let resumed = story.play("");
     assert!(stderr_text(&resumed).contains("loaded mid"));
-    assert_eq!(stdout_text(&resumed), "Just here\nThe end\n");
+    // A native command save resumes after the write. Legacy replay also
+    // renders the preceding line. Neither backend may ask for either choice.
+    let expected = if std::env::var_os("FBL_E2E_FSM").is_some() {
+        "The end\n"
+    } else {
+        "Just here\nThe end\n"
+    };
+    assert_eq!(stdout_text(&resumed), expected);
 }
 
 #[test]
