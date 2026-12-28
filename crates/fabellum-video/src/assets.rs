@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
+use std::time::SystemTime;
 
 /// Candidate file paths for a scene backdrop, most specific first: the
 /// variant file when the scene has one, then the plain scene file.
@@ -56,11 +57,46 @@ fn spawn_load(path: &str) -> LoadFuture {
     Box::pin(async move { load_texture(&owned).await })
 }
 
+/// The file modification time a cached texture was loaded from: an entry
+/// whose file changed on disk is stale and must be reloaded. The case that
+/// matters is a save slot overwritten in place — the overlay's thumbnails
+/// are rewritten under the same path.
+#[derive(Clone, Copy)]
+struct Stamp(SystemTime);
+
+impl Stamp {
+    /// Stamps `path` with its current modification time; `None` when the
+    /// file cannot be stat'ed.
+    fn of(path: &str) -> Option<Stamp> {
+        std::fs::metadata(path)
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .map(Stamp)
+    }
+
+    /// Whether `path` exists and its modification time differs from this
+    /// stamp. A file that cannot be stat'ed — deleted or inaccessible —
+    /// reads unchanged: the frozen entry keeps serving its last texture
+    /// instead of re-queueing a load of a missing file every frame.
+    fn changed_since(self, path: &str) -> bool {
+        match Self::of(path) {
+            Some(now) => now.0 != self.0,
+            None => false,
+        }
+    }
+}
+
+/// A cached texture and the file state it was loaded from.
+struct Entry {
+    texture: Texture2D,
+    stamp: Stamp,
+}
+
 /// GPU textures loaded from `assets/`, keyed by path, so repeated scenes and
 /// characters never reload the same file. When `verbose` (smoke mode), every
 /// successful load is announced on stderr so tests can assert it happened.
 pub(crate) struct TextureBook {
-    book: HashMap<String, Texture2D>,
+    book: HashMap<String, Entry>,
     pending: Vec<Pending>,
     verbose: bool,
 }
@@ -77,16 +113,25 @@ impl TextureBook {
     }
 
     /// Starts a background load of the first existing candidate, without
-    /// waiting for it. Skipped when the first candidate is already cached or
-    /// already pending. Completed loads are cached by [`Self::poll_pending`].
+    /// waiting for it. Skipped when the first candidate is cached and
+    /// unchanged, or already pending; a cached candidate whose file changed
+    /// is evicted so the fresh load replaces it. Completed loads are cached
+    /// by [`Self::poll_pending`].
     pub(crate) fn preload(&mut self, candidates: &[String]) {
         let Some(first) = candidates.first() else {
             return;
         };
-        if self.book.contains_key(first)
-            || self.pending.iter().any(|p| &p.candidates[p.index] == first)
-        {
+        if self.pending.iter().any(|p| &p.candidates[p.index] == first) {
             return;
+        }
+        if let Some(entry) = self.book.get(first) {
+            if !entry.stamp.changed_since(first) {
+                return;
+            }
+            // The file changed under the cached texture (an overwritten save
+            // thumbnail): evict it so the cell goes blank for a few frames
+            // and then reloads — an honest gap beats a stale picture.
+            self.book.remove(first);
         }
         self.pending.push(Pending {
             candidates: candidates.to_vec(),
@@ -114,7 +159,11 @@ impl TextureBook {
                     if self.verbose {
                         eprintln!("fabellum: preloaded {path}");
                     }
-                    self.book.insert(path, texture);
+                    // A file that vanished before the load finished gets the
+                    // epoch sentinel: changed_since reads missing files as
+                    // unchanged, so the frozen entry is harmless.
+                    let stamp = Stamp::of(&path).unwrap_or(Stamp(SystemTime::UNIX_EPOCH));
+                    self.book.insert(path, Entry { texture, stamp });
                 }
                 Poll::Ready(Err(_)) => {
                     self.pending[index].index += 1;
@@ -138,24 +187,36 @@ impl TextureBook {
     }
 
     /// The cached texture for `path`, once its background load finished;
-    /// `None` while it is still loading or the file is missing.
+    /// `None` while it is still loading or the file is missing. Staleness is
+    /// handled by [`Self::preload`], which evicts changed files every frame
+    /// before any draw consults this.
     #[must_use]
     pub(crate) fn cached(&self, path: &str) -> Option<Texture2D> {
-        self.book.get(path).cloned()
+        self.book.get(path).map(|entry| entry.texture.clone())
     }
 
     /// Loads the first candidate that exists and caches it. Returns `None`
     /// when every candidate is missing, warning about each one on stderr.
+    /// A cached candidate whose file changed on disk is reloaded.
     pub(crate) async fn load(&mut self, candidates: &[String]) -> Option<Texture2D> {
         for path in candidates {
-            if let Some(texture) = self.book.get(path) {
-                return Some(texture.clone());
+            if let Some(entry) = self.book.get(path)
+                && !entry.stamp.changed_since(path)
+            {
+                return Some(entry.texture.clone());
             }
             if let Ok(texture) = load_texture(path).await {
                 if self.verbose {
                     eprintln!("fabellum: loaded {path}");
                 }
-                self.book.insert(path.clone(), texture.clone());
+                let stamp = Stamp::of(path).unwrap_or(Stamp(SystemTime::UNIX_EPOCH));
+                self.book.insert(
+                    path.clone(),
+                    Entry {
+                        texture: texture.clone(),
+                        stamp,
+                    },
+                );
                 return Some(texture);
             }
         }
@@ -168,7 +229,49 @@ impl TextureBook {
 
 #[cfg(test)]
 mod tests {
-    use super::{character_candidates, scene_candidates};
+    use std::fs;
+
+    use super::{Stamp, character_candidates, scene_candidates};
+
+    /// A unique temp file per test, removed up front so a leftover from a
+    /// failed run cannot mask the behaviour under test.
+    fn temp_file(name: &str) -> String {
+        let path = std::env::temp_dir().join(name);
+        let _ = fs::remove_file(&path);
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_stamp_reads_an_untouched_file_as_unchanged() {
+        let path = temp_file("fbl-stamp-untouched.png");
+        fs::write(&path, b"first").expect("write temp file");
+        let stamp = Stamp::of(&path).expect("file exists");
+        assert!(!stamp.changed_since(&path));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_stamp_reads_a_different_modification_time_as_changed() {
+        // The stamp predates every real file mtime, so any existing file
+        // reads as changed — the comparison the cache relies on when an
+        // overwritten save thumbnail must be reloaded.
+        let path = temp_file("fbl-stamp-changed.png");
+        fs::write(&path, b"first").expect("write temp file");
+        let stamp = Stamp(std::time::SystemTime::UNIX_EPOCH);
+        assert!(stamp.changed_since(&path));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_frozen_stamp_reads_a_removed_file_as_unchanged() {
+        // A file that vanished keeps serving its last texture instead of
+        // re-queueing a load of a missing file every frame.
+        let path = temp_file("fbl-stamp-removed.png");
+        fs::write(&path, b"first").expect("write temp file");
+        let stamp = Stamp::of(&path).expect("file exists");
+        fs::remove_file(&path).expect("remove temp file");
+        assert!(!stamp.changed_since(&path));
+    }
 
     #[test]
     fn a_scene_with_a_variant_prefers_the_variant_file() {

@@ -28,6 +28,7 @@ mod naming;
 pub use listing::{SlotMeta, has, slots};
 
 use std::fs;
+use std::io::ErrorKind;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{game::Game, render::Renderer};
@@ -226,7 +227,12 @@ pub struct SaveState {
 /// stores them with `label`, the display `checkpoint`, the journal position
 /// `journal_base`, the [`Resume`] point the load replays to, and a `saved_at`
 /// timestamp. `thumbnail` (PNG bytes) lands beside the slot as
-/// `saves/<slot>.png` for the overlay's pictures.
+/// `saves/<slot>.png` for the overlay's pictures; a save without one removes
+/// a stale picture left by a previous save in the same slot.
+///
+/// The JSON is staged in `saves/<slot>.json.tmp` and renamed over the slot,
+/// so a reader never sees a half-written save and an interrupted write
+/// leaves the previous save intact.
 ///
 /// Failures (unwritable slot, full disk) warn on stderr and leave the story
 /// running; a thumbnail that will not write never sinks the save itself.
@@ -280,16 +286,38 @@ pub fn write(
             return;
         }
     };
-    if let Err(error) = fs::write(&path, text) {
+    // Stage the JSON in a temp file and rename it over the slot: a reader
+    // never sees a half-written save, and a write interrupted mid-way
+    // leaves the previous save intact. Reads ignore `.tmp` files, so the
+    // stage is harmless litter; a failed rename cleans it up.
+    let mut temp = path.as_os_str().to_os_string();
+    temp.push(".tmp");
+    if let Err(error) = fs::write(&temp, &text) {
         eprintln!("fabellum: cannot save {slot}: {error}");
-    } else {
-        if let Some(bytes) = thumbnail
-            && let Err(error) = fs::write(thumbnail_path(slot), bytes)
-        {
-            eprintln!("fabellum: cannot save thumbnail for {slot}: {error}");
-        }
-        eprintln!("fabellum: saved {slot}");
+        return;
     }
+    if let Err(error) = fs::rename(&temp, &path) {
+        eprintln!("fabellum: cannot save {slot}: {error}");
+        let _ = fs::remove_file(&temp);
+        return;
+    }
+    match thumbnail {
+        Some(bytes) => {
+            if let Err(error) = fs::write(thumbnail_path(slot), bytes) {
+                eprintln!("fabellum: cannot save thumbnail for {slot}: {error}");
+            }
+        }
+        // An overwrite without a thumbnail must not keep the previous
+        // picture: the overlay would list the stale frame as current.
+        None => {
+            if let Err(error) = fs::remove_file(thumbnail_path(slot))
+                && error.kind() != ErrorKind::NotFound
+            {
+                eprintln!("fabellum: cannot clear thumbnail for {slot}: {error}");
+            }
+        }
+    }
+    eprintln!("fabellum: saved {slot}");
 }
 
 /// Reads checkpoint `slot` and returns its state without touching the story:
@@ -717,6 +745,92 @@ mod tests {
         );
         assert!(!Path::new("saves/unit-nothumb.png").exists());
         cleanup("unit-nothumb");
+    }
+
+    /// A slot overwritten without a thumbnail must not keep the previous
+    /// picture: the overlay would list the stale frame as the current one.
+    #[test]
+    fn overwriting_a_slot_without_a_thumbnail_removes_the_stale_picture() {
+        write(
+            "start",
+            "unit-stale",
+            &Checkpoint::default(),
+            0,
+            None,
+            |_| {},
+            Some(vec![7u8; 16]),
+        );
+        assert!(Path::new("saves/unit-stale.png").exists());
+        write(
+            "mid",
+            "unit-stale",
+            &Checkpoint::default(),
+            0,
+            None,
+            |_| {},
+            None,
+        );
+        assert!(
+            !Path::new("saves/unit-stale.png").exists(),
+            "stale thumbnail survived the overwrite"
+        );
+        let state = read("unit-stale").expect("slot still loads");
+        assert_eq!(state.label, "mid");
+        cleanup("unit-stale");
+    }
+
+    /// The JSON write is staged in a temp file and renamed over the slot, so
+    /// a reader never sees a half-written save; the stage must not litter.
+    #[test]
+    fn a_successful_write_leaves_no_temp_file_beside_the_slot() {
+        write(
+            "start",
+            "unit-atomic",
+            &Checkpoint::default(),
+            0,
+            None,
+            |_| {},
+            None,
+        );
+        let strays: Vec<String> = fs::read_dir("saves")
+            .expect("saves dir")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| {
+                name.starts_with("unit-atomic")
+                    && Path::new(name)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+            })
+            .collect();
+        assert!(strays.is_empty(), "temp files left behind: {strays:?}");
+        cleanup("unit-atomic");
+    }
+
+    /// A stray truncated temp file beside a slot — the trace of a write
+    /// interrupted mid-way — must not disturb reads or listings: only the
+    /// `.json` file is a save, and the previous save stays intact.
+    #[test]
+    fn a_stray_temp_file_beside_a_slot_does_not_disturb_reads() {
+        write(
+            "start",
+            "unit-stray",
+            &Checkpoint::default(),
+            0,
+            None,
+            |_| {},
+            Some(vec![7u8; 16]),
+        );
+        fs::write("saves/unit-stray.json.tmp", "{\"label\": \"corrupt").expect("stray temp file");
+        let state = read("unit-stray").expect("slot still loads");
+        assert_eq!(state.label, "start");
+        let meta = slots()
+            .into_iter()
+            .find(|meta| meta.slot == "unit-stray")
+            .expect("slot listed");
+        assert_eq!(meta.thumbnail.as_deref(), Some("saves/unit-stray.png"));
+        let _ = fs::remove_file("saves/unit-stray.json.tmp");
+        cleanup("unit-stray");
     }
 
     #[test]
