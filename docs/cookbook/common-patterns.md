@@ -239,30 +239,27 @@ label start:
 
 ## Сохранение и загрузка
 
-### Автоматические сохранения
+### Продолжение после перезапуска
 
-```
-label chapter_start:
+```fbl
+label start:
+    if has_save("chapter_1"):
+        load "chapter_1"
     save "chapter_1"
     narrator "Глава 1 начинается..."
-    # ... 내용 главы
-    
-    # В начале следующей главы
-    label chapter_2:
-        narrator "Загрузка..."
-        load "chapter_1"
 ```
 
-### Ручные сохранения
+После загрузки выполнение продолжается со строки после `save`. Для ручного
+выбора слота в игре можно открыть оверлей.
 
-```
+```fbl
 label start:
     menu:
-        "Сохранить игру":
-            $ slot = "manual_save"
-            save slot
+        "Новая игра":
+            save "manual_save"
+            narrator "Утро."
         "Загрузить игру":
-            load "manual_save"
+            overlay
 ```
 
 ## Анимации и эффекты

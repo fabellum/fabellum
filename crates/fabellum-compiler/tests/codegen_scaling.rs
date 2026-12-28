@@ -54,99 +54,62 @@ fn a_long_dialogue_has_bounded_async_states() {
     );
 }
 
-/// The largest array a single hoisted `static` may hold.
-const ARRAY_CAP: usize = 4096;
-
-/// The entry count of every hoisted `static FBL_…` array in the source.
-fn static_entry_counts(source: &str) -> Vec<usize> {
-    source
-        .split("static FBL_")
+fn check_tables(source: &str, entries: usize) {
+    let sizes = source
+        .split("static ITEMS:&[Action]=&[")
         .skip(1)
         .map(|block| {
             block
                 .split_once("];")
-                .map_or_else(|| usize::MAX, |(head, _)| head.matches("),").count())
+                .unwrap()
+                .0
+                .matches("Action::")
+                .count()
         })
-        .collect()
-}
-
-/// The body of one generated `async fn <name>` label.
-fn async_fn_body<'a>(source: &'a str, name: &str) -> &'a str {
-    let (_, rest) = source
-        .split_once(&format!("async fn {name}"))
-        .unwrap_or_else(|| panic!("missing label `{name}`"));
-    rest.split_once("\nstatic ")
-        .or_else(|| rest.split_once("\nfn "))
-        .or_else(|| rest.split_once("\nasync fn "))
-        .map_or(rest, |(body, _)| body)
+        .collect::<Vec<_>>();
+    assert_eq!(sizes.iter().sum::<usize>(), entries);
+    assert!(sizes.iter().all(|n| *n <= 4096));
+    assert!(!source.contains(".await"));
 }
 
 #[test]
 fn long_dialogue_data_lives_in_bounded_static_arrays() {
-    let source = generate(32, 4096);
-    let body = async_fn_body(&source, "start");
-    assert!(
-        !body.contains("(None,"),
-        "dialogue lines must not be inline literals inside the label function"
-    );
-    assert_eq!(
-        source.matches("static FBL_LINES_").count(),
-        1,
-        "a 4096-line run hoists into exactly one array"
-    );
-    for size in static_entry_counts(&source) {
-        assert!(size <= ARRAY_CAP, "a hoisted array holds {size} entries");
-    }
+    check_tables(&generate(32, 4096), 4096);
 }
 
 #[test]
 fn very_long_dialogue_chunks_into_bounded_arrays() {
-    let source = generate(1, 65_536);
-    assert_eq!(
-        source.matches("static FBL_LINES_").count(),
-        65_536 / ARRAY_CAP,
-        "a long run must chunk into bounded arrays"
-    );
-    for size in static_entry_counts(&source) {
-        assert!(size <= ARRAY_CAP, "a hoisted array holds {size} entries");
-    }
+    check_tables(&generate(1, 16_385), 16_385);
 }
 
 #[test]
-fn narrator_pause_pairs_run_as_a_bounded_script() {
-    let mut source = String::from("label start:\n");
-    for _ in 0..256 {
-        source.push_str("    narrator \"Question.\"\n    pause 0.1\n");
-    }
-    source.push_str("    save \"auto\"\n    load \"auto\"\n");
-    let source = compile(&source);
-    let body = async_fn_body(&source, "start");
-    assert!(
-        body.contains("fabellum_runtime::script::run"),
-        "narrator and pause pairs must run as one interpretable script"
-    );
-    assert!(
-        body.matches(".await").count() <= 8,
-        "512 paced statements should suspend a bounded number of times"
-    );
-    for size in static_entry_counts(&source) {
-        assert!(size <= ARRAY_CAP, "a hoisted array holds {size} entries");
-    }
+fn narrator_pause_pairs_have_bounded_tables() {
+    let pairs = "    narrator \"Question.\"\n    pause 0.1\n".repeat(256);
+    check_tables(&compile(&format!("label start:\n{pairs}")), 512);
 }
 
 #[test]
-fn the_dispatcher_has_bounded_async_states() {
+fn the_dispatcher_has_bounded_functions() {
     let mut story = String::from("label start:\n    jump scene0\n");
     for index in 0..1024 {
-        writeln!(story, "label scene{index}:\n    return").expect("write to string");
+        writeln!(
+            story,
+            "label scene{index}:\n    jump scene{}",
+            (index + 1) % 1024
+        )
+        .unwrap();
     }
     let source = compile(&story);
-    let (_, main) = source
-        .split_once("fn main()")
-        .expect("generated entry point");
-    assert_eq!(
-        main.matches(".await").count(),
-        1,
-        "one suspension point should dispatch any scene"
-    );
+    assert!(!source.contains(".await"));
+    assert_eq!(source.matches("fn page").count(), 9);
+}
+
+#[test]
+fn mixed_scenes_never_emit_async_label_functions() {
+    let source = compile(&format!(
+        "label start:\n{}",
+        "    narrator \"hello\"\n    show e happy\n    scene street\n".repeat(800)
+    ));
+    assert!(!source.contains("async fn start"));
+    assert!(source.matches(".await").count() <= 1);
 }

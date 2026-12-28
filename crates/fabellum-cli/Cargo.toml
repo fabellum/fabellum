@@ -17,6 +17,9 @@ path = "src/main.rs"
 name = "fbl"
 path = "src/bin/fbl.rs"
 
+[features]
+gui-e2e = []
+
 [dependencies]
 clap = "4.6.10"
 fabellum-compiler = { path = "../fabellum-compiler" }

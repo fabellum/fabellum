@@ -3,7 +3,7 @@
 
 //! The renderer interface backed by the GPU session.
 
-use super::{Gpu, Session};
+use super::Gpu;
 use crate::assets::{character_candidates, scene_candidates};
 use crate::backdrop::scene_color;
 use fabellum_runtime::journal::JournalEntry;
@@ -269,16 +269,6 @@ impl Renderer for Gpu {
 
     fn take_rollback_request(&mut self) -> Option<usize> {
         self.rollback_request.take()
-    }
-
-    async fn rewait(&mut self) {
-        // The overlay check re-waits here after writing a save, so the line
-        // stays on screen instead of advancing. A scripted run has no player
-        // to wait for: the pass continues at once.
-        if self.smoke.session() == Session::Smoke {
-            return;
-        }
-        self.wait_advance().await;
     }
 
     fn sync_journal(&mut self, entries: &[JournalEntry]) {

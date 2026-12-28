@@ -1,48 +1,31 @@
 # End-to-end tests
 
-Run `cargo test --workspace -- --test-threads=2` for the default suite.
-It includes terminal playthroughs, import, native builds, the graphics fixture
-compiler and the PNG reader. Rust lists windowed cases as ignored.
+Run `cargo test` from the repository root for the standard suite. It
+includes terminal games, imports, generated Rust, snapshot and rollback
+tests, graphics source generation and the PNG reader. No windows open.
 
-## Terminal backend parity
+## GUI feature
 
-Run `scripts/test-terminal-fsm.sh` after the workspace suite. CI runs both.
-The script selects the same CLI tests with `--fsm` on build and run. A slot
-format check verifies that the generated game actually uses the selected
-backend. New terminal tests join the shared suite automatically. Use
-`script_save` for backend-specific JSON assertions. Verify a real load via
-stderr and the subsequent output. Only legacy replay prints the preceding
-line again. `FBL_SMOKE_LOAD` works exclusively in graphics tests. Tests
-under `scenarios::machine` select their own backends and run in the workspace
-suite, including the comparison of music and scene order after a load.
+Run `cargo test --features gui-e2e` to opt in. On Linux the `gui_e2e`
+test runs the same test binary under Xvfb. It selects only the ignored
+graphics cases and checks the exact pass count. The outer harness still
+lists the windowed cases as ignored. The `gui_e2e` result represents the
+nested run. Use `cargo test --features gui-e2e graphics:: -- --nocapture`
+to see its output. CI enables this feature.
 
-## Graphics without windows
-
-Run `scripts/test-graphics.sh --list` to see the cases selected per backend.
-Append a name prefix such as `layers` to filter the list. On macOS or Linux,
-`scripts/test-graphics.sh --build-only` compiles and links the full set of
-graphics stories in one temporary project without launching a game. Several
-cases share a story. A build checks the generated Rust and dependencies.
-Only the virtual display run checks rendered pixels and interactive input.
-
-## Virtual display
+On macOS this feature compiles and links all graphics fixtures without
+opening windows. Pixel and input tests remain ignored. The macOS renderer
+uses native windows even when XQuartz is installed.
 
 On Ubuntu install `xvfb xauth libgl1-mesa-dri libglx-mesa0 libasound2-dev`
-alongside Rust and build tools. From the repository root run
+and the Rust toolchain. Games run serially on one virtual display, with
+software rendering, a null audio device and a temporary build cache.
+The runner stops after 15 minutes. Every case has fresh saves and assets.
 
-```sh
-scripts/test-graphics.sh
-scripts/test-graphics.sh layers
-```
-
-The optional argument filters test names below `graphics::`. An empty
-selection fails. The script runs shared cases on both backends. Cases under
-`graphics::layers::machine_` explicitly select the native backend and run
-once. Each run has fresh game data. Games run serially under Xvfb with Mesa software
-rendering and an ALSA null device. It uses a private build cache for the
-duration of the suite. A 15-minute timeout bounds the run. The same script
-runs in Linux CI. On macOS, use the default suite locally and the Linux
-runner for pixel checks.
+- `scripts/test-graphics.sh --list` lists windowed cases on any host.
+- `scripts/test-graphics.sh --build-only` links all fixtures without playing.
+- `scripts/test-graphics.sh layers` runs a subset under Xvfb on Linux.
+  An empty selection fails.
 
 ## Writing a scenario
 
@@ -58,9 +41,8 @@ runner for pixel checks.
   windowed test with `#[ignore = "virtual display: scripts/test-graphics.sh"]`.
   Add a named story to the `stories!` block in `tests/graphics/stories.rs`.
   It will join both the default transpilation check and the optional link
-  check. Create a `graphics_project`, write the story and small, contrasting
-  PNGs, then call `play(project.path())`. Use `test_cli` for direct CLI calls
-  so backend selection also applies to `run`. Run through the script.
+  check. Create a `graphics_project`, write the story and contrasting
+  PNGs, then call `play(project.path())`. Use the runner for pixel tests.
 - Capture several stages in one playthrough with distinct `save` slots.
   Use `preview_path(&slot_path(project.path(), name))` to resolve the
   published PNG for either format. Read the PNGs with `Frame::read`. Probe inside shapes in 960 × 600
@@ -77,12 +59,11 @@ separately so routine tests stay bounded.
 
 ## Native state machine
 
-Run `cargo test -p fabellum-cli --test cli_e2e scenarios::machine` for terminal
-trace comparisons, snapshot and input checks, and page boundaries. To try the
-experimental backend, copy `examples/branching.fbl` to a project's `story.fbl`
-and run `fabellum run --fsm` there. See [the supported subset](../ARCHITECTURE.md).
+Run `cargo test -p fabellum-cli --test cli_e2e scenarios::machine` for
+terminal traces, snapshot validation, inputs and page boundaries.
+See [architecture](../ARCHITECTURE.md) for the execution model.
 
-To compare actual GPU frames without writing saves, build with `--fsm --graphics`
+To compare GPU frames without writing saves, build with `--graphics`
 in the virtual display suite. Set `FBL_AUTOCLOSE=1` and `FBL_SMOKE_FRAMES` to an
 existing empty directory on the child process. The renderer writes `1.png`,
 `2.png`, etc. immediately before automatically advancing a line, pause or menu.

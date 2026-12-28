@@ -134,7 +134,7 @@ impl Renderer for TerminalRenderer {
         self.slots = Some(list);
     }
     async fn overlay(&mut self) {
-        let slots = self.slots.unwrap_or(crate::save::slots)();
+        let slots = self.slots.map_or_else(Vec::new, |list| list());
         let mut prompts: Vec<String> = Vec::with_capacity(slots.len() + 1);
         prompts.push("Back".to_string());
         for slot in &slots {

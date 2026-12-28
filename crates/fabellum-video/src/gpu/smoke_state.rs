@@ -6,8 +6,6 @@
 //! engine. Grouping them keeps the [`Gpu`](super::Gpu) struct focused on the
 //! live rendering state.
 
-use super::Session;
-
 /// Longest a smoke-mode wait draws before the run gives up with exit code 1.
 pub(super) const FRAME_CAP: u64 = 600;
 
@@ -31,8 +29,6 @@ pub(super) struct Smoke {
     quit: Option<String>,
     /// `FBL_SMOKE_GALLERY`: the gallery tile index clicked automatically.
     gallery: Option<usize>,
-    /// How the run was started; see [`Session`].
-    session: Session,
 }
 
 impl Smoke {
@@ -40,10 +36,6 @@ impl Smoke {
     #[must_use]
     pub(super) fn new() -> Self {
         let autoclose = std::env::var_os("FBL_AUTOCLOSE").is_some();
-        let smoke = std::env::vars_os().any(|(key, _)| {
-            key == "FBL_AUTOCLOSE" || key.to_string_lossy().starts_with("FBL_SMOKE")
-        });
-        let session = if smoke { Session::Smoke } else { Session::Live };
         Self {
             autoclose,
             frames: std::env::var_os("FBL_SMOKE_FRAMES")
@@ -73,18 +65,12 @@ impl Smoke {
             gallery: std::env::var("FBL_SMOKE_GALLERY")
                 .ok()
                 .and_then(|value| value.parse().ok()),
-            session,
         }
     }
 
     /// Whether smoke mode is on (`FBL_AUTOCLOSE`).
     pub(super) fn autoclose(&self) -> bool {
         self.autoclose
-    }
-
-    /// How the run was started; see [`Session`].
-    pub(super) fn session(&self) -> Session {
-        self.session
     }
 
     /// Takes the pending `FBL_SMOKE_LOAD` slot, if any.

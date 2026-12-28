@@ -68,7 +68,7 @@ pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Resul
                 if let Some(log) = &mut history {
                     log.truncate(0);
                 }
-                game.reset_journal(0, None);
+                game.truncate_history(0);
                 display.restore::<S, R>(&mut game, &view).await;
                 view = display;
                 session.restore(&saved);

@@ -38,7 +38,7 @@ impl Gpu {
     /// `FBL_SMOKE_SAVE=<slot>` requests a save of that slot instead, so the
     /// generated overlay check writes the checkpoint and its thumbnail.
     /// `FBL_SMOKE_ROLLBACK=<entry>` rewinds to that journal entry, so the
-    /// generated overlay check resets the story and replays to the entry.
+    /// driver restores the state captured at the entry.
     pub(super) async fn wait_advance(&mut self) {
         if self.smoke_takeover().await {
             return;

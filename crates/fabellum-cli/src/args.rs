@@ -11,22 +11,16 @@
 use clap::error::ErrorKind;
 use clap::{Arg, ArgAction, ArgMatches, Command as ClapCommand};
 
-/// Mutually exclusive renderer and generator combinations.
+/// Renderer used by the generated game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Terminal,
     Graphics,
-    Machine,
-    MachineGraphics,
 }
 
 impl Backend {
     fn selected(args: &ArgMatches) -> Self {
-        if args.get_flag("fsm") && args.get_flag("graphics") {
-            Self::MachineGraphics
-        } else if args.get_flag("fsm") {
-            Self::Machine
-        } else if args.get_flag("graphics") {
+        if args.get_flag("graphics") {
             Self::Graphics
         } else {
             Self::Terminal
@@ -99,12 +93,6 @@ fn game_command(name: &'static str, about: &'static str) -> ClapCommand {
                 .long("release")
                 .action(ArgAction::SetTrue)
                 .help("Build an optimized binary"),
-        )
-        .arg(
-            Arg::new("fsm")
-                .long("fsm")
-                .action(ArgAction::SetTrue)
-                .help("Use the experimental native state machine"),
         )
         .arg(
             Arg::new("graphics")

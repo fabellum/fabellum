@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Restore presentation and retry a suspended wait without starting replay.
+//! Restore presentation and retry a suspended wait.
 use super::{Game, Renderer};
 impl<R: Renderer> Game<R> {
     pub(crate) fn retry_input(&mut self) {
         self.journal
             .truncate_to(self.journal.len().saturating_sub(1));
-        self.label_utterances = self.label_utterances.saturating_sub(1);
     }
 
     pub(crate) fn in_main_menu(&self) -> bool {
@@ -18,9 +17,7 @@ impl<R: Renderer> Game<R> {
     }
 
     pub(crate) fn clear_stage(&mut self) {
-        self.scene = None;
         self.zorders.clear();
-        self.sprites.clear();
         self.renderer.clear_stage();
     }
 

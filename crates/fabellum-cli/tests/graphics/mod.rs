@@ -4,7 +4,7 @@
 mod layers;
 mod stories;
 
-use super::{Scratch, native_backend, run, slot_path, stderr_text, test_cli};
+use super::{Scratch, run, slot_path, stderr_text, test_cli};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Mutex, MutexGuard};
@@ -375,11 +375,7 @@ fn check_overlay(dir: &Path, wait: &str) {
 
     // Keep slot 1 so the entry guard takes the same path on this run.
     let missing = load("2");
-    let warning = if native_backend() {
-        "cannot load 2"
-    } else {
-        "no save 2"
-    };
+    let warning = "cannot load 2";
     assert!(missing.contains(warning), "{missing}");
     assert!(!missing.contains("click.wav"), "{missing}");
     assert!(slot_path(dir, "past").is_file(), "{missing}");
@@ -600,13 +596,11 @@ fn a_save_requested_mid_dialogue_is_written_without_advancing() {
     let frames = dir.join("frames");
     std::fs::create_dir(&frames).unwrap();
     let mut command = Command::new(&binary);
-    if native_backend() {
-        // After saving, the machine waits on the same line again. Capture
-        // that second wait before the simulated player advances.
-        command
-            .env("FBL_AUTOCLOSE", "1")
-            .env("FBL_SMOKE_FRAMES", &frames);
-    }
+    // After saving, the machine waits on the same line again. Capture
+    // that second wait before the simulated player advances.
+    command
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_FRAMES", &frames);
     let play = command
         .current_dir(dir.join("demo"))
         .env("FBL_SMOKE_SAVE_AT", "1")
@@ -616,13 +610,9 @@ fn a_save_requested_mid_dialogue_is_written_without_advancing() {
     assert!(stderr_text(&play).contains("fabellum: saved 1"));
     let json: serde_json::Value =
         serde_json::from_slice(&std::fs::read(slot_path(dir, "1")).unwrap()).unwrap();
-    if native_backend() {
-        assert_eq!(json["wait"], "Dialogue");
-        assert!(Frame::read(&frames.join("1.png")).has_light_text());
-        assert!(!frames.join("2.png").exists());
-    } else {
-        assert_eq!(json["label"], "start");
-    }
+    assert_eq!(json["wait"], "Dialogue");
+    assert!(Frame::read(&frames.join("1.png")).has_light_text());
+    assert!(!frames.join("2.png").exists());
 }
 
 #[test]
@@ -717,20 +707,16 @@ fn a_smoke_rollback_from_a_choice_scene_rewinds() {
 
 fn preview_path(json: &Path) -> PathBuf {
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
-    if let Some(id) = saved.get("thumbnail") {
-        let generation = id.as_u64().expect("missing thumbnail generation");
-        json.with_extension(format!("{generation:x}.png"))
-    } else {
-        json.with_extension("png")
-    }
+    let generation = saved["thumbnail"]
+        .as_u64()
+        .expect("missing thumbnail generation");
+    json.with_extension(format!("{generation:x}.png"))
 }
 
 #[test]
 fn preview_follows_the_generation_published_in_the_slot() {
     let scratch = Scratch::new("preview-generation");
     let path = scratch.path().join("31.json");
-    std::fs::write(&path, r#"{"saved_at":1}"#).unwrap();
-    assert_eq!(preview_path(&path), scratch.path().join("31.png"));
     for generation in [15, 16] {
         std::fs::write(&path, format!(r#"{{"thumbnail":{generation}}}"#)).unwrap();
         assert_eq!(
@@ -738,4 +724,20 @@ fn preview_follows_the_generation_published_in_the_slot() {
             scratch.path().join(format!("31.{generation:x}.png"))
         );
     }
+}
+
+#[cfg(feature = "gui-e2e")]
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Pixel tests require Linux/Xvfb. Graphics fixtures are linked locally."
+)]
+fn gui_e2e() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/test-graphics.sh");
+    let status = Command::new(script)
+        .arg("--binary")
+        .arg(std::env::current_exe().unwrap())
+        .status()
+        .expect("start the virtual display runner");
+    assert!(status.success(), "graphics runner failed: {status}");
 }

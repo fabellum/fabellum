@@ -7,56 +7,22 @@
 mod checkpoint;
 mod definitions;
 mod native;
-mod registry;
 mod stage;
 
 use crate::journal::{Journal, JournalEntry};
 use crate::render::{GalleryItem, Renderer, Style, TerminalRenderer, Transform};
-use crate::save::Variables;
 use std::collections::HashMap;
 
-/// Drives a transpiled story: dispatches labels, renders text, reads choices.
-///
-/// Renderer-facing commands are `async` (a graphics renderer suspends between
-/// frames); flow commands (`begin`, `jump`) and queries stay synchronous.
-/// `R` is the renderer — terminal, graphics, or a test recorder.
+/// Presentation and input adapter shared by terminal and graphics games.
 pub struct Game<R> {
-    pending_label: Option<String>,
     images: Vec<(String, String)>,
     transforms: Vec<Transform>,
     tables: HashMap<String, HashMap<String, String>>,
     language: Option<String>,
     music: Option<String>,
-    scene: Option<(String, Option<String>)>,
-    sprites: Vec<(String, Option<String>)>,
     zorders: HashMap<String, i32>,
     journal: Journal,
-    pre_rollback_sprites: Vec<(String, Option<String>)>,
-    /// Input statements executed since the current label began, suppressed
-    /// replay passes included: the label window a save's resume point counts
-    /// in, because a load re-runs the label from its top.
-    label_utterances: usize,
-    /// Journal entry count when the current label began; the label's own
-    /// entries are `[label_base ..]`, which is where its menu picks live.
-    label_base: usize,
-    /// Story state captured at each label's entry, so a save written inside
-    /// the label can carry the state the load's replay starts from: the
-    /// save-point variables alone would double-apply the replayed prefix's
-    /// side effects.
-    label_entries: HashMap<String, Variables>,
-    /// Saved label windows across `call` boundaries: each entry holds the
-    /// caller's `(label_utterances, label_base)` while the callee runs, so the
-    /// callee counts its own utterances from its top and the caller's window
-    /// is restored when the call returns. A save inside the callee then
-    /// records its resume point from the callee's top — where the load
-    /// replays it — instead of across the call boundary.
-    call_windows: Vec<(usize, usize)>,
-    /// The labels the story can dispatch, registered at startup; `None` (a
-    /// hand-built game that never registers) knows every label. Gates save
-    /// loads: a save pointing outside the registry is refused, not stranded.
-    known_labels: Option<Vec<String>>,
     main_menu: bool,
-    main_menu_choice: Option<usize>,
     /// Whether the dialogue textbox is visible: `window show` sets it true,
     /// `window hide` false. The textbox starts visible (true).
     window_visible: bool,
@@ -82,70 +48,20 @@ impl<R: Renderer> Game<R> {
     #[must_use]
     pub fn with_renderer(renderer: R) -> Self {
         Self {
-            pending_label: None,
             images: Vec::new(),
             transforms: Vec::new(),
             tables: HashMap::new(),
             language: None,
             music: None,
-            scene: None,
-            sprites: Vec::new(),
             zorders: HashMap::new(),
             journal: Journal::new(),
-            pre_rollback_sprites: Vec::new(),
-            label_utterances: 0,
-            label_base: 0,
-            label_entries: HashMap::new(),
-            call_windows: Vec::new(),
-            known_labels: None,
             main_menu: false,
-            main_menu_choice: None,
             window_visible: true,
             renderer,
         }
     }
 
     // --- Commands ---
-
-    /// Sets `label` as the next label for the dispatcher to run.
-    pub fn begin(&mut self, label: &str) {
-        self.pending_label = Some(label.to_string());
-        self.start_label_window();
-    }
-
-    /// Jumps to `label`: the dispatcher runs it after the current label.
-    pub fn jump(&mut self, label: &str) {
-        self.begin(label);
-    }
-
-    /// Opens a fresh label window: the dispatcher is about to run the label
-    /// that `begin`/`jump` scheduled, so its utterance count starts at zero
-    /// and its journal entries start at the current end.
-    fn start_label_window(&mut self) {
-        self.label_utterances = 0;
-        self.label_base = self.journal.len();
-    }
-
-    /// Opens a fresh label window for a `call` callee: pushes the caller's
-    /// window onto the stack and restarts the count, so the callee's utterances
-    /// — and any save's resume point — are measured from the callee's top. A
-    /// `jump`/save-load inside the callee schedules a new label through
-    /// `begin` (its own window); the caller's jump-pending guard then unwinds
-    /// without the matching pop, leaving the stack for the next run to reset.
-    pub fn push_call_window(&mut self) {
-        self.call_windows
-            .push((self.label_utterances, self.label_base));
-        self.start_label_window();
-    }
-
-    /// Restores the caller's label window once a `call` returns. A no-op on an
-    /// empty stack, so a top-level label that is called nowhere is unaffected.
-    pub fn pop_call_window(&mut self) {
-        if let Some((utterances, base)) = self.call_windows.pop() {
-            self.label_utterances = utterances;
-            self.label_base = base;
-        }
-    }
 
     /// Starts a scene; `.at(...)`/`.with(...)` refine it and `.play().await`
     /// commits it to the renderer.
@@ -162,9 +78,7 @@ impl<R: Renderer> Game<R> {
     /// Shows narration text, translated through the active table (spec §4.14).
     pub async fn narrator(&mut self, text: &str) {
         let translated = self.translate(text);
-        if !self.announce(JournalEntry::narrator(&translated)).await {
-            return;
-        }
+        self.announce(JournalEntry::narrator(&translated));
         self.renderer.narrate(&translated).await;
     }
 
@@ -172,17 +86,13 @@ impl<R: Renderer> Game<R> {
     /// Speaker names are not translated in v0.1.
     pub async fn say(&mut self, speaker: &str, text: &str) {
         let translated = self.translate(text);
-        if !self.announce(JournalEntry::say(speaker, &translated)).await {
-            return;
-        }
+        self.announce(JournalEntry::say(speaker, &translated));
         self.renderer.say(speaker, &translated).await;
     }
 
     /// Waits for the player to advance, showing nothing new (spec §4.4b).
     pub async fn pause(&mut self) {
-        if !self.announce(JournalEntry::pause()).await {
-            return;
-        }
+        self.announce(JournalEntry::pause());
         self.renderer.pause().await;
     }
 
@@ -193,30 +103,15 @@ impl<R: Renderer> Game<R> {
             eprintln!("fabellum: invalid pause duration {seconds}");
             return;
         }
-        if !self.announce(JournalEntry::pause()).await {
-            return;
-        }
+        self.announce(JournalEntry::pause());
         self.renderer.pause_for(seconds).await;
     }
 
-    /// Opens the save/load overlay and waits until the player is done with
-    /// it (spec §4.12). A rewind replay skips it: the overlay is player UI,
-    /// not story text, so there is nothing to replay.
     pub async fn overlay(&mut self) {
-        if self.replaying() {
-            return;
-        }
         self.renderer.overlay().await;
     }
 
-    /// Opens the CG gallery and waits until the player is done with it
-    /// (spec §4.12b). The entries are every `cg_`-prefixed image definition,
-    /// gated on the achievement store; a rewind replay skips the wait like
-    /// the overlay does.
     pub async fn gallery(&mut self) {
-        if self.replaying() {
-            return;
-        }
         let items = self.gallery_items();
         self.renderer.gallery(&items).await;
     }
@@ -236,17 +131,11 @@ impl<R: Renderer> Game<R> {
             .collect()
     }
 
-    /// Switches between main-menu mode (Esc asks before quitting) and
-    /// in-game mode (Esc opens the overlay). Unlike the overlay wait this
-    /// never suspends, so a rewind replay applies it like any other state.
     pub fn set_main_menu(&mut self, on: bool) {
         self.main_menu = on;
         self.renderer.set_main_menu(on);
     }
 
-    /// `window show` — makes the dialogue textbox visible again (spec
-    /// §4.3a). Like [`Self::set_main_menu`] this never suspends, so a rewind
-    /// replay applies it like any other state.
     pub fn show_window(&mut self) {
         self.window_visible = true;
         self.renderer.set_window_visible(true);
@@ -291,58 +180,30 @@ impl<R: Renderer> Game<R> {
     /// Takes `character` off stage, optionally through `transition`.
     pub async fn hide(&mut self, character: &str, transition: Option<&str>) {
         self.zorders.remove(character);
-        self.sprites.retain(|(known, _)| known != character);
-        if self.replaying() {
-            return;
-        }
         self.renderer.hide(character, transition).await;
     }
 
-    /// Presents the menu and returns the player's choice index; prompts are
-    /// translated through the active table. `caption` is the optional bare
-    /// string above the choices (spec §4.5): it is translated too, but it is
-    /// UI text, not story text, so it is never journaled. A rewind replay
-    /// answers a menu with the choice it originally recorded, so replay lands
-    /// on its target.
-    ///
-    /// The main menu is the exception: it is not story text, so its choice is
-    /// remembered but never journaled. A rewind replay passes the main menu
-    /// silently, returning the original choice — a rollback can never land on
-    /// (or re-ask) the title screen.
+    /// Translate prompts and record story choices outside the title menu.
     pub async fn menu(&mut self, caption: Option<&str>, prompts: &[&str]) -> usize {
         let translated: Vec<String> = prompts
             .iter()
             .map(|prompt| self.translate(prompt))
             .collect();
         let caption = caption.map(|caption| self.translate(caption));
-        if self.main_menu {
-            if self.replaying() {
-                return self.main_menu_choice.unwrap_or(0);
-            }
-            let refs: Vec<&str> = translated.iter().map(String::as_str).collect();
-            let chosen = self.renderer.choose(caption.as_deref(), &refs).await;
-            self.main_menu_choice = Some(chosen);
-            return chosen;
-        }
-        let joined = translated.join(" / ");
-        if !self.announce(JournalEntry::menu(&joined)).await {
-            return self.journal.recorded_choice().unwrap_or(0);
+        if !self.main_menu {
+            self.announce(JournalEntry::menu(&translated.join(" / ")));
         }
         let refs: Vec<&str> = translated.iter().map(String::as_str).collect();
         let chosen = self.renderer.choose(caption.as_deref(), &refs).await;
-        self.journal.set_last_choice(chosen);
-        self.renderer
-            .update_journal(self.journal.entries(), self.journal.len() - 1);
+        if !self.main_menu {
+            self.journal.set_last_choice(chosen);
+            self.renderer
+                .update_journal(self.journal.entries(), self.journal.len() - 1);
+        }
         chosen
     }
 
-    /// Starts looping background music at `track`. A rewind replay leaves the
-    /// soundtrack alone (v0.1 does not roll back music). A `Some(seconds)`
-    /// fadeout crossfades the outgoing track out over that many seconds.
     pub async fn play_music(&mut self, track: &str, fadeout: Option<f32>) {
-        if self.replaying() {
-            return;
-        }
         self.music = Some(track.to_string());
         self.renderer.play_music(track, fadeout).await;
     }
@@ -350,45 +211,27 @@ impl<R: Renderer> Game<R> {
     /// Stops the background music, optionally fading it out over `fadeout`
     /// seconds.
     pub async fn stop_music(&mut self, fadeout: Option<f32>) {
-        if self.replaying() {
-            return;
-        }
         self.music = None;
         self.renderer.stop_music(fadeout).await;
     }
 
-    /// Starts a looping background-ambience channel at `track`. Like music, a
-    /// rewind replay leaves the channel alone; the ambience channel is not
-    /// persisted in saves yet (v0.1), so no state is tracked here.
     pub async fn play_ambient(&mut self, track: &str, fadeout: Option<f32>) {
-        if self.replaying() {
-            return;
-        }
         self.renderer.play_ambient(track, fadeout).await;
     }
 
     /// Stops the ambience channel, optionally fading it out over `fadeout`
     /// seconds.
     pub async fn stop_ambient(&mut self, fadeout: Option<f32>) {
-        if self.replaying() {
-            return;
-        }
         self.renderer.stop_ambient(fadeout).await;
     }
 
     /// Plays a one-shot sound effect at `path`.
     pub async fn play_sound(&mut self, path: &str) {
-        if self.replaying() {
-            return;
-        }
         self.renderer.play_sound(path).await;
     }
 
     /// Plays a one-shot voice line at `path`.
     pub async fn play_voice(&mut self, path: &str) {
-        if self.replaying() {
-            return;
-        }
         self.renderer.play_voice(path).await;
     }
 
@@ -400,9 +243,6 @@ impl<R: Renderer> Game<R> {
     /// Warms the asset cache for the backdrop `image` with optional `variant`,
     /// in the background.
     pub async fn preload_scene(&mut self, image: &str, variant: Option<&str>) {
-        if self.replaying() {
-            return;
-        }
         let path = self.resolve_image(image, variant);
         self.renderer
             .preload_scene(image, variant, path.as_deref())
@@ -412,9 +252,6 @@ impl<R: Renderer> Game<R> {
     /// Warms the asset cache for `character` with optional `expression`, in
     /// the background.
     pub async fn preload_character(&mut self, character: &str, expression: Option<&str>) {
-        if self.replaying() {
-            return;
-        }
         let path = self.resolve_image(character, expression);
         self.renderer
             .preload_character(character, expression, path.as_deref())
@@ -422,18 +259,6 @@ impl<R: Renderer> Game<R> {
     }
 
     // --- Queries ---
-
-    /// Takes the pending label, if any, clearing it (dispatcher step).
-    #[must_use]
-    pub fn take_label(&mut self) -> Option<String> {
-        self.pending_label.take()
-    }
-
-    /// True when a `jump` is waiting to be taken (call-guard check).
-    #[must_use]
-    pub fn jump_pending(&self) -> bool {
-        self.pending_label.is_some()
-    }
 
     /// The track playing right now, if any. Checkpoints store it (Ren'Py keeps
     /// music in the save) so a load can resume the soundtrack.
@@ -488,7 +313,6 @@ mod tests {
     use crate::exec::block_on;
     use crate::journal::JournalEntry;
     use crate::render::{GalleryItem, Renderer, Style, Transform};
-    use crate::save::Checkpoint;
     use std::cell::{Cell, RefCell};
     use std::future::Future;
     use std::rc::Rc;
@@ -743,25 +567,6 @@ mod tests {
     }
 
     #[test]
-    fn begin_then_take_label_runs_each_label_once() {
-        let (mut game, _events) = record(&[]);
-        game.begin("start");
-        assert!(game.jump_pending());
-        assert_eq!(game.take_label(), Some("start".to_string()));
-        assert!(!game.jump_pending());
-        assert_eq!(game.take_label(), None);
-    }
-
-    #[test]
-    fn jump_sets_pending_until_taken() {
-        let (mut game, _events) = record(&[]);
-        game.jump("end");
-        assert!(game.jump_pending());
-        assert_eq!(game.take_label(), Some("end".to_string()));
-        assert!(!game.jump_pending());
-    }
-
-    #[test]
     fn text_commands_render_events() {
         let (mut game, events) = record(&[]);
         block_on(async {
@@ -817,18 +622,6 @@ mod tests {
     }
 
     #[test]
-    fn overlay_is_skipped_during_a_rewind_replay() {
-        // The overlay is player UI, not story text: a rewind replay never
-        // re-opens it, so the wait ends without touching the renderer.
-        let (mut game, events) = record(&[]);
-        block_on(async {
-            game.rollback_to(0);
-            game.overlay().await;
-        });
-        assert_eq!(*events.borrow(), Vec::new());
-    }
-
-    #[test]
     fn gallery_lists_every_cg_image_with_its_unlock_state() {
         // The gallery shows one entry per `cg_`-prefixed image definition
         // (spec §4.12b): the title drops the prefix and reads underscores as
@@ -867,19 +660,6 @@ mod tests {
             game.gallery().await;
         });
         assert_eq!(*events.borrow(), vec![Event::Gallery(vec![])]);
-    }
-
-    #[test]
-    fn gallery_is_skipped_during_a_rewind_replay() {
-        // The gallery is player UI like the overlay: a rewind replay never
-        // re-opens it.
-        let (mut game, events) = record(&[]);
-        game.define_image("cg_street", "art/street.png");
-        block_on(async {
-            game.rollback_to(0);
-            game.gallery().await;
-        });
-        assert_eq!(*events.borrow(), Vec::new());
     }
 
     #[test]
@@ -1172,124 +952,15 @@ mod tests {
     }
 
     #[test]
-    fn restoring_a_legacy_stage_rebuilds_saved_slots_and_default_depth() {
-        let (mut game, _) = record(&[]);
-        let legacy: Checkpoint =
-            serde_json::from_str(r#"{"sprites":[["mei",null],["ken",null]]}"#).unwrap();
-        block_on(async {
-            game.show("ken", None, None, None, Some(40)).await;
-            game.show("mei", None, None, None, Some(20)).await;
-            game.restore(legacy.clone()).await;
-        });
-        assert_eq!(game.snapshot(), legacy);
-    }
-
-    #[test]
-    fn rollback_restores_sprite_depth_at_the_replayed_line() {
-        let (mut game, _) = record(&[]);
-        block_on(async {
-            game.scene("street").play().await;
-            game.show("mei", None, None, None, Some(-2)).await;
-            game.narrator("first").await;
-            game.show("mei", None, None, None, Some(5)).await;
-            game.narrator("second").await;
-            game.rollback_to(0);
-            game.scene("street").play().await;
-            game.show("mei", None, None, None, Some(-2)).await;
-            game.narrator("first").await;
-            assert_eq!(game.snapshot().zorders.get("mei"), Some(&-2));
-        });
-    }
-
-    #[test]
-    fn zorder_survives_expression_changes_and_restore_until_hidden() {
+    fn costume_changes_keep_depth_until_hidden() {
         let (mut game, _) = record(&[]);
         block_on(async {
             game.show("mei", None, None, None, Some(-2)).await;
             game.show("mei", Some("happy"), None, None, None).await;
-            let saved = game.snapshot();
-            assert_eq!(saved.zorders.get("mei"), Some(&-2));
-            game.show("mei", None, None, None, Some(8)).await;
-            game.restore(saved).await;
-            assert_eq!(game.snapshot().zorders.get("mei"), Some(&-2));
+            assert_eq!(game.zorders.get("mei"), Some(&-2));
             game.hide("mei", None).await;
-            game.show("mei", None, None, None, None).await;
-            assert_eq!(game.snapshot().zorders.get("mei"), None);
+            assert!(!game.zorders.contains_key("mei"));
         });
-    }
-
-    #[test]
-    fn snapshot_captures_the_picture_and_soundtrack() {
-        let (mut game, _events) = record(&[]);
-        block_on(async {
-            game.scene("street").at("night").play().await;
-            game.show("mei", Some("happy"), None, None, None).await;
-            game.play_music("theme.ogg", None).await;
-        });
-        let snapshot = game.snapshot();
-        assert_eq!(snapshot.music.as_deref(), Some("theme.ogg"));
-        assert_eq!(
-            snapshot.scene,
-            Some(("street".to_string(), Some("night".to_string())))
-        );
-        assert_eq!(
-            snapshot.sprites,
-            vec![("mei".to_string(), Some("happy".to_string()))]
-        );
-    }
-
-    #[test]
-    fn restore_rebuilds_the_saved_picture() {
-        let (mut game, events) = record(&[]);
-        block_on(async {
-            game.scene("menu").play().await;
-            game.show("rin", None, None, None, None).await;
-        });
-        let checkpoint = Checkpoint {
-            music: Some("theme.ogg".to_string()),
-            scene: Some(("office".to_string(), None)),
-            sprites: vec![("mei".to_string(), Some("happy".to_string()))],
-            ..Checkpoint::default()
-        };
-        block_on(game.restore(checkpoint));
-        assert!(
-            events.borrow().contains(&Event::Scene {
-                image: "office".to_string(),
-                variant: None,
-                transition: None,
-            }),
-            "the backdrop is rebuilt"
-        );
-        assert!(
-            events.borrow().contains(&Event::Show(
-                "mei".to_string(),
-                Some("happy".to_string()),
-                None,
-                None,
-            )),
-            "the saved sprite comes back"
-        );
-        // rin was on stage but not in the save: the rebuilt scene empties the
-        // stage, so the only sprite left is the one the save carried.
-        assert_eq!(
-            game.snapshot().sprites,
-            vec![("mei".to_string(), Some("happy".to_string()))],
-            "the stage ends up exactly as the save left it"
-        );
-        assert_eq!(game.music(), Some("theme.ogg"));
-    }
-
-    #[test]
-    fn restore_clears_sprites_when_the_save_had_none() {
-        let (mut game, events) = record(&[]);
-        block_on(game.show("rin", None, None, None, None));
-        block_on(game.restore(Checkpoint::default()));
-        assert!(
-            events
-                .borrow()
-                .contains(&Event::Hide("rin".to_string(), None)),
-            "the stage empties to match the save"
-        );
     }
 
     #[test]
@@ -1417,14 +1088,6 @@ mod tests {
     }
 
     #[test]
-    fn default_game_is_ready_to_begin() {
-        let mut game = Game::default();
-        assert!(!game.jump_pending());
-        game.begin("start");
-        assert_eq!(game.take_label(), Some("start".to_string()));
-    }
-
-    #[test]
     fn save_and_load_requests_delegate_to_the_renderer() {
         let mut game = Game::with_renderer(Recorder {
             events: Rc::new(RefCell::new(Vec::new())),
@@ -1503,77 +1166,6 @@ mod tests {
     }
 
     #[test]
-    fn rollback_stops_playing_the_current_dialogue_run() {
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let mut game = Game::with_renderer(Recorder {
-            events: Rc::clone(&events),
-            rollback_requests: [0].into(),
-            ..Recorder::default()
-        });
-
-        let rewound = block_on(crate::dialogue::play(
-            &mut game,
-            "scene",
-            &mut (),
-            &[(None, "First."), (Some("mei"), "Second.")],
-        ));
-
-        assert!(rewound);
-        assert_eq!(*events.borrow(), [Event::Narrate("First.".to_string())]);
-        assert_eq!(game.take_label().as_deref(), Some("start"));
-    }
-
-    #[test]
-    fn script_runs_narration_say_and_pauses_in_order() {
-        let (mut game, events) = record(&[]);
-        let done = block_on(crate::script::run(
-            &mut game,
-            "start",
-            &mut (),
-            &[
-                crate::script::Step::Narrator("One."),
-                crate::script::Step::Say("mei", "Two."),
-                crate::script::Step::Pause(None),
-                crate::script::Step::Pause(Some(2.5)),
-            ],
-        ));
-        assert!(!done);
-        assert_eq!(
-            *events.borrow(),
-            [
-                Event::Narrate("One.".to_string()),
-                Event::Say("mei".to_string(), "Two.".to_string()),
-                Event::Pause,
-                Event::Pause,
-            ]
-        );
-        assert_eq!(game.journal().len(), 4);
-    }
-
-    #[test]
-    fn script_stops_playing_when_a_rollback_arrives() {
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let mut game = Game::with_renderer(Recorder {
-            events: Rc::clone(&events),
-            rollback_requests: [0].into(),
-            ..Recorder::default()
-        });
-
-        let rewound = block_on(crate::script::run(
-            &mut game,
-            "scene",
-            &mut (),
-            &[
-                crate::script::Step::Narrator("First."),
-                crate::script::Step::Narrator("Second."),
-            ],
-        ));
-
-        assert!(rewound);
-        assert_eq!(*events.borrow(), [Event::Narrate("First.".to_string())]);
-    }
-
-    #[test]
     fn long_history_sends_only_changed_entries_to_the_renderer() {
         let journal = Rc::new(RefCell::new(Vec::new()));
         let copied_entries = Rc::new(Cell::new(0));
@@ -1594,19 +1186,13 @@ mod tests {
         assert_eq!(journal.borrow().last().expect("menu").choice, Some(1));
         assert_eq!(copied_entries.get(), 1026);
 
-        game.rollback_to(2);
+        game.truncate_history(2);
         assert_eq!(journal.borrow().len(), 2);
-        let rewound = block_on(crate::dialogue::play(
-            &mut game,
-            "start",
-            &mut (),
-            &[(None, "One."), (None, "One."), (None, "Replayed.")],
-        ));
-        assert!(!rewound);
+        block_on(game.narrator("Replacement."));
         assert_eq!(*journal.borrow(), game.journal().entries());
         assert_eq!(copied_entries.get(), 1027);
 
-        game.reset_journal(42, None);
+        game.truncate_history(0);
         assert!(journal.borrow().is_empty());
         assert_eq!(copied_entries.get(), 1027);
     }
@@ -1638,99 +1224,6 @@ mod tests {
     }
 
     #[test]
-    fn rollback_replays_silently_and_syncs_at_the_target() {
-        let (mut game, events) = record(&[]);
-        block_on(game.scene("room").play());
-        block_on(game.show("mei", Some("happy"), None, None, None));
-        block_on(game.narrator("One."));
-        block_on(game.say("mei", "Two."));
-        block_on(game.narrator("Three."));
-        assert_eq!(events.borrow().len(), 5);
-        game.rollback_to(1);
-        events.borrow_mut().clear();
-        block_on(game.scene("room").play());
-        block_on(game.show("mei", Some("happy"), None, None, None));
-        block_on(game.narrator("One."));
-        block_on(game.say("mei", "Two."));
-        block_on(game.narrator("Three."));
-        assert_eq!(
-            *events.borrow(),
-            vec![
-                Event::Scene {
-                    image: "room".to_string(),
-                    variant: None,
-                    transition: None,
-                },
-                Event::Hide("mei".to_string(), None),
-                Event::Show("mei".to_string(), Some("happy".to_string()), None, None,),
-                Event::Say("mei".to_string(), "Two.".to_string()),
-                Event::Narrate("Three.".to_string()),
-            ]
-        );
-        assert_eq!(game.journal().len(), 3);
-    }
-
-    #[test]
-    fn a_rolled_back_menu_asks_again_and_records_the_new_choice() {
-        let (mut game, events) = record(&[0, 1]);
-        block_on(game.narrator("Intro."));
-        let first = block_on(game.menu(None, &["Go.", "Stay."]));
-        assert_eq!(first, 0);
-        block_on(game.narrator("End."));
-        game.rollback_to(1);
-        events.borrow_mut().clear();
-        block_on(game.narrator("Intro."));
-        let picked = block_on(game.menu(None, &["Go.", "Stay."]));
-        assert_eq!(picked, 1);
-        assert_eq!(
-            *events.borrow(),
-            vec![Event::Choose(
-                None,
-                vec!["Go.".to_string(), "Stay.".to_string()],
-            )]
-        );
-        assert_eq!(game.journal().len(), 2);
-        assert_eq!(game.journal().entries()[1].choice, Some(1));
-    }
-
-    #[test]
-    fn replay_leaves_the_soundtrack_alone() {
-        let (mut game, events) = record(&[]);
-        block_on(game.play_music("theme.ogg", None));
-        block_on(game.narrator("One."));
-        game.rollback_to(0);
-        events.borrow_mut().clear();
-        block_on(game.play_music("theme.ogg", None));
-        block_on(game.narrator("One."));
-        assert_eq!(*events.borrow(), vec![Event::Narrate("One.".to_string())]);
-        assert_eq!(game.music(), Some("theme.ogg"));
-    }
-
-    #[test]
-    fn replay_keeps_a_scene_and_sprites_off_screen() {
-        let (mut game, events) = record(&[]);
-        block_on(game.narrator("One."));
-        game.rollback_to(0);
-        events.borrow_mut().clear();
-        block_on(game.scene("room").play());
-        block_on(game.show("mei", None, None, None, None));
-        block_on(game.hide("rin", None));
-        block_on(game.narrator("Two."));
-        assert_eq!(
-            *events.borrow(),
-            vec![
-                Event::Scene {
-                    image: "room".to_string(),
-                    variant: None,
-                    transition: None,
-                },
-                Event::Show("mei".to_string(), None, None, None),
-                Event::Narrate("Two.".to_string()),
-            ]
-        );
-    }
-
-    #[test]
     fn the_journal_mirrors_to_the_renderer() {
         let (mut game, mirror) = record_journal(&[]);
         block_on(game.narrator("One."));
@@ -1750,7 +1243,7 @@ mod tests {
         let (mut game, mirror) = record_journal(&[]);
         block_on(game.narrator("One."));
         block_on(game.say("mei", "Two."));
-        game.rollback_to(1);
+        game.truncate_history(1);
         assert_eq!(*mirror.borrow(), vec![JournalEntry::narrator("One.")]);
     }
 
@@ -1774,11 +1267,6 @@ mod tests {
             game.show("mei", None, None, None, None).await;
             game.scene("office").play().await;
         });
-        assert_eq!(
-            game.snapshot().sprites,
-            Vec::new(),
-            "the scene clears the stage"
-        );
         assert!(
             events.borrow().contains(&Event::Scene {
                 image: "office".to_string(),
@@ -1786,40 +1274,6 @@ mod tests {
                 transition: None,
             }),
             "the new scene reaches the renderer"
-        );
-    }
-
-    #[test]
-    fn rolling_back_before_a_sprite_appears_leaves_the_stage_empty() {
-        // Bug: rolling back to a point before a character was shown left the
-        // sprite on stage. At the rollback target the stage holds only the
-        // sprites the story had shown by then — none, when the sprite comes
-        // later.
-        let (mut game, _events) = record(&[]);
-        block_on(async {
-            game.scene("street").play().await;
-            game.narrator("intro").await; // entry 0
-            game.show("mei", None, None, None, None).await;
-            game.narrator("with mei").await; // entry 1
-        });
-        game.rollback_to(0);
-        // The story replays from the start, stopping at the target.
-        block_on(game.scene("street").play());
-        block_on(game.narrator("intro"));
-        assert_eq!(
-            game.snapshot().sprites,
-            Vec::new(),
-            "at the rollback target the sprite is not on stage yet"
-        );
-        // Past the target the story shows mei again, live.
-        block_on(async {
-            game.show("mei", None, None, None, None).await;
-            game.narrator("with mei").await;
-        });
-        assert_eq!(
-            game.snapshot().sprites,
-            vec![("mei".to_string(), None)],
-            "the sprite returns once the story reaches it again"
         );
     }
 
@@ -1868,53 +1322,5 @@ mod tests {
             1,
             "the narrator line is journaled; the window toggles are not"
         );
-    }
-
-    #[test]
-    fn a_rewind_replay_passes_the_main_menu_silently() {
-        // During a replay the story runs past the main menu again: it must
-        // answer with the choice the player originally made — without asking
-        // again and without touching the journal.
-        let (mut game, events) = record(&[0]);
-        block_on(async {
-            game.set_main_menu(true);
-            game.menu(None, &["New Game", "Gallery", "Load Game"]).await;
-            game.set_main_menu(false);
-            game.narrator("The story begins.").await;
-        });
-        game.rollback_to(0);
-        events.borrow_mut().clear();
-        block_on(async {
-            game.set_main_menu(true);
-            let choice = game.menu(None, &["New Game", "Gallery", "Load Game"]).await;
-            assert_eq!(choice, 0, "the replay answers with the original choice");
-            game.set_main_menu(false);
-            game.narrator("The story begins.").await;
-        });
-        assert!(
-            !events
-                .borrow()
-                .iter()
-                .any(|event| matches!(event, Event::Choose(_, _))),
-            "the replay does not re-ask the main menu"
-        );
-        assert_eq!(
-            game.journal().len(),
-            1,
-            "the main menu stays out of the journal through the replay"
-        );
-    }
-
-    /// The registry gates loads only once configured: a game that never
-    /// registered knows every label, a registered game only its own.
-    #[test]
-    fn the_label_registry_gates_only_what_it_was_configured_with() {
-        let game = Game::new();
-        assert!(game.knows_label("anything"));
-        let mut game = Game::new();
-        game.register_labels(&["start", "end"]);
-        assert!(game.knows_label("start"));
-        assert!(game.knows_label("end"));
-        assert!(!game.knows_label("ghost"));
     }
 }

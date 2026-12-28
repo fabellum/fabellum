@@ -39,18 +39,6 @@ struct Sprite {
     zorder: i32,
 }
 
-/// How the run was started: a real player at a window, or a scripted
-/// headless pass (`FBL_SMOKE_*` / `FBL_AUTOCLOSE` in the environment).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Session {
-    /// A person is at the window: waits block on input, and a post-save
-    /// re-wait parks on the line the player saved on.
-    Live,
-    /// A script drives the game: waits auto-advance, and a post-save
-    /// re-wait returns at once because there is no player to wait for.
-    Smoke,
-}
-
 /// The [`Renderer`](fabellum_runtime::render::Renderer) backend generated graphics games run on.
 pub struct Gpu {
     bg: Color,
@@ -165,7 +153,7 @@ impl Gpu {
     }
 
     fn slot_list(&self) -> Vec<fabellum_runtime::save::SlotMeta> {
-        self.slots.unwrap_or(fabellum_runtime::save::slots)()
+        self.slots.map_or_else(Vec::new, |list| list())
     }
 
     fn clear_sprites(&mut self) {

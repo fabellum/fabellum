@@ -28,11 +28,7 @@ label start:
 #[test]
 fn machine_renders_layers_and_translates_dialogue() {
     let story = Story::build("machine-visual", VISUAL);
-    let reference = story.play("");
-    let result = run(story.0.path(), &["build", "--fsm", "demo"]);
-    assert!(result.status.success(), "{}", stderr_text(&result));
     let out = story.play("");
-    assert_eq!(out.stdout, reference.stdout);
     let trace = stdout_text(&out);
     assert!(
         trace.contains("mei: Привет") && trace.contains("[hide mei") && trace.ends_with("End\n"),
@@ -53,7 +49,7 @@ fn machine_plays_audio_channels_in_order() {
 "#;
     let dir = super::Scratch::new("fsm-audio");
     std::fs::write(dir.path().join("story.fbl"), source).unwrap();
-    let result = run(dir.path(), &["run", "--fsm"]);
+    let result = run(dir.path(), &["run"]);
     assert!(result.status.success(), "{}", stderr_text(&result));
     assert!(stdout_text(&result).ends_with("[music: intro.ogg]\n[ambient: rain.ogg]\n[sound: bell.wav]\n[voice: voice.ogg]\n[music: stop]\n[ambient: stop]\nEnd\n"));
 }
@@ -78,8 +74,6 @@ label start:
 "#;
     let story = Story::build("machine-gallery", source);
     let game = story.0.path().join("demo");
-    let result = run(&game, &["build", "--fsm"]);
-    assert!(result.status.success(), "{}", stderr_text(&result));
     let out = story.play("1\n2\n");
     let trace = stdout_text(&out);
     assert!(

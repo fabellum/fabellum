@@ -97,27 +97,14 @@ label start:
     ...
 ```
 
-Labels are registered project-wide regardless of nesting, and the statement flow is flat
-(§3): falling through a label enters its body, and `jump` re-enters it at its head. A
-nested label therefore compiles to two things:
+Labels are visible throughout the project. Falling through a nested label
+executes its body and continues with the enclosing block. A jump to that
+label from within its body restarts it. Entry from outside the parent
+has no implicit continuation in the parent. A saved position preserves
+the continuation of the actual path taken.
 
-- an **inline loop** at its position in the parent body. Falling through enters the
-  loop; a `jump` to the nested label from inside it becomes `continue`, re-entering at
-  the loop head; falling out of the body `break`s to the parent's continuation;
-- a **hoisted top-level function** (plus its dispatch arm) that serves `call` and
-  `jump` to the label from anywhere else in the project. Its body sees the same flat
-  variable state as if it were written at the top level.
-
-Because a nested label is a function boundary, `break` and `continue` cannot cross it:
-analyze rejects a bare `break`/`continue` inside a nested label that is not enclosed by
-a `while` or menu of its own (§4.13, §4.5).
-
-Two divergences from Ren'Py's flat flow are accepted:
-
-- a `save`/`load` checkpoint taken inside a nested loop and later restored jumps to the
-  hoisted function, so exiting the label ends the story instead of continuing the parent;
-- a `jump` to a nested label from outside its parent label, followed by falling out of
-  the label, also ends the story (the parent's continuation is not on the stack).
+A nested label starts a new control-flow scope for `break` and `continue`.
+Only loops inside that scope are eligible.
 
 ### 4.1a Label parameters
 
@@ -136,12 +123,9 @@ passes it. A parameter and a `let` of the same name share one variable when thei
 agree; a collision on type is rejected, and a default-less parameter that no `call` ever
 passes has no type to infer — also rejected.
 
-Parameters become arguments of the label's generated function, and a `call` passes its
-arguments positionally. A `jump` to a parameterized label carries no argument list: the
-dispatch passes the defaults, and a default-less parameter a zero placeholder of its
-inferred type (`""`, `0`, `false`) — the jumping caller is not on the stack to provide
-values. The inline loop of a nested parameterized label resets its parameters at the loop
-head, so a `jump` re-entry starts fresh (Ren'Py parity).
+Arguments are evaluated before parameter bindings change. Entry by `jump`
+uses declared defaults or the zero value of the inferred type. Re-entering
+a nested parameterized label resets its parameters.
 
 ### 4.2 `scene`
 
@@ -362,9 +346,8 @@ menu:
         jump noise
 ```
 
-The caption is interface text, not story text: it is translated with the prompts but never
-entered in the journal, and a rewind replay redraws it from the script rather than from a
-recorded entry. A string followed by `:` opens a choice; a bare string is the caption.
+The caption is translated with the prompts and stored with the menu
+presentation. It does not create its own journal entry.
 
 ### 4.6 `if` / `elif` / `else`
 
@@ -425,8 +408,10 @@ required parameters and no more arguments than the label has parameters — the 
 checks both. Ren'Py keyword arguments (`call f(mode = "fast")`) have no Fabellum
 equivalent: arguments are positional only.
 
-Falling off the end of a `call`ed block acts as an implicit `return` (§4.10). In the generated
-Rust, a `call`ed label becomes a function and `return` is an ordinary Rust `return`.
+Falling off the end of a called label acts as an implicit `return`.
+Each call stores a continuation and the previous parameter bindings in
+a frame. Returning restores these bindings and keeps changes to globals.
+The runtime rejects calls beyond 1,024 active frames.
 
 ### 4.9 Variables: declaration and assignment
 
@@ -471,16 +456,10 @@ label start:
 
 ### 4.10 Control flow at the end of a block
 
-What happens when control reaches the end of a block (a `label`, or a `menu` choice) without a
-`jump`, `call`, or `return`:
-
-- If the block was entered by a `call` (there is a recorded return point), this acts as an
-  implicit **`return`** — the story resumes after the `call`.
-- Otherwise (a top-level block reached by `jump` or the entry point), the current playthrough
-  **ends**.
-
-A `return` with no active `call` also ends the playthrough. This keeps flow explicit: use `jump`
-to move between sections and `call`/`return` for reusable detours.
+A menu choice falls through to the next statement after the menu. A label
+entered by a call returns to the saved continuation at its end. Without a
+pending continuation, reaching the end of a top-level label or executing
+`return` ends the playthrough. See §4.1 for nested labels.
 
 The `pass` statement does nothing. It exists so a block — typically a `menu` choice — can have a
 body even when no action should follow; imported Ren'Py scripts use it for choices that end
@@ -509,12 +488,14 @@ Renderers without audio ignore these statements; the terminal renderer announces
 
 ### 4.12 `save` / `load`
 
-`save "slot"` checkpoints the story at the current **label**: every `let` variable declared in
-the project is captured together with the label's name and the current **display state** — the
-playing music track, the backdrop (scene and variant), and the sprites on stage (with their
-expressions). `load "slot"` restores a checkpoint: the variables are written back, the display
-state is restored (music resumes, the backdrop and sprites are rebuilt), and execution resumes
-at the **top of the saved label** (the rest of the current label is skipped).
+`save "slot"` records typed variables, the exact continuation, active
+call frames and presentation state. A successful `load "slot"` replaces
+the current session and continues **after the saved command**. Loading
+does not repeat earlier assignments, choices, sounds or slot writes.
+
+A save from the interface preserves the pending dialogue, menu or pause.
+A timed pause stores its remaining duration. A save from an explicit
+`overlay` continues after closing that overlay.
 
 ```fbl
 label start:
@@ -530,15 +511,18 @@ label start:
             load "s1"
 ```
 
-Checkpoints live in `saves/<slot>.json` under the game directory; slot names are mapped to
-safe filenames. Each checkpoint records a `saved_at` timestamp (Unix seconds, UTC) alongside the
-variables and the display state. The GPU backend additionally captures the frame at save time and
-stores it as a PNG thumbnail in `saves/<slot>.png`. A missing or corrupt slot warns on stderr and
-lets the story continue — loading never crashes a playthrough.
+Version 1 checkpoints live in `saves/fsm/`. The filename stem is the
+lowercase hex encoding of the slot's UTF-8 bytes, or `_` for an empty name.
+JSON contains the game identity, story revision, timestamp, checksum and
+snapshot. A GPU thumbnail has a generation-specific PNG filename. Publishing
+the JSON selects the matching thumbnail.
 
-Older saves still load: checkpoints written before display state existed restore an empty picture
-(the next `scene` / `show` / `music` statement repaints), and checkpoints written before
-timestamps and thumbnails existed simply carry neither.
+The runtime checks game, revision, schema, integrity, continuation and
+presentation references before applying a save. Old label-based saves are
+unsupported. A missing, incompatible or invalid save leaves play intact.
+A script load advances to the following statement on failure. A failed
+interface load keeps the current wait active. A successful load clears
+the rollback history. Both renderers use the same format.
 
 To build a load menu of your own, `has_save("slot")` returns `true` when a usable checkpoint
 exists in the slot:
@@ -598,10 +582,8 @@ label opening:
     scene street at night with fade
 ```
 
-The switch is a plain statement: it never suspends the story, so a rollback replay applies it
-like any other state. Loading a checkpoint re-runs its label from the top, so a story that
-starts mid-game should re-assert `main_menu off` in the label it can be loaded into. Renderers
-without an overlay (terminal) ignore the switch.
+The switch takes effect immediately and is part of the saved presentation.
+Loading a checkpoint restores the saved mode.
 
 ### 4.12b `gallery`
 
@@ -633,7 +615,7 @@ label opening:
     $ unlock("cg_street")
 ```
 
-Like the overlay (§4.12), the wait is skipped during a rewind replay. The terminal backend
+The terminal backend
 renders the gallery as a text list — one line per CG, locked entries marked; there is no
 picture to view in a terminal.
 
@@ -685,18 +667,14 @@ state, and text all return to that point, and the story continues from there. In
 the Esc overlay gains a Rollback entry listing the story's utterances; picking one rewinds to it.
 The terminal backend has no rollback; its overlay (§4.12) is a text list of save slots.
 
-The engine compiles stories to native code, so there is no instruction pointer to rewind. Instead
-the runtime keeps a **journal**: every input statement the player saw — narration, character lines,
-pauses, and menus — is recorded in order. Rolling back to an utterance truncates the journal at
-that entry and replays the story silently from the start: story variables are reset to their
-top-level values, and every statement up to the target re-runs with its renderer calls suppressed.
-At the target the display is re-synced — the scene and sprites come back as they were — and play
-resumes live.
+The runtime journals narration, dialogue, pauses and story menus. For
+renderers with rollback it saves a snapshot at each of these waits. Older
+snapshots spill to a temporary file after the in-memory snapshot budget
+is reached. A storage failure can disable rollback for the session.
 
-A `menu` the replay passes through answers itself with the choice the player made the first time,
-so the replay lands exactly on the target; the target menu asks again, and the new choice replaces
-the old one in the journal. Persistent state survives rollback: achievements already unlocked stay
-unlocked. Music is not rolled back in v0.1 — the soundtrack keeps playing across a rewind.
+Choosing an entry restores its state and presentation, discards the future
+branch and waits for input again. A restored menu accepts a new choice.
+The current music keeps playing and unlocked achievements remain unlocked.
 
 ## 5. Expressions
 
@@ -737,52 +715,17 @@ game-specific ones from imported Ren'Py scripts) switches instantly. Rendering i
 
 ## 7. Compilation model (overview)
 
-`.fbl` is **transpiled to Rust**. In broad strokes:
+The compiler lowers the script to a graph and generates native Rust.
+`Story` contains typed fields, the current block and offset, and an explicit
+stack of call frames. Synchronous transition functions execute expressions
+and control flow. They return an `Action` to a shared driver that presents
+the scene, handles input and storage, and supplies the next `Event`.
+The driver also validates events against the pending action.
 
-- Each `label` becomes a Rust function (or a `match` arm keyed on story position).
-- `scene` / `show` / `hide` / dialogue / `narrator` / `pause` become calls into
-  `fabellum-runtime`.
-- Top-level `image` definitions (§4.3a) become `game.define_image(name, path)` calls at
-  startup, before the first label runs.
-- `menu` becomes code that presents the choices and branches (e.g. a `match` on the chosen index).
-- `if` / `elif` / `else` become Rust `if` / `else`.
-- Variables become typed Rust state (inferred types map to Rust types).
-- `jump` becomes control flow to the target label.
-- `call` / `return` become ordinary Rust function calls and `return` (a `call`ed label is a
-  function; the Rust call stack is the return-point stack).
-
-Illustrative — `.fbl`:
-
-```fbl
-label start:
-    scene study at dusk with fade
-    narrator "The rain hadn't stopped for three days."
-    show mei happy
-    mei "You're late."
-    menu:
-        "Open the letter.":
-            trust += 1
-            jump letter
-        "Ask about the noise.":
-            jump noise
-```
-
-generates Rust equivalent to (illustrative only — the spec guarantees semantics, not output shape):
-
-```rust
-use fabellum_runtime::prelude::*;
-
-fn start(game: &mut Game) {
-    game.scene("study").at("dusk").with("fade");
-    game.narrator("The rain hadn't stopped for three days.");
-    game.show("mei", "happy");
-    game.say("mei", "You're late.");
-    match game.menu(&["Open the letter.", "Ask about the noise."]) {
-        0 => { game.trust += 1; game.jump("letter"); }
-        _ => { game.jump("noise"); }
-    }
-}
-```
+Presentation sequences use bounded tables of actions. Branches, calls and
+loops are compiled Rust control flow. The runtime yields after 1,024
+internal transitions to allow cancellation. The terminal and graphics
+entry points use the same generated story and different renderers.
 
 ## 8. Ren'Py compatibility (design note)
 

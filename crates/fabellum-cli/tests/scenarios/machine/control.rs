@@ -58,7 +58,7 @@ fn native_control_flow_and_frames() {
     std::fs::create_dir(&dir).unwrap();
     let build = |src: &str| {
         std::fs::write(dir.join("story.fbl"), src).unwrap();
-        let out = run(&dir, &["build", "--fsm"]);
+        let out = run(&dir, &["build"]);
         assert!(out.status.success(), "{}", stderr_text(&out));
         assert!(
             !stderr_text(&out).contains("unnecessary parentheses"),
@@ -148,11 +148,9 @@ fn builtin_slot_query_cannot_be_shadowed() {
     let dir = Scratch::new("builtin-slot");
     let source = "label start:\n    if not has_save(\"missing\"):\n        narrator \"empty\"\n    return\nlabel has_save:\n    return\n";
     std::fs::write(dir.path().join("story.fbl"), source).unwrap();
-    for args in [&["run", "--fsm"][..], &["run"]] {
-        let out = run(dir.path(), args);
-        assert!(out.status.success(), "{}", stderr_text(&out));
-        assert!(stdout_text(&out).contains("empty"));
-    }
+    let out = run(dir.path(), &["run"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    assert!(stdout_text(&out).contains("empty"));
 }
 
 #[test]
@@ -163,7 +161,7 @@ fn diagnostics_keep_physical_lines_across_generated_pages() {
     let after = "    count += 1\n".repeat(300);
     for command in ["count /= 0", "let seen: bool = absent(\"slot\")"] {
         std::fs::write(&file,format!("let count = 0\nlabel start:\n{before}\n    # skipped\n    if true:\n        {command}\n{after}")).unwrap();
-        let out = run(dir.path(), &["run", "--fsm"]);
+        let out = run(dir.path(), &["run"]);
         assert!(!out.status.success());
         if command == "count /= 0" {
             assert!(

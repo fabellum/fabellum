@@ -25,19 +25,11 @@ label bad:
 "#;
 
 #[test]
-fn machine_matches_terminal_and_restores_a_menu_without_replay() {
+fn both_choices_and_menu_restoration() {
     let story = Story::build("machine", STORY);
-    let expected = [story.play("1\n"), story.play("2\n")];
     let dir = story.0.path();
-    let result = run(dir, &["build", "--fsm", "demo"]);
-    assert!(result.status.success(), "{}", stderr_text(&result));
-    for ((input, ending), reference) in [("1\n", "friend"), ("2\n", "bye")]
-        .into_iter()
-        .zip(expected)
-    {
-        let out = story.play(input);
-        assert!(stdout_text(&out).contains(ending));
-        assert_eq!(out.stdout, reference.stdout);
+    for (input, ending) in [("1\n", "friend"), ("2\n", "bye")] {
+        assert!(stdout_text(&story.play(input)).ends_with(&format!("{ending}\n")));
     }
 
     // Exercise the generated story without the terminal or a window.
@@ -93,14 +85,14 @@ fn check_protocol(dir: &std::path::Path, test: &str) {
 }
 
 #[test]
-fn machine_rejects_unsupported_commands_without_falling_back() {
+fn unsupported_calls_report_a_build_error() {
     let dir = Scratch::new("machine-unsupported");
     std::fs::write(
         dir.path().join("story.fbl"),
         "label start:\n    let seen: bool = absent(\"slot\")\n",
     )
     .unwrap();
-    let result = run(dir.path(), &["run", "--fsm"]);
+    let result = run(dir.path(), &["run"]);
     assert_eq!(result.status.code(), Some(1));
     assert!(
         stderr_text(&result).contains("unsupported"),
@@ -116,18 +108,26 @@ fn machine_runs_examples_and_long_cross_page_traces() {
     let game = dir.path().join("demo");
     std::fs::create_dir(&game).unwrap();
     let script = game.join("story.fbl");
-    for example in [
-        include_str!("../../../../examples/hello.fbl"),
-        include_str!("../../../../examples/branching.fbl"),
+    for (example, endings) in [
+        (
+            include_str!("../../../../examples/hello.fbl"),
+            ["She smiles but says nothing.", "The silence grows heavy."],
+        ),
+        (
+            include_str!("../../../../examples/branching.fbl"),
+            ["I trust you.", "Something feels off."],
+        ),
     ] {
         std::fs::write(&script, example).unwrap();
-        let play = |choice: &str| story.play(choice).stdout;
         let build = run(&game, &["build"]);
         assert!(build.status.success(), "{}", stderr_text(&build));
-        let expected = [play("1\n"), play("2\n")];
-        let fsm = run(&game, &["build", "--fsm"]);
-        assert!(fsm.status.success(), "{}", stderr_text(&fsm));
-        assert_eq!(expected, [play("1\n"), play("2\n")]);
+        for (input, ending) in ["1\n", "2\n"].into_iter().zip(endings) {
+            let output = stdout_text(&story.play(input));
+            assert!(
+                output.contains(ending) && output.ends_with("To be continued...\n"),
+                "{output}"
+            );
+        }
     }
     let trace = "    narrator \"h\"\n    show e happy\n    scene street\n".repeat(128);
     let lines = "    narrator \"next\"\n".repeat(4097);
@@ -136,7 +136,7 @@ fn machine_runs_examples_and_long_cross_page_traces() {
         format!("label start:\n{trace}    pause 0.0\n{lines}    e \"end\"\n"),
     )
     .unwrap();
-    let result = run(&game, &["run", "--fsm"]);
+    let result = run(&game, &["run"]);
     assert!(result.status.success(), "{}", stderr_text(&result));
     assert!(!stderr_text(&result).contains("unreachable expression"));
     let expected = "h\n[show e (happy)]\n[scene: street]\n".repeat(128)
@@ -151,11 +151,11 @@ fn machine_runs_examples_and_long_cross_page_traces() {
         ),
     )
     .unwrap();
-    let result = run(&game, &["run", "--fsm"]);
+    let result = run(&game, &["run"]);
     assert!(result.status.success(), "{}", stderr_text(&result));
     assert!(stdout_text(&result).ends_with("done\n"));
     std::fs::write(script, "label start:\n    return\n").unwrap();
-    let result = run(&game, &["build", "--fsm"]);
+    let result = run(&game, &["build"]);
     assert!(result.status.success(), "{}", stderr_text(&result));
     assert!(!stderr_text(&result).contains("unreachable expression"));
 }
@@ -183,34 +183,6 @@ label check(saved, earned):
     return
 "#;
     let story = Story::build("query-values", source);
-    let reference = story.play("");
-    assert_eq!(stdout_text(&reference), "equal\ncalled\nreturned\n");
-    std::fs::remove_file(story.0.path().join("demo/achievements.json")).unwrap();
-    let result = run(story.0.path(), &["build", "--fsm", "demo"]);
-    assert!(result.status.success(), "{}", stderr_text(&result));
-    assert_eq!(story.play("").stdout, reference.stdout);
-    check_protocol(
-        story.0.path(),
-        r#"
-include!("../src/main.rs");
-
-#[test]
-fn suspend_once_per_query() {
-    use fabellum_runtime::machine::{Action, Event, Session};
-    let mut game = Session::new(Story::default());
-    let mut send = |event| game.step(game.ticket(),event).unwrap();
-    let key = "absent";
-    assert_eq!(send(Event::Start),Action::HasSave("missing".into()));
-    assert_eq!(send(Event::Answer(false)),Action::IsUnlocked(key.into()));
-    assert_eq!(send(Event::Answer(false)),Action::Say(None,"equal"));
-    assert_eq!(send(Event::Advance),Action::Unlock(key.into()));
-    assert_eq!(send(Event::Completed),Action::IsUnlocked(key.into()));
-    assert_eq!(send(Event::Answer(true)),Action::HasSave(key.into()));
-    assert_eq!(send(Event::Answer(false)),Action::IsUnlocked(key.into()));
-    assert_eq!(send(Event::Answer(true)),Action::Say(None,"called"));
-    assert_eq!(send(Event::Advance),Action::Say(None,"returned"));
-    assert_eq!(send(Event::Advance),Action::Finished);
-}
-"#,
-    );
+    let output = story.play("");
+    assert_eq!(stdout_text(&output), "equal\ncalled\nreturned\n");
 }

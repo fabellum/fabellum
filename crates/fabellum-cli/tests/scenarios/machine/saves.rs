@@ -41,7 +41,7 @@ fn build(story: &Story, source: &str) {
     let dir = story.0.path().join("demo");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("story.fbl"), source).unwrap();
-    let result = run(&dir, &["build", "--fsm"]);
+    let result = run(&dir, &["build"]);
     assert!(result.status.success(), "{}", stderr_text(&result));
 }
 
@@ -223,7 +223,7 @@ label start:
 }
 
 #[test]
-fn loading_restores_music_before_the_scene_on_both_backends() {
+fn loading_restores_music_before_the_scene() {
     let source = r#"label start:
     menu:
         "New":
@@ -239,13 +239,8 @@ label checkpoint:
 "#;
     let story = Story::build("music-on-load", source);
     story.play("1\n");
-    let reference = story.play("2\n");
-    assert!(
-        stdout_text(&reference)
-            .contains("[music: theme.ogg]\n[scene: office]\n[show mei (annoyed)]")
-    );
-    build(&story, source);
-    story.play("1\n");
     let loaded = story.play("2\n");
-    assert_eq!(stdout_text(&loaded), stdout_text(&reference));
+    assert!(
+        stdout_text(&loaded).contains("[music: theme.ogg]\n[scene: office]\n[show mei (annoyed)]")
+    );
 }

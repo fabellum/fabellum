@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Experimental native backend. Edges exist only during compilation.
+//! Native backend. Edges exist only during compilation.
 //! Each emitted function performs native Rust transitions for a bounded
 //! group of positions. Position zero ends the playthrough.
 
-use super::{CodegenError, Flavor, error, expr::rust_string, labels, render::option_literal, ty};
+use super::{CodegenError, Flavor, error, expr::option_literal, expr::rust_string, labels, ty};
 use crate::ast::{AssignOp, Expr, Param, Program, Statement};
 use std::collections::HashMap;
 mod durable;
@@ -110,6 +110,24 @@ impl<'a> Graph<'a> {
         Ok(next)
     }
 
+    fn lower_while(
+        &mut self,
+        condition: &'a Expr,
+        body: &'a [Statement],
+        next: usize,
+        scope: Scope<'a>,
+    ) -> Result<usize, CodegenError> {
+        let head = self.push(Edge::Goto(0));
+        let inside = Scope {
+            cycle: Some((head, next)),
+            ..scope
+        };
+        let body = self.block(body, head, inside)?;
+        let check = self.branch(condition, body, next)?;
+        self.edges[head - 1] = Edge::Goto(check);
+        Ok(head)
+    }
+
     fn lower(
         &mut self,
         stmt: &'a Statement,
@@ -167,15 +185,7 @@ impl<'a> Graph<'a> {
                 return Ok(head);
             }
             Statement::While { condition, body } => {
-                let head = self.push(Edge::Goto(0));
-                let inside = Scope {
-                    cycle: Some((head, next)),
-                    ..scope
-                };
-                let body = self.block(body, head, inside)?;
-                let check = self.branch(condition, body, next)?;
-                self.edges[head - 1] = Edge::Goto(check);
-                return Ok(head);
+                return self.lower_while(condition, body, next, scope);
             }
             Statement::Break | Statement::Continue => {
                 let (head, exit) = scope
@@ -206,7 +216,16 @@ impl<'a> Graph<'a> {
             Statement::Assign { name, op, value } => {
                 Edge::Write(self.write(name, *op, value)?, next)
             }
-            _ => return Err(error(format!("unsupported FSM statement: {stmt:?}"))),
+            Statement::Image { .. } => {
+                return Err(error("image definitions must be at the top level"));
+            }
+            Statement::Transform { .. } => {
+                return Err(error("transform definitions must be at the top level"));
+            }
+            Statement::Table { .. } => {
+                return Err(error("translation tables must be at the top level"));
+            }
+            _ => return Err(error("unsupported statement")),
         };
         Ok(self.push(edge))
     }
@@ -222,9 +241,17 @@ impl<'a> Graph<'a> {
 /// Emits a standalone native terminal game from an analyzed story.
 ///
 /// # Errors
-/// Rejects unsupported constructs instead of silently switching backends.
+/// Rejects unsupported constructs and invalid transitions.
 pub fn generate(program: &Program) -> Result<String, CodegenError> {
-    generate_at(program, source::Lines::default(), Flavor::Terminal)
+    generate_with(program, Flavor::Terminal)
+}
+
+/// Generate a complete program for the chosen renderer.
+///
+/// # Errors
+/// Returns an error for unsupported or inconsistent story data.
+pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, CodegenError> {
+    generate_at(program, source::Lines::default(), flavor)
 }
 
 fn generate_at(

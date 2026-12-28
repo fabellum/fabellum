@@ -60,7 +60,7 @@ pub(crate) enum Action {
     Save(String),
     /// Load `slot`; the story jumps to its checkpoint.
     Load(String),
-    /// Rewind to journal entry `index`; the story replays from the start.
+    /// Rewind to journal entry `index`; restore its snapshot.
     Rollback(usize),
     /// Leave the game; only the confirm-quit dialog produces it.
     Quit,

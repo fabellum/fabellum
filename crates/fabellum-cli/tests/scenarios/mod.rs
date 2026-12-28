@@ -88,12 +88,8 @@ fn missing_and_truncated_saves_keep_the_current_story_alive() {
 "#,
     );
     let saves = story.0.path().join("demo/saves");
-    let slot = if std::env::var_os("FBL_E2E_FSM").is_some() {
-        std::fs::create_dir_all(saves.join("fsm")).unwrap();
-        saves.join("fsm/62726f6b656e.json")
-    } else {
-        saves.join("broken.json")
-    };
+    std::fs::create_dir_all(saves.join("fsm")).unwrap();
+    let slot = super::slot_path(story.0.path(), "broken");
     for content in [
         None,
         Some("{"),
@@ -177,14 +173,7 @@ label chapter:
     assert!(first.ends_with("Just here\nThe end\n"), "{first}");
     let resumed = story.play("");
     assert!(stderr_text(&resumed).contains("loaded mid"));
-    // A native command save resumes after the write. Legacy replay also
-    // renders the preceding line. Neither backend may ask for either choice.
-    let expected = if std::env::var_os("FBL_E2E_FSM").is_some() {
-        "The end\n"
-    } else {
-        "Just here\nThe end\n"
-    };
-    assert_eq!(stdout_text(&resumed), expected);
+    assert_eq!(stdout_text(&resumed), "The end\n");
 }
 
 #[test]
@@ -310,13 +299,12 @@ fn oversized_fades_are_rejected_before_codegen() {
 }
 
 #[test]
-fn terminal_suite_writes_the_selected_slot_format() {
+fn default_build_uses_native_slots() {
     let story = Story::build("slot-format", "label start:\n    save \"a\"\n    return\n");
     story.play("");
     let saves = story.0.path().join("demo/saves");
-    let native = std::env::var_os("FBL_E2E_FSM").is_some();
-    assert_eq!(saves.join("fsm/61.json").is_file(), native);
-    assert_eq!(saves.join("a.json").is_file(), !native);
+    assert!(saves.join("fsm/61.json").is_file());
+    assert!(!saves.join("a.json").exists());
 }
 
 #[test]

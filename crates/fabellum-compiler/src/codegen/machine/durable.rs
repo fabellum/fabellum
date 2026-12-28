@@ -49,7 +49,7 @@ impl Graph<'_> {
         writeln!(out,r#"}}
 impl Durable for Story {{
     const GAME:&'static str=match option_env!("CARGO_PKG_NAME"){{Some(name)=>name,None=>"standalone"}};
-    const REVISION:u64={revision};
+    const REVISION:u64=0x{revision:016x};
     fn cue(site:(usize,usize))->Option<(Action,usize,usize)>{{
         match site.0.checked_sub(1)?/{GROUP}{{{pages}_=>None}}
     }}

@@ -72,12 +72,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev xvfb xauth libgl1-mesa-dri libglx-mesa0
-      - name: cargo test
-        run: cargo test --workspace -- --test-threads=2
-      - name: Shared terminal scenarios on the native backend
-        run: scripts/test-terminal-fsm.sh
-      - name: Graphics e2e on Xvfb
-        run: scripts/test-graphics.sh
+      - name: Test workspace including virtual display
+        run: cargo test --workspace --features gui-e2e
 
   machine-scaling:
     name: Native FSM scaling

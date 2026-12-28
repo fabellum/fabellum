@@ -16,7 +16,7 @@
 //!     let mut game = fabellum_runtime::game::Game::with_renderer(
 //!         fabellum_video::Gpu::new(),
 //!     );
-//!     game.begin("start");
+//!     game.narrator("Hello").await;
 //! }
 //! ```
 //!

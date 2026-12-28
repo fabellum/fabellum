@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-use super::super::native_slot_path;
 use super::{Frame, graphics_project, play, preview_path, slot_path, write_png};
 
 pub(super) const STORY: &str = include_str!("layers.fbl");
@@ -43,7 +42,7 @@ fn machine_builds_and_plays_graphics() {
     std::fs::write(game.join("story.fbl"), MACHINE).unwrap();
     let frames = game.join("frames");
     std::fs::create_dir(&frames).unwrap();
-    let result = super::run(project.path(), &["build", "demo", "--fsm", "--graphics"]);
+    let result = super::run(project.path(), &["build", "demo", "--graphics"]);
     assert!(result.status.success(), "{}", super::stderr_text(&result));
     let out = std::process::Command::new(game.join(".fabellum/build/target/debug/demo"))
         .current_dir(game)
@@ -128,7 +127,7 @@ fn machine_restores_a_menu_and_sprites_after_restart() {
     let game = project.path().join("demo");
     assets(&game);
     std::fs::write(game.join("story.fbl"), RESTORE).unwrap();
-    let result = super::run(project.path(), &["build", "demo", "--graphics", "--fsm"]);
+    let result = super::run(project.path(), &["build", "demo", "--graphics"]);
     assert!(result.status.success(), "{}", super::stderr_text(&result));
     for name in ["first", "restored"] {
         let dir = game.join(name);
@@ -157,7 +156,7 @@ fn machine_restores_a_menu_and_sprites_after_restart() {
         Frame::read(&dir.join(format!("{}.png", n + 1))).expect_color(480, 300, REAR);
         assert!(!dir.join(format!("{}.png", n + 2)).exists());
     }
-    let preview = Frame::read(&preview_path(&native_slot_path(project.path(), "ui")));
+    let preview = Frame::read(&preview_path(&slot_path(project.path(), "ui")));
     assert!(preview.has_menu_text());
     preview.expect_color(480, 300, FRONT);
 }
@@ -178,7 +177,7 @@ fn machine_restores_timer_and_saves_the_remaining_pause_again() {
     let game = project.path().join("demo");
     assets(&game);
     std::fs::write(game.join("story.fbl"), TIMER).unwrap();
-    let result = super::run(project.path(), &["build", "demo", "--graphics", "--fsm"]);
+    let result = super::run(project.path(), &["build", "demo", "--graphics"]);
     assert!(result.status.success(), "{}", super::stderr_text(&result));
 
     let mut previous = std::time::Duration::from_secs(60);
@@ -196,7 +195,7 @@ fn machine_restores_timer_and_saves_the_remaining_pause_again() {
         assert!(out.status.success(), "{log}");
         assert_eq!(log.contains("fabellum: loaded 1"), slot == "2", "{log}");
         assert!(log.contains(&format!("fabellum: saved {slot}")), "{log}");
-        let path = native_slot_path(project.path(), slot);
+        let path = slot_path(project.path(), slot);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let remaining: std::time::Duration =

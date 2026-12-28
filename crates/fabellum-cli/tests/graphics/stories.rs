@@ -4,7 +4,7 @@
 //! Shared inputs for GPU tests and display-free compilation.
 
 use super::{Scratch, layers, overlay_story, stderr_text};
-use fabellum_compiler::codegen::{Flavor, machine};
+use fabellum_compiler::codegen::Flavor;
 
 macro_rules! stories {
     ($($name:ident = $source:literal;)*) => {
@@ -146,39 +146,32 @@ fn graphics_stories_compile_without_display() {
     let scratch = Scratch::new("graphics-compile");
     let game = scratch.path().join("demo");
     std::fs::create_dir(&game).unwrap();
-    let check = |name: &str, source: &str, native: bool| {
-        if native {
-            machine::compile_for(source, Flavor::Graphics)
-                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        } else {
-            fabellum_cli::build::transpile(source, Flavor::Graphics)
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
-        }
-        if std::env::var_os("FBL_E2E_LINK_GRAPHICS").is_some() {
+    let check = |name: &str, source: &str| {
+        fabellum_cli::build::transpile(source, Flavor::Graphics)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        if cfg!(all(feature = "gui-e2e", not(target_os = "linux")))
+            || std::env::var_os("FBL_E2E_LINK_GRAPHICS").is_some()
+        {
             std::fs::write(game.join("story.fbl"), source).unwrap();
             let mut command = super::super::fabellum();
             command
                 .current_dir(scratch.path())
                 .args(["build", "demo", "--graphics"]);
-            if native {
-                command.arg("--fsm");
-            }
             let out = command.output().unwrap();
             assert!(out.status.success(), "{name}: {}", stderr_text(&out));
             assert!(game.join(".fabellum/build/target/debug/demo").is_file());
-            eprintln!("linked {name} native={native}");
+            eprintln!("linked {name}");
         }
     };
-    for native in [false, true] {
-        for &(name, source) in SHARED {
-            check(name, source, native);
-        }
-        check("layers", layers::STORY, native);
-        for wait in ["overlay", r#"narrator "One.""#] {
-            check(wait, &overlay_story(wait), native);
-        }
+
+    for &(name, source) in SHARED {
+        check(name, source);
     }
-    check("machine", layers::MACHINE, true);
-    check("restore", layers::RESTORE, true);
-    check("timer", layers::TIMER, true);
+    check("layers", layers::STORY);
+    for wait in ["overlay", r#"narrator "One.""#] {
+        check(wait, &overlay_story(wait));
+    }
+    check("machine", layers::MACHINE);
+    check("restore", layers::RESTORE);
+    check("timer", layers::TIMER);
 }

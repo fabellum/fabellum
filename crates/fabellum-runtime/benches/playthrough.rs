@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Playthrough benchmarks: the CPU cost of driving a story through `Game`
-//! with a renderer that does no I/O. The story mirrors the shape of
-//! transpiled games — a vars struct, per-label async fns, and a
-//! `take_label` dispatcher under `block_on`.
+//! CPU cost of presentation commands with a no-op renderer.
 
 use std::future::{Future, ready};
 
@@ -50,17 +47,6 @@ struct Bench {
     visits: i64,
 }
 
-async fn start<R: Renderer>(game: &mut Game<R>, _bench: &mut Bench) {
-    let choice = game
-        .menu(None, &["Continue", "Look around", "Give up"])
-        .await;
-    if choice == 2 {
-        game.jump("fin");
-        return;
-    }
-    game.jump("alpha");
-}
-
 async fn alpha<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
     game.scene("street").at("night").with("fade").play().await;
     game.play_music("assets/audio/theme.wav", None).await;
@@ -68,14 +54,12 @@ async fn alpha<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
     game.show("mei", Some("neutral"), None, None, None).await;
     game.say("mei", "There you are.").await;
     bench.visits += 1;
-    game.jump("beta");
 }
 
 async fn beta<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
     game.hide("mei", None).await;
     game.narrator("We should keep moving.").await;
     bench.visits += 1;
-    game.jump("fin");
 }
 
 async fn fin<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
@@ -88,17 +72,16 @@ async fn fin<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
 fn playthrough() -> i64 {
     let mut game = Game::with_renderer(Noop);
     let mut bench = Bench::default();
-    game.begin("start");
     block_on(async {
-        while let Some(label) = game.take_label() {
-            match label.as_str() {
-                "start" => start(&mut game, &mut bench).await,
-                "alpha" => alpha(&mut game, &mut bench).await,
-                "beta" => beta(&mut game, &mut bench).await,
-                "fin" => fin(&mut game, &mut bench).await,
-                _ => break,
-            }
+        if game
+            .menu(None, &["Continue", "Look around", "Give up"])
+            .await
+            != 2
+        {
+            alpha(&mut game, &mut bench).await;
+            beta(&mut game, &mut bench).await;
         }
+        fin(&mut game, &mut bench).await;
     });
     bench.visits
 }
@@ -107,15 +90,7 @@ fn playthrough() -> i64 {
 /// time-to-first-text (no window, no GPU: dispatch cost only).
 fn first_text() {
     let mut game = Game::with_renderer(Noop);
-    game.begin("first");
-    block_on(async {
-        while let Some(label) = game.take_label() {
-            match label.as_str() {
-                "first" => first_label(&mut game).await,
-                _ => break,
-            }
-        }
-    });
+    block_on(first_label(&mut game));
 }
 
 async fn first_label<R: Renderer>(game: &mut Game<R>) {

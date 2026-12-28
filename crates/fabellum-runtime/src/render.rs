@@ -201,13 +201,6 @@ pub trait Renderer {
     fn take_rollback_request(&mut self) -> Option<usize> {
         None
     }
-    /// Re-enters the wait at the current story point: the overlay check calls
-    /// this right after writing a save, so saving never advances the story —
-    /// the player is still reading the line. Renderers without a window
-    /// complete immediately (default).
-    fn rewait(&mut self) -> impl Future<Output = ()> {
-        std::future::ready(())
-    }
     /// Mirrors the rollback journal to the renderer so its overlay can list
     /// utterances (spec §4.15); renderers without an overlay ignore it
     /// (default no-op).

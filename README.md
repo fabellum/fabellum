@@ -31,8 +31,10 @@ fabellum run hello             # transpile, compile, and play
 ```
 
 `fabellum run` builds your story with the system Rust toolchain and plays it
-right in the terminal. Graphics, Web, and mobile targets are in active
-development — the script format is already designed for them.
+right in the terminal. Use `fabellum run hello --graphics` to play in a
+window or `fabellum build hello` to build without launching. Both renderers
+use the same native state machine. Current saves live in `saves/fsm/`.
+Older label-based saves are unsupported.
 
 ## Your first scene
 
@@ -92,9 +94,10 @@ once per checkout:
 git config core.hooksPath .githooks
 ```
 
-Run `scripts/test-graphics.sh` on Linux for the graphics suite. CI runs
-it on a virtual display. See [Testing](docs/testing.md) for the fixture
-format, pixel checks and instructions for running one scenario.
+Use `cargo test` for the standard suite and `cargo test --features gui-e2e`
+to include graphics checks. Linux CI runs the games under Xvfb. On macOS
+the feature compiles and links the games without opening windows.
+See [Testing](docs/testing.md) for pixel checks and individual scenarios.
 
 ## Licensing
 

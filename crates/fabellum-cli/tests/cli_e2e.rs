@@ -19,28 +19,11 @@ fn fabellum() -> Command {
 
 fn test_cli(args: &[&str]) -> Command {
     let mut cli = fabellum();
-    if let [verb @ ("run" | "build"), rest @ ..] = args
-        && native_backend()
-        && !rest.contains(&"--fsm")
-    {
-        cli.arg(verb).arg("--fsm").args(rest);
-    } else {
-        cli.args(args);
-    }
+    cli.args(args);
     cli
 }
 
-fn native_backend() -> bool {
-    std::env::var_os("FBL_E2E_FSM").is_some()
-}
-
-// Legacy replay displays the preceding line again. A native script save
-// continues immediately after the write.
-fn preceding_line_count() -> usize {
-    if native_backend() { 1 } else { 2 }
-}
-
-fn native_slot_path(root: &Path, slot: &str) -> PathBuf {
+fn slot_path(root: &Path, slot: &str) -> PathBuf {
     use std::fmt::Write;
     let mut name = String::new();
     for byte in slot.bytes() {
@@ -49,22 +32,12 @@ fn native_slot_path(root: &Path, slot: &str) -> PathBuf {
     root.join("demo/saves/fsm").join(format!("{name}.json"))
 }
 
-fn slot_path(root: &Path, slot: &str) -> PathBuf {
-    if native_backend() {
-        native_slot_path(root, slot)
-    } else {
-        root.join("demo/saves").join(format!("{slot}.json"))
-    }
-}
-
 fn script_save(root: &Path, slot: &str) -> serde_json::Value {
     let path = slot_path(root, slot);
     let save: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    if native_backend() {
-        assert_eq!(save["slot"], slot);
-        assert_eq!(save["wait"], "AfterSave");
-        assert!(save["story"]["pc"].is_u64(), "{save}");
-    }
+    assert_eq!(save["slot"], slot);
+    assert_eq!(save["wait"], "AfterSave");
+    assert!(save["story"]["pc"].is_u64(), "{save}");
     save
 }
 
@@ -398,11 +371,7 @@ fn saves_and_loads_a_checkpoint() {
     let out = child.wait_with_output().expect("game output");
     let played = String::from_utf8_lossy(&out.stdout).into_owned();
     // The earlier variable check must never run visibly twice.
-    assert_eq!(
-        played.matches("opening").count(),
-        preceding_line_count(),
-        "{played}"
-    );
+    assert_eq!(played.matches("opening").count(), 1, "{played}");
     assert_eq!(
         played.matches("checkpoint variables restored").count(),
         1,
@@ -415,12 +384,7 @@ fn saves_and_loads_a_checkpoint() {
     assert!(notes.contains("saved s1"), "{notes}");
     assert!(notes.contains("loaded s1"), "{notes}");
     let save = script_save(scratch.path(), "s1");
-    if native_backend() {
-        assert_eq!(save["story"]["v0"], 0);
-    } else {
-        assert_eq!(save["label"], "start");
-        assert_eq!(save["variables"]["trust"], 0);
-    }
+    assert_eq!(save["story"]["v0"], 0);
 }
 
 #[test]
@@ -485,11 +449,7 @@ fn the_overlay_statement_lists_slots_and_back_or_load() {
     assert!(out.status.success());
     let played = String::from_utf8_lossy(&out.stdout).into_owned();
     // Loading returns to the overlay. EOF stops play there.
-    assert_eq!(
-        played.matches("opening").count(),
-        preceding_line_count(),
-        "{played}"
-    );
+    assert_eq!(played.matches("opening").count(), 1, "{played}");
     assert!(!played.contains("after the overlay"), "{played}");
     assert!(!played.contains("the end"), "{played}");
     let notes = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -498,14 +458,6 @@ fn the_overlay_statement_lists_slots_and_back_or_load() {
 
 #[test]
 fn a_load_resumes_at_the_saved_line_not_the_label_top() {
-    // Bug: saving on the second line of a label, then loading, threw the
-    // player back to the label's first line — the load jumped to the label
-    // top instead of the saved utterance. The save records the resume point;
-    // the load replays to it silently and resumes at the line the player
-    // saved on. The load is player-driven (a menu choice): the entry-state
-    // restore (AUD-04) makes a variable-guard `save`/`load` re-trigger
-    // forever, because the replay restores the guard to its entry value and
-    // the guard fires again on every replay.
     let scratch = Scratch::new("resume");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
     std::fs::write(
@@ -538,7 +490,6 @@ fn a_load_resumes_at_the_saved_line_not_the_label_top() {
     let out = child.wait_with_output().expect("game output");
     assert!(out.status.success());
     let played = stdout_text(&out);
-    // Only the legacy backend reprints the last line before save.
     assert_eq!(
         played.matches("The city hums after midnight.").count(),
         1,
@@ -546,7 +497,7 @@ fn a_load_resumes_at_the_saved_line_not_the_label_top() {
     );
     assert_eq!(
         played.matches("You are late for the meeting").count(),
-        preceding_line_count(),
+        1,
         "{played}"
     );
     assert_eq!(
@@ -557,20 +508,11 @@ fn a_load_resumes_at_the_saved_line_not_the_label_top() {
     let notes = stderr_text(&out);
     assert!(notes.contains("saved s1"), "{notes}");
     assert!(notes.contains("loaded s1"), "{notes}");
-    let save = script_save(scratch.path(), "s1");
-    if !native_backend() {
-        assert_eq!(save["label"], "start");
-        assert_eq!(save["resume"]["point"], 1);
-    }
+    script_save(scratch.path(), "s1");
 }
 
-/// A label that mutates a variable at its top, then saves: loading the save
-/// must not apply the mutation twice. The save carries the label's entry
-/// state (score 0) beside the save-point state (score 1), and the load
-/// restores the entry state before replaying — so the replayed
-/// `score += 1` lands on exactly 1, not on the doubled 2.
 #[test]
-fn a_load_restores_the_label_entry_state_not_the_save_point_state() {
+fn a_load_resumes_after_the_saved_mutation() {
     let scratch = Scratch::new("label-entry");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
     std::fs::write(
@@ -603,31 +545,17 @@ fn a_load_restores_the_label_entry_state_not_the_save_point_state() {
     let out = child.wait_with_output().expect("game output");
     let played = stdout_text(&out);
     assert_eq!(played.matches("line one").count(), 1, "{played}");
-    assert_eq!(
-        played.matches("line two").count(),
-        preceding_line_count(),
-        "{played}"
-    );
+    assert_eq!(played.matches("line two").count(), 1, "{played}");
     // The mutation must apply exactly once across save and load.
     assert!(played.contains("score is exactly one"), "{played}");
     assert!(!played.contains("score is broken"), "{played}");
     assert!(played.contains("fresh run"), "{played}");
     let save = script_save(scratch.path(), "s1");
-    if native_backend() {
-        assert_eq!(save["story"]["v0"], 1);
-    } else {
-        assert_eq!(save["label_entry"]["score"], 0);
-        assert_eq!(save["variables"]["score"], 1);
-    }
+    assert_eq!(save["story"]["v0"], 1);
 }
 
-/// A `call` boundary must not leak the caller's utterance count into the
-/// callee: a save on the called label's first line has to record the resume
-/// point from the callee's top, where the load replays it. Before the fix
-/// the point was counted across the call boundary (the caller's lines
-/// included), so the load replayed past the saved line and skipped it.
 #[test]
-fn a_load_counts_the_resume_point_from_the_called_label_top() {
+fn a_load_restores_the_call_frame() {
     let scratch = Scratch::new("call-resume");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
     std::fs::write(
@@ -662,22 +590,13 @@ fn a_load_counts_the_resume_point_from_the_called_label_top() {
     // The caller must not run again when loading inside the callee.
     assert_eq!(played.matches("line one").count(), 1, "{played}");
     assert_eq!(played.matches("line two").count(), 1, "{played}");
-    assert_eq!(
-        played.matches("line three").count(),
-        preceding_line_count(),
-        "{played}"
-    );
+    assert_eq!(played.matches("line three").count(), 1, "{played}");
     assert!(played.contains("fresh run"), "{played}");
     let notes = stderr_text(&out);
     assert!(notes.contains("saved s1"), "{notes}");
     assert!(notes.contains("loaded s1"), "{notes}");
     let save = script_save(scratch.path(), "s1");
-    if native_backend() {
-        assert_eq!(save["story"]["stack"].as_array().unwrap().len(), 1);
-    } else {
-        assert_eq!(save["label"], "inner");
-        assert_eq!(save["resume"]["point"], 0);
-    }
+    assert_eq!(save["story"]["stack"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -813,8 +732,7 @@ fn demo_example_showcases_menu_gallery_and_saves() {
             "{played}"
         );
     }
-    // The story plays the street scene exactly once: the gallery lists tiles
-    // now, it no longer replays scenes.
+    // The gallery must not restart the street scene.
     assert_eq!(
         played.matches("[scene: street at night with fade]").count(),
         1,
@@ -830,29 +748,12 @@ fn demo_example_showcases_menu_gallery_and_saves() {
     assert!(notes.contains("saved auto"), "{notes}");
     assert!(notes.contains("loaded auto"), "{notes}");
     let save = script_save(scratch.path(), "auto");
-    if native_backend() {
-        assert_eq!(save["story"]["v0"], 1);
-        assert!(save["view"]["music"].is_array());
-    } else {
-        assert_eq!(save["label"], "wrap_up");
-        assert_eq!(save["variables"]["trust"], 1);
-        assert_eq!(save["checkpoint"]["music"], "assets/audio/theme.wav");
-    }
+    assert_eq!(save["story"]["v0"], 1);
+    assert!(save["view"]["music"].is_array());
 }
 
 #[test]
 fn demo_load_resumes_at_the_saved_line() {
-    // The reported bug: saving on "You are late for the meeting — but not by
-    // much.", then loading it, threw the player back to "The city hums after
-    // midnight." — the label's first line. The load now resumes at the saved
-    // line: the first line never renders again after the load, and the story
-    // continues live past the saved one.
-    //
-    // The demo story has no save of its own on that line, so the test inserts
-    // one plus a menu that drives the load. The load is player-driven because
-    // the entry-state restore (AUD-04) makes a variable-guard `save`/`load`
-    // re-trigger forever: the replay restores the guard to its entry value,
-    // so the guard fires again on every replay.
     let scratch = Scratch::new("demo-resume");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo-vn/story.fbl");
@@ -901,7 +802,7 @@ fn demo_load_resumes_at_the_saved_line() {
     );
     assert_eq!(
         played.matches("You are late for the meeting").count(),
-        preceding_line_count(),
+        1,
         "{played}"
     );
     assert_eq!(
@@ -916,11 +817,7 @@ fn demo_load_resumes_at_the_saved_line() {
         1,
         "{played}"
     );
-    let save = script_save(scratch.path(), "1");
-    if !native_backend() {
-        assert_eq!(save["label"], "opening");
-        assert_eq!(save["resume"]["point"], 1);
-    }
+    script_save(scratch.path(), "1");
 }
 
 #[test]
@@ -1379,15 +1276,10 @@ fn imported_sprite_depth_survives_a_costume_change_and_save() {
     let played = run(dir, &["run", "demo"]);
     assert!(played.status.success(), "{}", stderr_text(&played));
     let saved = script_save(dir, "depth");
-    if native_backend() {
-        let sprites = saved["view"]["sprites"].as_array().unwrap();
-        assert_eq!(sprites.len(), 2);
-        assert!(sprites[0][1].is_array() && sprites[1][1].is_array());
-        assert_eq!(sprites[0][0], sprites[0][1]);
-        assert_eq!(sprites[1][0], sprites[1][1]);
-        assert_ne!(sprites[0][1], sprites[1][1]);
-    } else {
-        assert_eq!(saved["checkpoint"]["zorders"]["mei"], -2);
-        assert_eq!(saved["checkpoint"]["zorders"]["ken"], 100);
-    }
+    let sprites = saved["view"]["sprites"].as_array().unwrap();
+    assert_eq!(sprites.len(), 2);
+    assert!(sprites[0][1].is_array() && sprites[1][1].is_array());
+    assert_eq!(sprites[0][0], sprites[0][1]);
+    assert_eq!(sprites[1][0], sprites[1][1]);
+    assert_ne!(sprites[0][1], sprites[1][1]);
 }
