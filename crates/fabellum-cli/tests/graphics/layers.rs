@@ -36,10 +36,41 @@ fn overlapping_sprites_and_dialogue_in_saved_frames() {
 #[test]
 #[ignore = "virtual display: cargo test --features e2e"]
 fn machine_builds_and_plays_graphics() {
-    let project = graphics_project("machine-gpu");
+    let project = capture("machine-gpu", MACHINE);
+    let frames = project.path().join("demo/frames");
+    let frame = |n| Frame::read(&frames.join(format!("{n}.png")));
+    frame(1).expect_color(480, 300, FRONT);
+    frame(1).expect_color(120, 300, BACKDROP);
+    frame(2).expect_color(480, 300, REAR);
+    assert!(frame(3).has_light_text());
+    frame(3).expect_color(900, 560, [20, 30, 50]);
+    frame(4).expect_color(900, 560, BACKDROP);
+    assert!(!frame(4).has_light_text());
+    assert!(frame(5).has_light_text());
+    let menu = frame(6);
+    assert!(!frame(5).has_menu_text());
+    assert!(
+        menu.menu_ink().into_iter().all(|n| n > 0),
+        "Expected two menu rows on frame 6. (frame, bright pixels per row, dialogue) {:?}",
+        (1..=8)
+            .take_while(|n| frames.join(format!("{n}.png")).exists())
+            .map(|n| {
+                let f = frame(n);
+                (n, f.menu_ink(), f.has_light_text())
+            })
+            .collect::<Vec<_>>()
+    );
+    assert!(menu.has_light_text(), "lost dialogue under menu");
+    frame(7).expect_color(900, 560, BACKDROP);
+    assert!(!frame(7).has_menu_text());
+    assert!(!frames.join("8.png").exists());
+}
+
+fn capture(tag: &str, source: &str) -> super::GraphicsProject {
+    let project = graphics_project(tag);
     let game = project.path().join("demo");
     assets(&game);
-    std::fs::write(game.join("story.fbl"), MACHINE).unwrap();
+    std::fs::write(game.join("story.fbl"), source).unwrap();
     let frames = game.join("frames");
     std::fs::create_dir(&frames).unwrap();
     let result = super::run(project.path(), &["build", "demo", "--graphics"]);
@@ -50,21 +81,26 @@ fn machine_builds_and_plays_graphics() {
         .env("FBL_SMOKE_FRAMES", &frames)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", super::stderr_text(&out));
+    eprintln!("{}", super::stderr_text(&out));
+    assert!(out.status.success(), "game exited with {}", out.status);
+    project
+}
 
-    let frame = |n| Frame::read(&frames.join(format!("{n}.png")));
-    frame(1).expect_color(480, 300, FRONT);
-    frame(1).expect_color(120, 300, BACKDROP);
-    frame(2).expect_color(480, 300, REAR);
-    assert!(frame(3).has_light_text());
-    frame(3).expect_color(900, 560, [20, 30, 50]);
-    frame(4).expect_color(900, 560, BACKDROP);
-    assert!(!frame(4).has_light_text());
-    assert!(frame(5).has_light_text());
-    assert!(frame(6).has_menu_text());
-    frame(7).expect_color(900, 560, BACKDROP);
-    assert!(!frame(7).has_menu_text());
-    assert!(!frames.join("8.png").exists());
+#[test]
+#[ignore = "virtual display: cargo test --features e2e"]
+fn both_choices_remain_visible_over_an_opaque_centered_textbox() {
+    let project = capture("centered-dialogue", super::stories::CENTERED);
+    let frames = project.path().join("demo/frames");
+    let before = Frame::read(&frames.join("1.png"));
+    before.expect_color(900, 300, [0, 0, 0]);
+    assert!(!before.has_menu_text());
+    let menu = Frame::read(&frames.join("2.png"));
+    menu.expect_color(900, 300, [0, 0, 0]);
+    assert!(
+        menu.menu_ink().into_iter().all(|n| n > 0),
+        "missing menu rows: {:?}",
+        menu.menu_ink()
+    );
 }
 
 fn assets(game: &std::path::Path) {

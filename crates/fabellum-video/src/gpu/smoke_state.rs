@@ -129,11 +129,18 @@ impl super::Gpu {
             eprintln!("failed to capture smoke frame");
             std::process::exit(1);
         };
-        if let Some(frames) = &mut self.smoke.frames
-            && let Err(err) = frames.write(&png)
-        {
-            eprintln!("failed to write smoke frame: {err}");
-            std::process::exit(1);
+        if let Some(frames) = &mut self.smoke.frames {
+            if let Err(err) = frames.write(&png) {
+                eprintln!("failed to write smoke frame: {err}");
+                std::process::exit(1);
+            }
+            eprintln!(
+                "smoke frame {}: choices={} dialogue={} overlay={}",
+                frames.count,
+                self.menu.len(),
+                self.window_visible && !self.text.is_empty(),
+                self.overlay.is_some()
+            );
         }
     }
 }

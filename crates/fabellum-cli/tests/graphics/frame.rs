@@ -49,13 +49,23 @@ impl Frame {
         );
     }
 
-    pub(super) fn has_menu_text(&self) -> bool {
-        (240..360).any(|y| {
-            (40..400).any(|x| {
-                let [r, g, _] = self.rgb(x, y);
-                r > 210 && g > 210
-            })
+    pub(super) fn menu_ink(&self) -> [usize; 2] {
+        [240, 300].map(|top| {
+            (top..top + 60)
+                .map(|y| {
+                    (40..400)
+                        .filter(|&x| {
+                            let [r, g, _] = self.rgb(x, y);
+                            r > 210 && g > 210
+                        })
+                        .count()
+                })
+                .sum()
         })
+    }
+
+    pub(super) fn has_menu_text(&self) -> bool {
+        self.menu_ink() != [0, 0]
     }
 
     pub(super) fn has_light_text(&self) -> bool {
@@ -80,4 +90,23 @@ fn pixel_probe_reads_rgba_in_top_down_game_coordinates() {
     frame.expect_color(0, 0, [200, 30, 50]);
     frame.expect_color(959, 599, [10, 40, 220]);
     assert!(!frame.has_light_text());
+}
+
+#[test]
+fn distinguishes_two_choice_rows_from_dialogue_and_hover() {
+    let mut frame = Frame {
+        name: String::new(),
+        width: 960,
+        height: 600,
+        pixels: vec![0; 960 * 600 * 4],
+    };
+    for (y, color, expected) in [
+        (480, [255, 255, 255], [0, 0]),
+        (270, [253, 249, 0], [1, 0]),
+        (330, [255, 255, 255], [1, 1]),
+    ] {
+        let start = (y * 960 + 55) * 4;
+        frame.pixels[start..start + 3].copy_from_slice(&color);
+        assert_eq!(frame.menu_ink(), expected);
+    }
 }

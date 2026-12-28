@@ -68,7 +68,10 @@ existing empty directory on the child process. The renderer writes `1.png`,
 `2.png`, etc. immediately before automatically advancing a line, pause or menu.
 It fails on collisions, capture errors or more than 64 frames. The test
 `graphics::layers::machine_builds_and_plays_graphics` checks seven frames in one
-game. Use `cargo test --features e2e graphics::` on Linux. A successful build alone
+game. Frame 6 must show both rows and retain the dialogue. On failure,
+compare the reported bright pixel counts with the smoke log for each frame.
+The centered textbox case checks that opaque dialogue cannot hide either choice.
+Use `cargo test --features e2e graphics::` on Linux. A successful build alone
 does not verify pixels or input.
 
 Run `cargo test -p fabellum-cli --test cli_e2e machine::saves` for disk
@@ -91,7 +94,7 @@ Dialogue, pauses and label chains reuse them. Each generated game runs with
 closed input. The test checks its output and reports generation time, build
 time and Rust and binary sizes.
 
-CI runs the ignored `large_games` test separately in the test job. See
+Even if the workspace test fails, CI runs the ignored `large_games` test separately in the test job. See
 `.github/workflows/ci.yml` for the Docker invocation. A cgroup v2 limit of
 at most 3 GiB is mandatory. The ten-minute timeout includes dependency builds.
 The suite covers 800 mixed groups, 65,536 lines, 800 pauses and 10,000 labels.

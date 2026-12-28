@@ -14,6 +14,21 @@ macro_rules! stories {
 }
 
 stories! {
+    CENTERED = r##"label start:
+    scene studio
+    style centered:
+        color "#808080"
+        background "#000000"
+        alpha 1.0
+        yalign 0.5
+    narrator "Question"
+    menu:
+        "First":
+            return
+        "Second":
+            return
+"##;
+
     STYLE = r#"label start:
     style cozy:
         size 30

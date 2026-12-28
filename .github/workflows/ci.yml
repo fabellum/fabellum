@@ -73,8 +73,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev xvfb xauth libgl1-mesa-dri libglx-mesa0
       - name: Test workspace including virtual display
+        id: suite
         run: cargo test --workspace --features e2e
       - name: Check large games with a hard memory limit
+        # Run even after a failing GUI assertion. Keep the suite failure visible.
+        if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure') }}
         timeout-minutes: 12
         run: |
           docker run --rm --memory=3g --memory-swap=3g \

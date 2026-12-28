@@ -105,14 +105,15 @@ impl Gpu {
             draw_texture_ex(texture, 0.0, 0.0, WHITE, params);
         }
         self.draw_sprites();
+        if self.window_visible && textbox_visible(&self.text) {
+            self.draw_textbox();
+        }
+        // A centered or opaque textbox must never paint over active choices.
         // The scene menu is decorative while the overlay is open: input goes
         // to the overlay, and drawing the menu underneath let its hover
         // highlight bleed through the dim sheet (bug #4).
         if self.overlay.is_none() {
             self.draw_menu();
-        }
-        if self.window_visible && textbox_visible(&self.text) {
-            self.draw_textbox();
         }
         self.draw_overlay();
     }
