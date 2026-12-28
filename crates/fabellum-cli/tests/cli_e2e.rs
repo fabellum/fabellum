@@ -17,6 +17,19 @@ fn fabellum() -> Command {
     cli
 }
 
+fn terminal_cli(args: &[&str]) -> Command {
+    let mut cli = fabellum();
+    if let [verb @ ("run" | "build"), rest @ ..] = args
+        && std::env::var_os("FBL_E2E_FSM").is_some()
+        && !rest.contains(&"--fsm")
+    {
+        cli.arg(verb).arg("--fsm").args(rest);
+    } else {
+        cli.args(args);
+    }
+    cli
+}
+
 /// A unique scratch directory for one test, removed on drop.
 struct Scratch(PathBuf);
 
@@ -40,9 +53,8 @@ impl Drop for Scratch {
 }
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    fabellum()
+    terminal_cli(args)
         .current_dir(dir)
-        .args(args)
         .output()
         .expect("run fabellum")
 }
@@ -99,10 +111,9 @@ fn run_finds_the_binary_when_cargo_target_dir_is_set() {
     // generated game must still own its binary where the CLI looks (AUD-12).
     let shared = scratch.path().join("shared");
     std::fs::create_dir_all(&shared).expect("shared target dir");
-    let out = fabellum()
+    let out = terminal_cli(&["run", "demo"])
         .current_dir(scratch.path())
         .env("CARGO_TARGET_DIR", &shared)
-        .args(["run", "demo"])
         .output()
         .expect("run fabellum");
     assert!(out.status.success(), "{}", stderr_text(&out));

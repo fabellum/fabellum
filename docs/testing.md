@@ -4,6 +4,16 @@ Run `cargo test --workspace -- --test-threads=2` for the default suite.
 It includes terminal playthroughs, import, native builds, the graphics fixture
 compiler and the PNG reader. Rust lists windowed cases as ignored.
 
+## Terminal backend parity
+
+Run `scripts/test-terminal-fsm.sh` after the workspace suite. CI runs both.
+The script selects the same CLI tests with `--fsm` on build and run. A slot
+format check verifies that the generated game actually uses the selected
+backend. New terminal tests join the shared suite automatically. Keep checks
+of legacy JSON and replay in the explicit exclusions in the script. Tests
+under `scenarios::machine` select their own backends and run in the workspace
+suite, including the comparison of music and scene order after a load.
+
 ## Virtual display
 
 On Ubuntu install `xvfb xauth libgl1-mesa-dri libglx-mesa0 libasound2-dev`

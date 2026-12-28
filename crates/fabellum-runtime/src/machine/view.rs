@@ -105,6 +105,11 @@ impl View {
     }
 
     pub async fn restore<S: Durable, R: Renderer>(&self, game: &mut Game<R>, previous: &Self) {
+        let music = match self.music.and_then(cue::<S>) {
+            Some(Action::Music(Some(name), _)) => Some(name.to_owned()),
+            _ => None,
+        };
+        game.restore_music(music).await;
         game.clear_stage();
         if let Some(Action::Scene(image, variant, _)) = self.scene.and_then(cue::<S>) {
             let mut scene = game.scene(image);
@@ -141,11 +146,6 @@ impl View {
             game.restore_dialogue(language(lang), speaker, text);
         }
         game.restore_language(language(self.language));
-        let music = match self.music.and_then(cue::<S>) {
-            Some(Action::Music(Some(name), _)) => Some(name.to_owned()),
-            _ => None,
-        };
-        game.restore_music(music).await;
         if previous.ambient != self.ambient {
             if let Some(Action::Ambient(Some(name), _)) = self.ambient.and_then(cue::<S>) {
                 game.play_ambient(name, None).await;

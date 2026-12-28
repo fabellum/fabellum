@@ -208,3 +208,31 @@ label start:
     assert!(!stdout_text(&failure).contains("more"));
     assert_eq!(fs::read_to_string(game.join("saves")).unwrap(), "occupied");
 }
+
+#[test]
+fn loading_restores_music_before_the_scene_on_both_backends() {
+    let source = r#"label start:
+    menu:
+        "New":
+            music "theme.ogg"
+            scene office
+            show mei annoyed
+            jump checkpoint
+        "Load":
+            load "auto"
+label checkpoint:
+    save "auto"
+    narrator "back"
+"#;
+    let story = Story::build("music-on-load", source);
+    story.play("1\n");
+    let reference = story.play("2\n");
+    assert!(
+        stdout_text(&reference)
+            .contains("[music: theme.ogg]\n[scene: office]\n[show mei (annoyed)]")
+    );
+    build(&story, source);
+    story.play("1\n");
+    let loaded = story.play("2\n");
+    assert_eq!(stdout_text(&loaded), stdout_text(&reference));
+}

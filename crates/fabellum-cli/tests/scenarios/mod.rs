@@ -87,7 +87,13 @@ fn missing_and_truncated_saves_keep_the_current_story_alive() {
         narrator "Still playing"
 "#,
     );
-    let slot = story.0.path().join("demo/saves/broken.json");
+    let saves = story.0.path().join("demo/saves");
+    let slot = if std::env::var_os("FBL_E2E_FSM").is_some() {
+        std::fs::create_dir_all(saves.join("fsm")).unwrap();
+        saves.join("fsm/62726f6b656e.json")
+    } else {
+        saves.join("broken.json")
+    };
     for content in [
         None,
         Some("{"),
@@ -292,4 +298,14 @@ fn oversized_fades_are_rejected_before_codegen() {
             );
         }
     }
+}
+
+#[test]
+fn terminal_suite_writes_the_selected_slot_format() {
+    let story = Story::build("slot-format", "label start:\n    save \"a\"\n    return\n");
+    story.play("");
+    let saves = story.0.path().join("demo/saves");
+    let native = std::env::var_os("FBL_E2E_FSM").is_some();
+    assert_eq!(saves.join("fsm/61.json").is_file(), native);
+    assert_eq!(saves.join("a.json").is_file(), !native);
 }
