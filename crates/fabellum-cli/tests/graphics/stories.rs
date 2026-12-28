@@ -14,6 +14,13 @@ macro_rules! stories {
 }
 
 stories! {
+    NEW_GLYPHS = r#"label start:
+    scene studio
+    narrator "AAAA"
+    narrator "WWWW"
+    narrator "AAAA"
+"#;
+
     CENTERED = r##"label start:
     scene studio
     style centered:

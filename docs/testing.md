@@ -70,6 +70,7 @@ It fails on collisions, capture errors or more than 64 frames. The test
 `graphics::layers::machine_builds_and_plays_graphics` checks seven frames in one
 game. Frame 6 must show both rows and retain the dialogue. On failure,
 compare the reported bright pixel counts with the smoke log for each frame.
+The new glyph case checks that a capture between lines preserves both new and cached letters.
 The centered textbox case checks that opaque dialogue cannot hide either choice.
 Use `cargo test --features e2e graphics::` on Linux. A successful build alone
 does not verify pixels or input.
@@ -106,4 +107,7 @@ the CLI and its descendants every 50 ms. RSS values are unavailable on macOS.
 - `rustc_hwm_kib` is the largest observed VmHWM of one rustc process.
 
 The sampler can miss short-lived processes and peaks between observations.
-Large builds fail if no compiler was observed.
+Large builds fail on missing samples or when the sampled process tree exceeds
+1 GiB or a single compiler exceeds 768 MiB. The first Linux run peaked at
+563,620 KiB and 373,464 KiB respectively across the five builds. The 3 GiB
+container limit includes page cache and remains a separate safety measure.

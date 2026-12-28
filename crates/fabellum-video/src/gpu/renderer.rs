@@ -282,17 +282,6 @@ impl Renderer for Gpu {
     }
 
     fn screenshot(&self) -> Option<Vec<u8>> {
-        // The framebuffer is only valid until the next swap, and this runs
-        // after the presented frame was already swapped out. Redraw the
-        // current scene state, then read it back in the same breath so the
-        // capture sees real pixels instead of an undefined (black) buffer.
-        self.draw();
-        let image = macroquad::texture::get_screen_data();
-        // glReadPixels hands the frame back bottom-up while every other
-        // image in the engine is top-down: flip the rows before encoding,
-        // or the thumbnail lands mirrored on the Y axis.
-        let mut pixels = image.bytes;
-        crate::capture::flip_rows(&mut pixels, usize::from(image.width));
-        crate::capture::encode_png(&pixels, u32::from(image.width), u32::from(image.height))
+        crate::capture::render_png(|| self.draw())
     }
 }

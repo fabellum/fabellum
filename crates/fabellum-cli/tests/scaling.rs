@@ -91,6 +91,11 @@ fn sample(root: u32, rows: &[String]) -> (u64, u64) {
     (total, peak)
 }
 
+// Roughly twice the peak samples from the Linux large-games baseline.
+fn within_budget(tree_kib: u64, compiler_kib: u64) -> bool {
+    (1..=1024 * 1024).contains(&tree_kib) && (1..=768 * 1024).contains(&compiler_kib)
+}
+
 fn measure(command: &mut Command, large: bool) {
     let start = Instant::now();
     let mut child = command.spawn().unwrap();
@@ -119,7 +124,10 @@ fn measure(command: &mut Command, large: bool) {
         eprintln!("tree_rss_kib={tree} rustc_hwm_kib={compiler}");
     }
     if large {
-        assert!(tree > 0 && compiler > 0, "no rustc samples");
+        assert!(
+            within_budget(tree, compiler),
+            "missing sample or memory regression: tree={tree} KiB (limit 1 GiB), rustc={compiler} KiB (limit 768 MiB)"
+        );
         if let Ok(peak) = fs::read_to_string("/sys/fs/cgroup/memory.peak") {
             eprintln!("container_peak_bytes={}", peak.trim());
         }
@@ -212,4 +220,13 @@ fn small_games() {
 #[ignore = "requires isolated Linux cgroup <= 3 GiB"]
 fn large_games() {
     suite(true);
+}
+
+#[test]
+fn memory_limits_cover_the_linux_baseline_but_reject_regressions() {
+    assert!(within_budget(563_620, 373_464));
+    assert!(within_budget(1_048_576, 786_432));
+    assert!(!within_budget(1_048_577, 373_464));
+    assert!(!within_budget(563_620, 786_433));
+    assert!(!within_budget(0, 0));
 }

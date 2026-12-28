@@ -6,11 +6,36 @@
 
 use std::io::Cursor;
 
-/// Encodes `pixels` (RGBA8, row-major, 4 bytes per pixel) as a PNG of
-/// `width` × `height`.
-///
-/// Returns `None` when the buffer does not match the dimensions or the
-/// encoder refuses the frame — a missing thumbnail is never fatal.
+/// Redraw offscreen through the same backend that manages the glyph atlas.
+/// Macroquad 0.4.16 `grab_screen` binds a texture behind miniquad's cache.
+/// A glyph uploaded immediately afterwards can then land in the wrong texture.
+pub(crate) fn render_png(draw: impl FnOnce()) -> Option<Vec<u8>> {
+    use macroquad::{
+        camera::{Camera2D, pop_camera_state, push_camera_state, set_camera},
+        math::{Rect, vec2},
+        texture::render_target,
+        window::{screen_dpi_scale, screen_height, screen_width},
+    };
+    let size = vec2(screen_width(), screen_height());
+    let pixels = (size * screen_dpi_scale()).round().as_uvec2();
+    let width = u16::try_from(pixels.x).ok()?;
+    let height = u16::try_from(pixels.y).ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let target = render_target(pixels.x, pixels.y);
+    let mut camera = Camera2D::from_display_rect(Rect::new(0., 0., size.x, size.y));
+    camera.render_target = Some(target.clone());
+    push_camera_state();
+    set_camera(&camera);
+    draw();
+    // Flush this pass before reading it and restore the caller's camera.
+    pop_camera_state();
+    let mut image = target.texture.get_texture_data();
+    flip_rows(&mut image.bytes, usize::from(width));
+    encode_png(&image.bytes, pixels.x, pixels.y)
+}
+
 /// Flips a row-major RGBA8 buffer vertically in place: the first row becomes
 /// the last, the second the second-to-last, and so on. Pixels inside a row
 /// keep their left-to-right order — only the row order changes.

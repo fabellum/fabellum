@@ -248,3 +248,14 @@ fn machine_restores_timer_and_saves_the_remaining_pause_again() {
         assert!(!frames.join("3.png").exists());
     }
 }
+
+#[test]
+#[ignore = "virtual display: cargo test --features e2e"]
+fn capture_preserves_cached_and_new_glyphs() {
+    let project = capture("new-glyphs", super::stories::NEW_GLYPHS);
+    let frames = project.path().join("demo/frames");
+    for n in 1..=3 {
+        let frame = Frame::read(&frames.join(format!("{n}.png")));
+        assert!(frame.has_light_text(), "missing dialogue in frame {n}");
+    }
+}
