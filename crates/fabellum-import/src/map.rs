@@ -18,6 +18,7 @@ mod audio;
 mod backfill;
 mod condition;
 mod define;
+mod depth;
 mod dialogue;
 mod display;
 mod flat;
@@ -45,7 +46,7 @@ use std::rc::Rc;
 pub(crate) use translate::merge_pairs;
 
 /// Words that introduce a position or transition, never a sprite expression.
-const POSITION_WORDS: [&str; 4] = ["at", "with", "behind", "zorder"];
+const POSITION_WORDS: [&str; 5] = ["at", "with", "behind", "zorder", "before"];
 
 /// Maps scanned Ren'Py lines to a [`Mapped`], knowing no variables beyond
 /// this script's own and no labels beyond the ones this script defines.

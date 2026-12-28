@@ -60,6 +60,8 @@ impl Mapper {
         let Some((number, indent, image, props)) = self.scene_block.take() else {
             return;
         };
+        // The closed block emits a scene: the simulated display list resets.
+        self.depth.clear();
         let line = Line {
             number,
             indent,

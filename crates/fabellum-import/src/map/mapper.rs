@@ -115,6 +115,9 @@ pub(super) struct Mapper {
     /// since the last dialogue line; a dialogue line clears this to `None`,
     /// after which a standalone `with` is a visual no-op (spec §8).
     pub(super) last_display: Option<(usize, bool)>,
+    /// Simulated display list behind `behind`/`before` placements: the
+    /// depth each mapped `show` carries on screen (see `depth`).
+    pub(super) depth: super::depth::Depth,
 }
 
 /// One open `menu:` header (AUD-07). `indent` is the level at or below which

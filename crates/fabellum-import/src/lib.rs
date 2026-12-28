@@ -1098,9 +1098,9 @@ label start:
              transform center:\n    xalign 0.5\n    yalign 0.5\n\
              transform truecenter:\n    xalign 0.5\n    yalign 0.5\n\
              transform right:\n    xalign 1\n    yalign 0.5\n\
-             label start:\n    show a at topleft\n    show b at topright\n\
-             show c at bottomleft\n    show d at bottomright\n\
-             show e at center\n    show f at truecenter\n    show g at right\n"
+             label start:\n    show a at topleft\n    show b at topright zorder 8\n\
+             show c at bottomleft zorder 16\n    show d at bottomright zorder 24\n\
+             show e at center zorder 32\n    show f at truecenter zorder 40\n    show g at right zorder 48\n"
         );
     }
 
@@ -1143,7 +1143,7 @@ label start:
 
     #[test]
     fn words_after_a_parameterized_placement_are_dropped_extras() {
-        let result = imported("label start:\n    show mei at n(20.0) behind rain\n");
+        let result = imported("label start:\n    show mei at n(20.0) wiggle wiggle\n");
         assert_eq!(result.script, "label start:\n    show mei at n(20.0)\n");
         assert!(
             result.warnings[0]
@@ -1753,7 +1753,7 @@ label start:
         let result = imported("label start:\n    show mei\n    show kenji\n    with dissolve\n");
         assert_eq!(
             result.script,
-            "label start:\n    show mei\n    show kenji with dissolve\n"
+            "label start:\n    show mei\n    show kenji zorder 8 with dissolve\n"
         );
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }

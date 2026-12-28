@@ -115,6 +115,8 @@ impl Mapper {
         if dropped {
             self.warn(line, "extra `scene` details dropped");
         }
+        // A scene empties the stage: the simulated display list resets.
+        self.depth.clear();
         let variant = at.map_or_default(|v| format!(" at {v}"));
         let has_with = with.is_some();
         let transition = with.map_or_default(|t| format!(" with {}", standard_transition(&t)));
@@ -186,7 +188,9 @@ impl Mapper {
                 rest.splice(index..=index, []);
             }
         }
-        let depth = self.take_zorder(line, &mut rest);
+        let explicit = self.take_zorder(line, &mut rest);
+        let relative = self.take_relative(line, &mut rest);
+        let depth = self.depth_suffix(line, &character, explicit, relative);
         // `at` introduces the placement; everything before it is the sprite
         // expression and extra details, everything after it is the placement.
         let at = rest.iter().position(|word| *word == "at");
@@ -231,10 +235,10 @@ impl Mapper {
     }
 
     /// Only a complete integer literal can be carried into the script.
-    fn take_zorder(&mut self, line: &Line, words: &mut Vec<&str>) -> String {
-        let Some(index) = words.iter().position(|word| *word == "zorder") else {
-            return String::new();
-        };
+    /// Returns the parsed depth; the clause is removed from `words` either
+    /// way, and an unsupported value warns.
+    fn take_zorder(&mut self, line: &Line, words: &mut Vec<&str>) -> Option<i32> {
+        let index = words.iter().position(|word| *word == "zorder")?;
         let end = words[index + 1..]
             .iter()
             .position(|word| POSITION_WORDS.contains(word) || *word == "onlayer")
@@ -244,12 +248,10 @@ impl Mapper {
             _ => None,
         };
         words.drain(index..end);
-        if let Some(depth) = value {
-            format!(" zorder {depth}")
-        } else {
+        if value.is_none() {
             self.warn(line, "`zorder` dropped; expected a signed 32-bit integer");
-            String::new()
         }
+        value
     }
 
     /// Resolves the `at` clause starting at `index` in `rest` into a
@@ -308,6 +310,7 @@ impl Mapper {
             );
             return;
         };
+        self.depth.hide(&character);
         let mut extras: Vec<&str> = words.collect();
         // The `with` clause is kept: Fabellum Script carries transitions on
         // `show` and `hide` as well (spec §4.3). A parameterized transition
