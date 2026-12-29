@@ -47,7 +47,9 @@ impl<R: Renderer> Game<R> {
     /// report none.
     #[must_use]
     pub fn take_rollback_request(&mut self) -> Option<usize> {
-        self.renderer.take_rollback_request()
+        self.renderer
+            .take_rollback_request()?
+            .checked_add(self.journal.first())
     }
 
     /// Grabs the current frame as PNG bytes (the save thumbnail); renderers
@@ -58,8 +60,7 @@ impl<R: Renderer> Game<R> {
     }
 
     pub(super) fn announce(&mut self, entry: JournalEntry) {
-        let index = self.journal.len();
-        self.journal.push(entry);
+        let index = self.journal.push(entry);
         self.renderer.update_journal(self.journal.entries(), index);
     }
 }

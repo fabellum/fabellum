@@ -87,7 +87,7 @@ impl Gpu {
         self.clear_sprites();
         self.menu.clear();
         self.hover = None;
-        self.text.clear();
+        self.dialogue.clear();
         self.speaker.clear();
         loop {
             self.draw();

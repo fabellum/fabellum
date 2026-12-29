@@ -36,9 +36,10 @@ impl Gpu {
     /// exercise the overlay drawing without real input: Main, Save, Load,
     /// Rollback, then closed.
     async fn smoke_overlay_cycle(&mut self) {
-        self.overlay = Some(Overlay::new(
+        self.overlay = Some(Overlay::shared_on(
+            crate::overlay::Screen::Main,
             &self.slot_list(),
-            &self.journal,
+            self.journal.clone(),
             screen_width(),
             screen_height(),
         ));
@@ -61,9 +62,10 @@ impl Gpu {
     /// Drives a scripted rollback: open the overlay, click through to the
     /// Rollback screen, then pick the row carrying journal entry `target`.
     pub(super) async fn smoke_rollback_cycle(&mut self, target: usize) {
-        self.overlay = Some(Overlay::new(
+        self.overlay = Some(Overlay::shared_on(
+            crate::overlay::Screen::Main,
             &self.slot_list(),
-            &self.journal,
+            self.journal.clone(),
             screen_width(),
             screen_height(),
         ));

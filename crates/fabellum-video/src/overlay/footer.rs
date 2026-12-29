@@ -27,7 +27,7 @@ pub enum FooterButton {
 
 /// The bar's button labels, rendered left to right.
 impl FooterButton {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::First => "|<",
             Self::MidToFirst => "<<",

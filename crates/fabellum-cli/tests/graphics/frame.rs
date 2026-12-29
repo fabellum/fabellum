@@ -69,7 +69,18 @@ impl Frame {
     }
 
     pub(super) fn has_light_text(&self) -> bool {
-        (450..600).any(|y| (40..400).any(|x| self.rgb(x, y).iter().all(|&channel| channel > 210)))
+        self.has_ink(40..400, 450..600)
+    }
+
+    pub(super) fn has_ink(
+        &self,
+        xs: std::ops::Range<usize>,
+        mut ys: std::ops::Range<usize>,
+    ) -> bool {
+        ys.any(|y| {
+            xs.clone()
+                .any(|x| self.rgb(x, y).iter().all(|&channel| channel > 210))
+        })
     }
 }
 

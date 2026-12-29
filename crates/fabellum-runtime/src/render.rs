@@ -194,7 +194,7 @@ pub trait Renderer {
     fn take_load_request(&mut self) -> Option<String> {
         None
     }
-    /// Takes the overlay's pending rollback request (the journal index to
+    /// Takes the overlay's pending rollback request (the index within the latest journal slice to
     /// rewind to), clearing it; renderers without an overlay report none
     /// (default).
     #[must_use]

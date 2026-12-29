@@ -138,7 +138,7 @@ impl super::Gpu {
                 "smoke frame {}: choices={} dialogue={} overlay={}",
                 frames.count,
                 self.menu.len(),
-                self.window_visible && !self.text.is_empty(),
+                self.window_visible && !self.dialogue.as_str().is_empty(),
                 self.overlay.is_some()
             );
         }

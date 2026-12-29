@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+include!("../src/main.rs");
+
+#[derive(Default)]
+struct Ui {
+    pauses: usize,
+    rewind: bool,
+    repeated: bool,
+}
+impl Renderer for Ui {
+    async fn pause(&mut self) {
+        self.pauses += 1;
+    }
+    async fn narrate(&mut self, _: &str) {
+        if !self.repeated {
+            assert_eq!(self.pauses, 4096);
+            self.repeated = true;
+            self.rewind = true;
+        } else {
+            assert_eq!(self.pauses, 4096 + 2048);
+        }
+    }
+    fn take_rollback_request(&mut self) -> Option<usize> {
+        std::mem::take(&mut self.rewind).then_some(0)
+    }
+    async fn choose(&mut self, _: Option<&str>, _: &[&str]) -> usize {
+        panic!()
+    }
+    async fn scene(&mut self, _: &str, _: Option<&str>, _: Option<&str>) {}
+    async fn show(
+        &mut self,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&Transform>,
+        _: Option<&str>,
+        _: Option<i32>,
+    ) {
+    }
+    async fn hide(&mut self, _: &str, _: Option<&str>) {}
+    async fn say(&mut self, _: &str, _: &str) {
+        panic!()
+    }
+}
+#[test]
+fn rewind() {
+    fabellum_runtime::block_on(fabellum_runtime::machine::play(
+        Game::with_renderer(Ui::default()),
+        Story::default(),
+    ))
+    .unwrap();
+}

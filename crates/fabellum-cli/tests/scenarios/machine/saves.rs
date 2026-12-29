@@ -146,13 +146,29 @@ label start:
                 narrator "done"
 "#,
     );
+    run_ui(&story, include_str!("interface.rs.txt"), 2);
+}
+
+#[test]
+fn rollback_uses_the_first_retained_wait_after_journal_eviction() {
+    let story = Story(Scratch::new("fsm-window"));
+    build(
+        &story,
+        r#"label start:
+    let i = 0
+    while i < 4096:
+        pause
+        i += 1
+    narrator "done"
+"#,
+    );
+    run_ui(&story, include_str!("window.rs.txt"), 2048);
+}
+
+fn run_ui(story: &Story, source: &str, index: usize) {
     let project = story.0.path().join("demo/.fabellum/build");
     fs::create_dir(project.join("tests")).unwrap();
-    fs::write(
-        project.join("tests/ui.rs"),
-        include_str!("interface.rs.txt"),
-    )
-    .unwrap();
+    fs::write(project.join("tests/ui.rs"), source).unwrap();
     let result = std::process::Command::new("cargo")
         .current_dir(project)
         .args([
@@ -173,7 +189,7 @@ label start:
         stdout_text(&result)
     );
     assert!(
-        stderr_text(&result).contains("fabellum: rolled back to 2"),
+        stderr_text(&result).contains(&format!("fabellum: rolled back to {index}\n")),
         "{}",
         stderr_text(&result)
     );

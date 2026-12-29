@@ -23,8 +23,8 @@ pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Resul
         if let Some(log) = &mut history
             && journaled(&action, game.in_main_menu())
         {
-            let index = game.journal().len();
-            log.truncate(index);
+            log.discard_before(game.journal().first());
+            log.truncate(game.journal().end());
             if let Err(e) = remember(log, &session, &view) {
                 eprintln!("fabellum: cannot retain rollback history: {e}");
                 history = None;
@@ -66,7 +66,7 @@ pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Resul
         if let Some(slot) = load.or_else(|| game.take_load_request()) {
             if let Some((saved, display)) = disk::load::<S>(&slot) {
                 if let Some(log) = &mut history {
-                    log.truncate(0);
+                    *log = History::new(BUDGET);
                 }
                 game.truncate_history(0);
                 display.restore::<S, R>(&mut game, &view).await;

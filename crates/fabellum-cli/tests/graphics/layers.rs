@@ -296,3 +296,16 @@ fn a_scene_reloads_after_eviction_and_a_corrupt_gallery_tile_is_skipped() {
         Frame::read(&frames.join(format!("{number}.png"))).expect_color(120, 300, color);
     }
 }
+
+#[test]
+#[ignore = "virtual display: cargo test --features e2e"]
+fn proportional_dialogue_wraps_wide_letters_and_respects_the_right_margin() {
+    let project = capture("glyph-widths", super::stories::GLYPH_WIDTHS);
+    let frames = project.path().join("demo/frames");
+    for (n, wrapped) in [(1, true), (2, false)] {
+        let frame = Frame::read(&frames.join(format!("{n}.png")));
+        assert!(frame.has_ink(40..400, 450..480));
+        assert_eq!(frame.has_ink(40..400, 484..510), wrapped);
+        assert!(!frame.has_ink(922..960, 450..510));
+    }
+}

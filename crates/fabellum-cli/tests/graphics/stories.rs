@@ -14,6 +14,12 @@ macro_rules! stories {
 }
 
 stories! {
+    GLYPH_WIDTHS = r#"label start:
+    scene studio
+    narrator "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+    narrator "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
+"#;
+
     EVICTION = r#"image cg_damaged = "assets/damaged.png"
 label start:
     scene studio

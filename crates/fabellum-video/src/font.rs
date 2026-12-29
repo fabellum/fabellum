@@ -17,7 +17,7 @@ use fontdue::{Font as RasterFont, FontSettings};
 pub(crate) const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/DejaVuSans.ttf");
 
 /// Parses the bundled font once and caches it for the process lifetime.
-fn raster_font() -> &'static RasterFont {
+pub(crate) fn raster_font() -> &'static RasterFont {
     static FONT: OnceLock<RasterFont> = OnceLock::new();
     FONT.get_or_init(|| {
         RasterFont::from_bytes(FONT_BYTES, FontSettings::default())

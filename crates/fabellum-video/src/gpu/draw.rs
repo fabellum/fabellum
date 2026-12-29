@@ -4,7 +4,7 @@
 //! Frame painting for the GPU backend: backdrop, sprites, menu, and the
 //! dialogue text box. The async driving lives in [`super::Gpu`].
 
-use std::str::FromStr;
+use num_traits::ToPrimitive;
 
 use macroquad::color::Color;
 use macroquad::color::colors::{GRAY, WHITE, YELLOW};
@@ -24,11 +24,9 @@ use crate::layout::{
 };
 use crate::menu::{ROW_HEIGHT, band_top, baseline_in_row, caption_baseline, row_index_at};
 use crate::overlay::{Overlay, Row, Screen, footer};
-use crate::textbox::{char_capacity, wrap_text};
 
 use super::Gpu;
 
-const CHAR_WIDTH: f32 = 12.0;
 /// The dialogue text size the layout is tuned for; `style size` scales it.
 const TEXT_SIZE: f32 = 24.0;
 /// The menu prompt size.
@@ -46,12 +44,8 @@ const CELL_DATE_TINT: Color = Color::new(0.72, 0.72, 0.72, 1.0);
 /// The `3/7` page counter size below a paginated grid.
 const PAGE_COUNTER_SIZE: f32 = 16.0;
 
-/// macroquad's `TextParams` wants the font size as `u16`, while `style size`
-/// is an `f32` and workspace pedantic forbids `as` casts — so convert through
-/// the rounded decimal string. Sizes that cannot be represented (negative,
-/// NaN, past `u16::MAX`) become 0; the old `as` cast wrapped them to garbage.
 fn font_size(size: f32) -> u16 {
-    u16::from_str(&format!("{size:.0}")).unwrap_or(0)
+    size.round_ties_even().to_u16().unwrap_or(1).max(1)
 }
 
 /// Draws `texture` fitted inside the `area_w`×`area_h` box at `x`, `y`,
@@ -105,7 +99,7 @@ impl Gpu {
             draw_texture_ex(texture, 0.0, 0.0, WHITE, params);
         }
         self.draw_sprites();
-        if self.window_visible && textbox_visible(&self.text) {
+        if self.window_visible && textbox_visible(self.dialogue.as_str()) {
             self.draw_textbox();
         }
         // A centered or opaque textbox must never paint over active choices.
@@ -141,12 +135,8 @@ impl Gpu {
                 let base = placeholder_color(&sprite.name);
                 let color = Color::new(base.r, base.g, base.b, base.a * placed.alpha);
                 draw_rectangle(placed.x, placed.y, placed.width, placed.height, color);
-                let label = match &sprite.expression {
-                    Some(expression) => format!("{} ({expression})", sprite.name),
-                    None => sprite.name.clone(),
-                };
                 let tint = Color::new(1.0, 1.0, 1.0, placed.alpha);
-                self.draw_line(&label, placed.x, placed.y - 10.0, 20.0, tint);
+                self.draw_line(&sprite.label, placed.x, placed.y - 10.0, 20.0, tint);
             }
         }
     }
@@ -191,12 +181,10 @@ impl Gpu {
             self.style.alpha.unwrap_or(0.75),
         );
         draw_rectangle(0.0, top, screen_width(), TEXTBOX_HEIGHT, shade);
-        // `style size` scales the whole textbox: glyph size, line spacing,
-        // and the character slot width used for wrapping.
-        let scale = self.style.size.unwrap_or(TEXT_SIZE) / TEXT_SIZE;
-        let char_width = CHAR_WIDTH * scale;
+        let size = font_size(self.style.size.unwrap_or(TEXT_SIZE));
+        let text_size = f32::from(size);
+        let scale = text_size / TEXT_SIZE;
         let line_height = LINE_HEIGHT * scale;
-        let text_size = TEXT_SIZE * scale;
         // Baselines derive from the font's own metrics at the drawn size, so
         // the ink stays inside the textbox whatever ascent the font has.
         let (ascent, _descent) = metrics(text_size);
@@ -209,19 +197,24 @@ impl Gpu {
             let baseline = speaker_baseline(top, ascent, scale);
             self.draw_line(&self.speaker, 40.0, baseline, text_size, tint);
         }
-        // How many characters fit across the usable width; the helper guards a
-        // degenerate slot width and caps the count, so a bad `style size`
-        // cannot spin the walk (AUD-06).
-        let usable = screen_width() - 80.0;
-        let max_chars = char_capacity(usable, char_width);
-        let lines = wrap_text(&self.text, max_chars);
+        let lines = self.dialogue.lines(
+            screen_width() - 80.,
+            size,
+            macroquad::window::screen_dpi_scale(),
+        );
         let mut base = first_line_baseline(top, has_speaker, ascent, scale);
         let tint = self
             .style
             .color
             .map_or(WHITE, |rgb| Color::new(rgb[0], rgb[1], rgb[2], 1.0));
-        for line in &lines {
-            self.draw_line(line, 40.0, base, text_size, tint);
+        for range in lines.iter() {
+            self.draw_line(
+                &self.dialogue.as_str()[range.clone()],
+                40.0,
+                base,
+                text_size,
+                tint,
+            );
             base += line_height;
         }
     }
@@ -261,10 +254,9 @@ impl Gpu {
             self.draw_line(&row.text, 40.0, baseline, MENU_TEXT_SIZE, color);
             row_top += ROW_HEIGHT;
         }
-        if let Some((page, total)) = overlay.page_info() {
-            let counter = format!("{page}/{total}");
+        if let Some(counter) = overlay.counter() {
             self.draw_centered(
-                &counter,
+                counter,
                 0.0,
                 screen_width(),
                 row_top + 26.0,
@@ -312,26 +304,11 @@ impl Gpu {
             draw_rectangle(*x, *y, *w, *h, border);
             draw_rectangle(*x + 2.0, *y + 2.0, *w - 4.0, *h - 4.0, CELL_FILL);
             let baseline = *y + (*h + ascent - descent) / 2.0;
-            self.draw_centered(
-                &button.to_string(),
-                *x,
-                *w,
-                baseline,
-                PAGE_COUNTER_SIZE,
-                WHITE,
-            );
+            self.draw_centered(button.label(), *x, *w, baseline, PAGE_COUNTER_SIZE, WHITE);
         }
-        if let Some((page, total)) = overlay.page_info() {
-            let counter = format!("{page}/{total}");
+        if let Some(counter) = overlay.counter() {
             let (cx, cy) = layout.counter;
-            self.draw_centered(
-                &counter,
-                cx - 60.0,
-                120.0,
-                cy + 6.0,
-                PAGE_COUNTER_SIZE,
-                GRAY,
-            );
+            self.draw_centered(counter, cx - 60.0, 120.0, cy + 6.0, PAGE_COUNTER_SIZE, GRAY);
         }
     }
 

@@ -85,6 +85,15 @@ The renderer polls up to four background requests per frame, checks file
 timestamps at most once per second per cached path and retries a failed load
 after five seconds or when a timestamp change is detected.
 
+The proportional dialogue case checks two equal-length lines. Only the wide
+letters should reach a second row, and neither line should enter the right
+margin. The display-free overlay tests resize the window between selection
+and activation, then check the selected save or rollback target.
+
+The generated `window.rs.txt` adapter requests row zero after 4096 pauses
+and a final line. It verifies the absolute rollback position and the number
+of waits replayed after the oldest half of the journal has expired.
+
 Run `cargo test -p fabellum-cli --test cli_e2e machine::saves` for disk
 validation, nested returns and repeated loads. The generated game's test
 adapter in `tests/scenarios/machine/interface.rs.txt` injects UI requests at

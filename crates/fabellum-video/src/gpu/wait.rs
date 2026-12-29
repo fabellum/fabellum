@@ -67,10 +67,10 @@ impl Gpu {
         }
         // The `overlay` statement is how a story reaches its save files
         // (Ren'Py's load screen), so open directly on the load tiles.
-        self.overlay = Some(Overlay::new_on(
+        self.overlay = Some(Overlay::shared_on(
             Screen::Load,
             &self.slot_list(),
-            &self.journal,
+            self.journal.clone(),
             screen_width(),
             screen_height(),
         ));
@@ -251,6 +251,9 @@ impl Gpu {
     }
 
     pub(super) fn poll_textures(&mut self) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.resize(screen_width(), screen_height());
+        }
         let thumbnails = self
             .overlay
             .iter()
@@ -265,15 +268,21 @@ impl Gpu {
     fn open_esc_overlay(&mut self) {
         let slots = self.slot_list();
         let overlay = if self.main_menu {
-            Overlay::new_on(
+            Overlay::shared_on(
                 Screen::ConfirmQuit,
                 &slots,
-                &self.journal,
+                self.journal.clone(),
                 screen_width(),
                 screen_height(),
             )
         } else {
-            Overlay::new(&slots, &self.journal, screen_width(), screen_height())
+            Overlay::shared_on(
+                crate::overlay::Screen::Main,
+                &slots,
+                self.journal.clone(),
+                screen_width(),
+                screen_height(),
+            )
         };
         self.overlay = Some(overlay);
     }

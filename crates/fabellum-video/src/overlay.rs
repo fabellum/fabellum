@@ -16,7 +16,9 @@
 //! graphics context.
 
 pub(crate) mod footer;
+mod input;
 mod rows;
+use std::rc::Rc;
 
 use fabellum_runtime::journal::JournalEntry;
 use fabellum_runtime::render::GalleryItem;
@@ -27,7 +29,7 @@ use crate::menu::{list_capacity, row_index_at};
 use rows::RowKind;
 use rows::{
     confirm_rows, gallery_rows, grid_page_count, grid_page_rows, load_rows, main_rows,
-    next_free_slot, page_count, page_rows, rollback_rows, save_rows,
+    next_free_slot, page_count, page_rows, save_rows,
 };
 
 pub(crate) use rows::Row;
@@ -96,7 +98,8 @@ pub(crate) struct Input {
 pub(crate) struct Overlay {
     screen: Screen,
     slots: Vec<SlotMeta>,
-    entries: Vec<JournalEntry>,
+    entries: Rc<Vec<JournalEntry>>,
+    counter: Option<String>,
     /// The CG gallery entries, for the gallery screen's tiles.
     gallery: Vec<GalleryItem>,
     /// Every row of the current screen, before pagination.
@@ -112,22 +115,39 @@ pub(crate) struct Overlay {
 
 impl Overlay {
     /// Opens on the main screen with the game's existing slots and the
-    /// rollback journal it may rewind through. The viewport size is fixed
-    /// at open time and sizes the grid pagination. Nothing is selected
+    /// rollback journal it may rewind through. The viewport sets the initial page size. Nothing is selected
     /// until the player presses an arrow key or hovers a row.
     #[must_use]
+    #[cfg(test)]
     pub(crate) fn new(
         slots: &[SlotMeta],
         entries: &[JournalEntry],
         screen_w: f32,
         screen_h: f32,
     ) -> Self {
+        Self::shared_on(
+            Screen::Main,
+            slots,
+            Rc::new(entries.to_vec()),
+            screen_w,
+            screen_h,
+        )
+    }
+
+    pub(crate) fn shared_on(
+        screen: Screen,
+        slots: &[SlotMeta],
+        entries: Rc<Vec<JournalEntry>>,
+        screen_w: f32,
+        screen_h: f32,
+    ) -> Self {
         let full = main_rows();
         let rows = full.clone();
-        Self {
+        let mut overlay = Self {
             screen: Screen::Main,
             slots: slots.to_vec(),
-            entries: entries.to_vec(),
+            entries,
+            counter: None,
             gallery: Vec::new(),
             full,
             rows,
@@ -136,12 +156,17 @@ impl Overlay {
             selected: None,
             screen_w,
             screen_h,
+        };
+        if screen != Screen::Main {
+            overlay.show(screen);
         }
+        overlay
     }
 
     /// Opens directly on `screen` instead of the main menu: the `overlay`
     /// statement uses this to land the player on the load tiles.
     #[must_use]
+    #[cfg(test)]
     pub(crate) fn new_on(
         screen: Screen,
         slots: &[SlotMeta],
@@ -159,7 +184,7 @@ impl Overlay {
     /// Esc closes the gallery and the story resumes.
     #[must_use]
     pub(crate) fn new_gallery(items: &[GalleryItem], screen_w: f32, screen_h: f32) -> Self {
-        let mut overlay = Self::new(&[], &[], screen_w, screen_h);
+        let mut overlay = Self::shared_on(Screen::Main, &[], Rc::default(), screen_w, screen_h);
         overlay.gallery = items.to_vec();
         overlay.show(Screen::Gallery);
         overlay
@@ -194,7 +219,7 @@ impl Overlay {
             return None;
         }
         let total = match self.screen {
-            Screen::Rollback => page_count(self.full.len(), self.capacity),
+            Screen::Rollback => page_count(self.entries.len().max(1), self.capacity),
             _ => grid_page_count(self.full.len(), self.capacity),
         };
         if total == 1 {
@@ -205,6 +230,7 @@ impl Overlay {
 
     /// Advances the machine with one frame of player input.
     pub(crate) fn step(&mut self, input: &Input) -> Action {
+        self.resize(input.screen_w, input.screen_h);
         if input.esc {
             return self.escape();
         }
@@ -213,142 +239,6 @@ impl Overlay {
             Screen::Main | Screen::Rollback | Screen::ConfirmQuit => self.step_list(input, count),
             Screen::Save | Screen::Load | Screen::Gallery => self.step_grid(input, count),
         }
-    }
-
-    /// Main screen: a vertical list of fixed rows.
-    fn step_list(&mut self, input: &Input, count: usize) -> Action {
-        match input.nav {
-            Nav::Up => {
-                let previous = self
-                    .selected
-                    .map_or(count - 1, |index| (index + count - 1) % count);
-                self.selected = Some(previous);
-            }
-            Nav::Down => {
-                let next = self.selected.map_or(0, |index| (index + 1) % count);
-                self.selected = Some(next);
-            }
-            Nav::Enter => {
-                let hovered = row_index_at(input.mouse_y, input.screen_h, count);
-                let index = self.selected.or(hovered);
-                return index.map_or(Action::None, |index| self.activate(index));
-            }
-            Nav::None | Nav::Left | Nav::Right => {}
-        }
-        if input.click {
-            let index = row_index_at(input.mouse_y, input.screen_h, count);
-            return index.map_or(Action::None, |index| self.activate(index));
-        }
-        Action::None
-    }
-
-    /// Save / Load screens: a grid of cells. Up/Down step by a column,
-    /// Left/Right by one cell; selection wraps in reading order. A click
-    /// on the footer bar below the tiles pages instead of selecting.
-    fn step_grid(&mut self, input: &Input, count: usize) -> Action {
-        if input.click {
-            let layout = self.footer_layout(input.screen_w, input.screen_h);
-            if let Some(button) = footer::button_at(&layout, input.mouse_x, input.mouse_y) {
-                self.goto_footer(button);
-                return Action::None;
-            }
-        }
-        let grid = Grid::new(count, input.screen_w, input.screen_h);
-        let column_step = grid.cols().min(count);
-        match input.nav {
-            Nav::Up => {
-                let previous = self
-                    .selected
-                    .map_or(count - 1, |index| (index + count - column_step) % count);
-                self.selected = Some(previous);
-            }
-            Nav::Down => {
-                let next = self
-                    .selected
-                    .map_or(0, |index| (index + column_step) % count);
-                self.selected = Some(next);
-            }
-            Nav::Left => {
-                let previous = self
-                    .selected
-                    .map_or(count - 1, |index| (index + count - 1) % count);
-                self.selected = Some(previous);
-            }
-            Nav::Right => {
-                let next = self.selected.map_or(0, |index| (index + 1) % count);
-                self.selected = Some(next);
-            }
-            Nav::Enter => {
-                let hovered = grid.index_at(input.mouse_x, input.mouse_y);
-                let index = self.selected.or(hovered);
-                return index.map_or(Action::None, |index| self.activate(index));
-            }
-            Nav::None => {}
-        }
-        if input.click {
-            let index = grid.index_at(input.mouse_x, input.mouse_y);
-            return index.map_or(Action::None, |index| self.activate(index));
-        }
-        Action::None
-    }
-
-    /// Activates a row directly, as a click on it would.
-    pub(crate) fn click_row(&mut self, index: usize) -> Action {
-        self.activate(index)
-    }
-
-    fn escape(&mut self) -> Action {
-        match self.screen {
-            Screen::Main | Screen::ConfirmQuit | Screen::Gallery => Action::Close,
-            Screen::Save | Screen::Load | Screen::Rollback => {
-                self.show(Screen::Main);
-                Action::None
-            }
-        }
-    }
-
-    fn activate(&mut self, index: usize) -> Action {
-        let Some(row) = self.rows.get(index) else {
-            return Action::None;
-        };
-        let kind = row.kind;
-        let slot = row.slot.clone();
-        let entry = row.entry;
-        let thumbnail = row.thumbnail.clone();
-        match kind {
-            RowKind::Placeholder => Action::None,
-            RowKind::PagePrev => {
-                self.goto_page(self.page.saturating_sub(1));
-                Action::None
-            }
-            RowKind::PageNext => {
-                self.goto_page(self.page + 1);
-                Action::None
-            }
-            RowKind::NewSave => Action::Save(next_free_slot(&self.slots)),
-            RowKind::Quit => Action::Quit,
-            RowKind::Item => match self.screen {
-                Screen::Main => self.open_subscreen(index),
-                Screen::Save => slot.map_or(Action::None, Action::Save),
-                Screen::Load => slot.map_or(Action::None, Action::Load),
-                Screen::Rollback => entry.map_or(Action::None, Action::Rollback),
-                Screen::ConfirmQuit => Action::Close,
-                Screen::Gallery => thumbnail.map_or(Action::None, Action::View),
-            },
-        }
-    }
-
-    /// Main-screen rows are fixed: 0 saves, 1 loads, 2 rolls back, anything
-    /// else resumes.
-    fn open_subscreen(&mut self, index: usize) -> Action {
-        let screen = match index {
-            0 => Screen::Save,
-            1 => Screen::Load,
-            2 => Screen::Rollback,
-            _ => return Action::Close,
-        };
-        self.show(screen);
-        Action::None
     }
 
     /// Switches to `screen`, filling its rows and resetting pagination and
@@ -375,9 +265,9 @@ impl Overlay {
                 self.page = self.newest_page();
             }
             Screen::Rollback => {
-                self.full = rollback_rows(&self.entries);
-                self.capacity = list_capacity(self.screen_h);
-                self.page = page_count(self.full.len(), self.capacity).saturating_sub(1);
+                self.full.clear();
+                self.capacity = list_capacity(self.screen_h).max(1);
+                self.page = page_count(self.entries.len().max(1), self.capacity).saturating_sub(1);
             }
             Screen::ConfirmQuit => {
                 self.full = confirm_rows();
@@ -424,9 +314,48 @@ impl Overlay {
             Screen::Save | Screen::Load | Screen::Gallery => {
                 grid_page_rows(&self.full, self.page, self.capacity)
             }
-            Screen::Rollback => page_rows(&self.full, self.page, self.capacity),
+            Screen::Rollback => page_rows(&self.entries, self.page, self.capacity),
             Screen::Main | Screen::ConfirmQuit => self.full.clone(),
         };
+        self.counter = self
+            .page_info()
+            .map(|(page, total)| format!("{page}/{total}"));
+    }
+
+    pub(crate) fn counter(&self) -> Option<&str> {
+        self.counter.as_deref()
+    }
+
+    fn stride(&self) -> usize {
+        if self.screen == Screen::Rollback && self.entries.len() > self.capacity {
+            rows::effective_capacity(self.capacity)
+        } else {
+            self.capacity.max(1)
+        }
+    }
+
+    pub(crate) fn resize(&mut self, w: f32, h: f32) {
+        if (w.to_bits(), h.to_bits()) == (self.screen_w.to_bits(), self.screen_h.to_bits()) {
+            return;
+        }
+        self.screen_w = w;
+        self.screen_h = h;
+        let capacity = match self.screen {
+            Screen::Rollback => list_capacity(h).max(1),
+            Screen::Save | Screen::Load | Screen::Gallery => page_capacity(w, h),
+            _ => return,
+        };
+        if capacity == self.capacity {
+            return;
+        }
+        let selected = self.selected.filter(|&i| {
+            self.rows[i].kind == RowKind::Item || self.rows[i].kind == RowKind::NewSave
+        });
+        let anchor = self.page * self.stride() + selected.unwrap_or(0);
+        self.capacity = capacity;
+        self.page = anchor / self.stride();
+        self.selected = selected.map(|_| anchor % self.stride());
+        self.rebuild();
     }
 }
 
@@ -1155,6 +1084,52 @@ mod tests {
         // The single placeholder row centers at y = 270..330; clicking it is
         // inert.
         assert_eq!(overlay.step(&click(300.0)), Action::None);
+    }
+
+    #[test]
+    fn resize_preserves_the_selected_slot_and_rebuilds_hit_targets() {
+        let mut overlay = Overlay::new_on(Screen::Load, &numbered_slots(14), &[], 960., 600.);
+        overlay.step(&nav(Nav::Down));
+        overlay.step(&nav(Nav::Right));
+        let small = Input {
+            screen_w: 300.,
+            screen_h: 200.,
+            ..Input::default()
+        };
+        overlay.step(&small);
+        assert_eq!(overlay.page_info(), Some((14, 14)));
+        assert_eq!(overlay.selected(), Some(0));
+        assert_eq!(
+            overlay.step(&Input {
+                click: true,
+                mouse_x: 150.,
+                mouse_y: 100.,
+                ..small
+            }),
+            Action::Load("14".into())
+        );
+    }
+
+    #[test]
+    fn resize_keeps_selected_rollback_target() {
+        let mut overlay = Overlay::new_on(
+            Screen::Rollback,
+            &[],
+            &vec![JournalEntry::pause(); 15],
+            960.,
+            600.,
+        );
+        overlay.step(&nav(Nav::Down));
+        assert_eq!(
+            overlay.step(&Input {
+                screen_w: 960.,
+                screen_h: 1200.,
+                nav: Nav::Enter,
+                ..Input::default()
+            }),
+            Action::Rollback(14)
+        );
+        assert_eq!(overlay.page_info(), None);
     }
 
     #[test]

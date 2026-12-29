@@ -3,62 +3,118 @@
 
 //! Dialogue text wrapping: split long lines so the textbox stays readable.
 
-/// Splits `text` into lines of at most `max_chars` characters, preferring
-/// whitespace boundaries; over-long words are split mid-word.
-pub(crate) fn wrap_text(text: &str, max_chars: usize) -> Vec<&str> {
-    if text.is_empty() || max_chars == 0 {
-        return vec![text];
+use num_traits::ToPrimitive;
+use std::cell::{Ref, RefCell};
+use std::ops::Range;
+
+#[derive(Default)]
+struct Layout {
+    key: Option<(u32, u16, u32)>,
+    lines: Vec<Range<usize>>,
+}
+
+/// The text owns its layout. Replacing the utterance invalidates all ranges.
+#[derive(Default)]
+pub(crate) struct Dialogue {
+    text: String,
+    layout: RefCell<Layout>,
+}
+
+impl From<&str> for Dialogue {
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
     }
+}
+
+impl Dialogue {
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn lines(&self, width: f32, size: u16, dpi: f32) -> Ref<'_, [Range<usize>]> {
+        let key = (width.to_bits(), size, dpi.to_bits());
+        if self.layout.borrow().key != Some(key) {
+            let font = crate::font::raster_font();
+            let px = (f32::from(size) * dpi)
+                .ceil()
+                .clamp(1., f32::from(u16::MAX));
+            let lines = wrap(&self.text, width * dpi, |prev, ch| {
+                let glyph = font.metrics(ch, px);
+                let kern = prev
+                    .and_then(|left| font.horizontal_kern(left, ch, px))
+                    .unwrap_or_default();
+                let right = glyph.xmin.to_f32().unwrap_or_default()
+                    + glyph.width.to_f32().unwrap_or_default();
+                (
+                    kern + glyph.advance_width,
+                    kern + right.max(glyph.advance_width),
+                )
+            });
+            self.layout.replace(Layout {
+                key: Some(key),
+                lines,
+            });
+        }
+        Ref::map(self.layout.borrow(), |layout| layout.lines.as_slice())
+    }
+}
+
+/// Widths are the pen advance and the right edge of the ink, including kerning.
+fn wrap(
+    text: &str,
+    width: f32,
+    measure: impl Fn(Option<char>, char) -> (f32, f32),
+) -> Vec<Range<usize>> {
     let mut lines = Vec::new();
-    let mut rest = text;
-    while !rest.is_empty() {
-        let Some((byte_cut, _)) = rest.char_indices().nth(max_chars) else {
-            lines.push(rest);
-            break;
-        };
-        let head = &rest[..byte_cut];
-        let cut = head
-            .rfind(' ')
-            .filter(|space| *space > 0)
-            .unwrap_or(byte_cut);
-        lines.push(&rest[..cut]);
-        rest = rest[cut..].trim_start();
+    let mut start = 0;
+    for paragraph in text.split('\n') {
+        let end = start + paragraph.len();
+        if start == end {
+            lines.push(start..end);
+        }
+        while start < end {
+            let mut pen = 0.;
+            let mut previous = None;
+            let mut space = None;
+            let mut cut = end;
+            for (offset, ch) in text[start..end].char_indices() {
+                if offset > 0 && ch == ' ' {
+                    space = Some(start + offset);
+                }
+                let (advance, right) = measure(previous, ch);
+                if offset > 0 && pen + right > width {
+                    cut = space.unwrap_or(start + offset);
+                    break;
+                }
+                pen += advance;
+                previous = Some(ch);
+            }
+            lines.push(start..cut);
+            start = end - text[cut..end].trim_start().len();
+        }
+        start = end + 1;
     }
     lines
 }
 
-/// Number of whole character slots that fit across `usable` pixels when each
-/// slot is `char_width` pixels wide — the `max_chars` handed to [`wrap_text`].
-///
-/// `draw_textbox` walks the usable width slot by slot (the workspace lints
-/// forbid the float→int `as` cast that would divide instead), so a `style
-/// size` of 0 or less makes `char_width` zero or negative and the walk spins
-/// forever, while a degenerate sliver of a slot width runs it for millions of
-/// rounds. Both are cut off here: a width that is not strictly positive holds
-/// no characters, and the count is capped so the GPU draw path can never hang
-/// on bad style input.
-pub(crate) fn char_capacity(usable: f32, char_width: f32) -> usize {
-    // Far beyond any readable textbox; only a degenerate slot width reaches
-    // it, so capping never changes real wrapping while bounding the walk.
-    const MAX_SLOTS: usize = 4096;
-    // A slot must be strictly wider than zero to hold a whole character:
-    // zero and negative widths never advance the walk, and NaN is
-    // incomparable (every comparison false). None of them hold a character.
-    if char_width <= 0.0 || char_width.is_nan() {
-        return 0;
-    }
-    let mut count = 0usize;
-    let mut used = 0.0;
-    while used + char_width <= usable && count < MAX_SLOTS {
-        used += char_width;
-        count += 1;
-    }
-    count
+#[cfg(test)]
+fn wrap_text(text: &str, columns: usize) -> Vec<&str> {
+    wrap(text, columns.to_f32().unwrap(), |_, _| (1., 1.))
+        .into_iter()
+        .map(|range| &text[range])
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{char_capacity, wrap_text};
+    use super::*;
 
     #[test]
     fn short_text_stays_on_one_line() {
@@ -87,28 +143,19 @@ mod tests {
     }
 
     #[test]
-    fn a_non_positive_slot_width_holds_no_characters() {
-        // A `style size` of 0 or less makes the slot width zero or negative;
-        // the capacity walk must not spin on it (AUD-06).
-        assert_eq!(char_capacity(1000.0, 0.0), 0);
-        assert_eq!(char_capacity(1000.0, -12.0), 0);
-        assert_eq!(char_capacity(1000.0, f32::NAN), 0);
+    fn tiny_viewports_and_zero_size_always_make_progress() {
+        let line = Dialogue::from("ЖЖЖ");
+        assert_eq!(line.lines(0., 24, 1.).len(), 3);
+        assert_eq!(line.lines(0., 0, 1.).len(), 3);
     }
 
     #[test]
-    fn the_slot_count_fits_the_usable_width() {
-        assert_eq!(char_capacity(100.0, 10.0), 10);
-        assert_eq!(char_capacity(95.0, 10.0), 9);
-    }
-
-    #[test]
-    fn a_degenerate_slot_width_is_capped_not_spun() {
-        // A sliver of a slot width would otherwise walk millions of rounds;
-        // the count is capped so the draw path can never hang (AUD-06).
-        let wide = char_capacity(1000.0, 1e-6);
-        let wider = char_capacity(1000.0, 1e-9);
-        assert!(wide > 0);
-        assert_eq!(wide, wider);
+    fn width_font_size_and_forced_breaks_affect_layout() {
+        let line = Dialogue::from("WWWW\nHi");
+        assert_eq!(line.lines(100., 24, 1.).len(), 2);
+        assert_eq!(line.lines(50., 24, 1.).len(), 3);
+        assert_eq!(line.lines(100., 48, 2.).len(), 3);
+        assert_eq!(line.lines(100., 24, 1.).len(), 2);
     }
 }
 
@@ -119,4 +166,11 @@ fn long_utf8_words_wrap_without_losing_text() {
     assert_eq!(lines.concat(), text);
     assert_eq!(lines.len(), 50_000_usize.div_ceil(79));
     assert_eq!(wrap_text("😀 😀😀", 3), ["😀", "😀😀"]);
+}
+
+#[test]
+fn wide_letters_need_more_lines_than_narrow_ones() {
+    let lines = |text: &str| Dialogue::from(text).lines(100., 24, 1.).len();
+    assert_eq!(lines("WWWWWWWW"), 2);
+    assert_eq!(lines("iiiiiiii"), 1);
 }

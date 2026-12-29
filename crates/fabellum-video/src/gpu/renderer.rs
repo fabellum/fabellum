@@ -23,14 +23,14 @@ impl Renderer for Gpu {
         self.menu_caption = None;
         self.hover = None;
         self.speaker.clear();
-        self.text.clear();
+        self.dialogue.clear();
         self.style = Style::default();
         self.remaining = None;
         self.overlay = None;
     }
     fn restore_dialogue(&mut self, speaker: Option<&str>, text: &str) {
         self.speaker = speaker.unwrap_or_default().into();
-        self.text = text.into();
+        self.dialogue = text.into();
     }
     fn remaining_pause(&self) -> Option<std::time::Duration> {
         self.remaining
@@ -41,7 +41,7 @@ impl Renderer for Gpu {
         self.menu_caption = None;
         self.hover = None;
         self.speaker.clear();
-        self.text = text.to_string();
+        self.dialogue = text.into();
         self.wait_advance().await;
     }
 
@@ -50,7 +50,7 @@ impl Renderer for Gpu {
         self.menu_caption = None;
         self.hover = None;
         self.speaker = speaker.to_string();
-        self.text = text.to_string();
+        self.dialogue = text.into();
         self.wait_advance().await;
     }
 
@@ -277,8 +277,9 @@ impl Renderer for Gpu {
 
     fn update_journal(&mut self, entries: &[JournalEntry], changed_from: usize) {
         let start = changed_from.min(self.journal.len()).min(entries.len());
-        self.journal.truncate(start);
-        self.journal.extend_from_slice(&entries[start..]);
+        let journal = std::rc::Rc::make_mut(&mut self.journal);
+        journal.truncate(start);
+        journal.extend_from_slice(&entries[start..]);
     }
 
     fn screenshot(&self) -> Option<Vec<u8>> {

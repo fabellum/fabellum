@@ -673,6 +673,10 @@ renderers with rollback it saves a snapshot at each of these waits. Older
 snapshots spill to a temporary file after the in-memory snapshot budget
 is reached. A storage failure can disable rollback for the session.
 
+The rollback list keeps a recent window of up to 4096 waits and 4 MiB of
+UTF-8 text including speakers. On overflow it drops the oldest half until
+both limits fit, always retaining the latest wait. Loading resets the window.
+
 Choosing an entry restores its state and presentation, discards the future
 branch and waits for input again. A restored menu accepts a new choice.
 The current music keeps playing and unlocked achievements remain unlocked.

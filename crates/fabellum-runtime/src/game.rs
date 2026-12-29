@@ -1297,7 +1297,10 @@ mod tests {
             1,
             "only the story's own input statements are journaled"
         );
-        assert_eq!(game.journal().entries()[0].text, "The story begins.");
+        assert_eq!(
+            game.journal().entries()[0].text.as_ref(),
+            "The story begins."
+        );
     }
 
     #[test]

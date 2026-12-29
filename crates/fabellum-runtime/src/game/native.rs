@@ -22,6 +22,12 @@ impl<R: Renderer> Game<R> {
     }
 
     pub(crate) fn truncate_history(&mut self, index: usize) {
+        let index = if index == 0 {
+            self.journal = crate::journal::Journal::new();
+            0
+        } else {
+            index.saturating_sub(self.journal.first())
+        };
         self.journal.truncate_to(index);
         self.renderer.update_journal(self.journal.entries(), index);
     }

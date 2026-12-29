@@ -33,7 +33,7 @@ const TRANSITION_FRAMES: f32 = 30.0;
 /// has it, a placeholder rectangle otherwise.
 struct Sprite {
     name: String,
-    expression: Option<String>,
+    label: String,
     transform: Option<Transform>,
     texture: Option<std::rc::Rc<Texture2D>>,
     zorder: i32,
@@ -48,7 +48,7 @@ pub struct Gpu {
     music: LoopChannel,
     ambient: LoopChannel,
     speaker: String,
-    text: String,
+    dialogue: crate::textbox::Dialogue,
     /// Whether the dialogue textbox is drawn: `window hide` clears it,
     /// `window show` restores it. The textbox starts visible (true).
     window_visible: bool,
@@ -73,7 +73,7 @@ pub struct Gpu {
     /// Set by the confirm-quit dialog's Yes row; every wait loop exits the
     /// run on it.
     quit_request: bool,
-    journal: Vec<JournalEntry>,
+    journal: std::rc::Rc<Vec<JournalEntry>>,
     transition: Option<TransitionState>,
     frames: u64,
     /// The scripted smoke-mode state read from the environment at startup.
@@ -102,7 +102,7 @@ impl Gpu {
             music: LoopChannel::default(),
             ambient: LoopChannel::default(),
             speaker: String::new(),
-            text: String::new(),
+            dialogue: crate::textbox::Dialogue::default(),
             window_visible: true,
             sprites: Vec::new(),
             paint_order: Vec::new(),
@@ -118,7 +118,7 @@ impl Gpu {
             view_request: None,
             main_menu: false,
             quit_request: false,
-            journal: Vec::new(),
+            journal: std::rc::Rc::default(),
             transition: None,
             frames: 0,
             smoke,
@@ -137,7 +137,7 @@ impl Gpu {
         self.hover = None;
         // A new scene resets the dialogue frame: the picture is shown without
         // the previous text or speaker (spec §4.3a).
-        self.text.clear();
+        self.dialogue.clear();
         self.speaker.clear();
         let kind = resolve_transition(transition, self.smoke.autoclose());
         if kind == Transition::None {
@@ -175,7 +175,7 @@ impl Gpu {
             &mut self.sprites,
             Sprite {
                 name: character.to_string(),
-                expression: expression.map(str::to_string),
+                label: sprite_label(character, expression),
                 transform: transform.cloned(),
                 texture,
                 zorder: zorder.unwrap_or_default(),
@@ -184,6 +184,10 @@ impl Gpu {
         self.paint_order = paint_order(&self.sprites);
         self.pump(8).await;
     }
+}
+
+fn sprite_label(name: &str, expression: Option<&str>) -> String {
+    expression.map_or_else(|| name.to_owned(), |e| format!("{name} ({e})"))
 }
 
 /// Compute horizontal slots in show order and paint back to front. Stable
@@ -223,13 +227,13 @@ impl Default for Gpu {
 
 #[cfg(test)]
 mod tests {
-    use super::{Sprite, upsert_sprite};
+    use super::{Sprite, sprite_label, upsert_sprite};
     use fabellum_runtime::render::Transform;
 
     fn sprite(name: &str, expression: Option<&str>, zoom: Option<f32>) -> Sprite {
         Sprite {
             name: name.to_string(),
-            expression: expression.map(str::to_string),
+            label: sprite_label(name, expression),
             transform: zoom.map(|zoom| Transform {
                 zoom: Some(zoom),
                 ..Transform::default()
@@ -267,7 +271,10 @@ mod tests {
         upsert_sprite(&mut sprites, sprite("mei", Some("neutral"), None));
         upsert_sprite(&mut sprites, sprite("mei", Some("happy"), None));
         assert_eq!(sprites.len(), 1);
-        assert_eq!(sprites[0].expression.as_deref(), Some("happy"));
+        assert_eq!(
+            sprites[0].label,
+            sprite_label(&sprites[0].name, Some("happy"))
+        );
     }
 
     #[test]

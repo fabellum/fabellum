@@ -105,7 +105,7 @@ pub(crate) fn load_rows(slots: &[SlotMeta]) -> Vec<Row> {
 /// Rollback screen: one row per journal entry, oldest first; a single inert
 /// placeholder when the journal is empty.
 #[must_use]
-pub(crate) fn rollback_rows(entries: &[JournalEntry]) -> Vec<Row> {
+fn rollback_rows(entries: &[JournalEntry], start: usize) -> Vec<Row> {
     if entries.is_empty() {
         return vec![placeholder("Nothing to roll back to")];
     }
@@ -116,7 +116,7 @@ pub(crate) fn rollback_rows(entries: &[JournalEntry]) -> Vec<Row> {
             text: utterance_text(entry),
             kind: RowKind::Item,
             slot: None,
-            entry: Some(index),
+            entry: Some(start + index),
             subtitle: None,
             thumbnail: None,
         })
@@ -180,7 +180,7 @@ fn placeholder(text: &str) -> Row {
 /// renderer's line format.
 fn utterance_text(entry: &JournalEntry) -> String {
     match entry.kind {
-        JournalKind::Narrator | JournalKind::Menu => entry.text.clone(),
+        JournalKind::Narrator | JournalKind::Menu => entry.text.to_string(),
         JournalKind::Say => format!(
             "{}: {}",
             entry.speaker.as_deref().unwrap_or_default(),
@@ -231,15 +231,18 @@ pub(crate) fn page_count(len: usize, capacity: usize) -> usize {
 /// The rows of one list page: its slice of `all`, plus the `Next >` /
 /// `< Prev` buttons when the list spans multiple pages.
 #[must_use]
-pub(crate) fn page_rows(all: &[Row], page: usize, capacity: usize) -> Vec<Row> {
+pub(crate) fn page_rows(all: &[JournalEntry], page: usize, capacity: usize) -> Vec<Row> {
     let total = page_count(all.len(), capacity);
     if total == 1 {
-        return all.to_vec();
+        return rollback_rows(all, 0);
     }
     let per_page = effective_capacity(capacity);
     let page = page.min(total - 1);
     let start = page * per_page;
-    let mut rows: Vec<Row> = all[start..start.saturating_add(per_page).min(all.len())].to_vec();
+    let mut rows: Vec<Row> = rollback_rows(
+        &all[start..start.saturating_add(per_page).min(all.len())],
+        start,
+    );
     if page > 0 {
         rows.push(nav_row("< Prev", RowKind::PagePrev));
     }
