@@ -368,7 +368,7 @@ fn assign_op(token: &Token) -> Option<AssignOp> {
 #[cfg(test)]
 mod tests {
     use crate::ast::{
-        AssignOp, BinOp, Branch, Choice, Expr, Param, Statement, StyleValue, Type, UnaryOp,
+        AssignOp, BinOp, Branch, Choice, Expr, FileRef, Param, Statement, StyleValue, Type, UnaryOp,
     };
     use crate::lexer::tokenize;
 
@@ -1440,12 +1440,12 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![
                     Statement::Music {
-                        track: Some("theme.ogg".to_owned()),
+                        track: Some(FileRef::Literal("theme.ogg".to_owned())),
                         fadein: None,
                         fadeout: None,
                     },
                     Statement::Sound {
-                        path: "click.ogg".to_owned(),
+                        path: FileRef::Literal("click.ogg".to_owned()),
                     },
                     Statement::Music {
                         track: None,
@@ -1483,7 +1483,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Music {
-                    track: Some("theme.ogg".to_owned()),
+                    track: Some(FileRef::Literal("theme.ogg".to_owned())),
                     fadein: None,
                     fadeout: Some(1.0),
                 }],
@@ -1528,7 +1528,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![
                     Statement::Ambient {
-                        track: Some("crowd.ogg".to_owned()),
+                        track: Some(FileRef::Literal("crowd.ogg".to_owned())),
                         fadein: None,
                         fadeout: None,
                     },
@@ -1556,7 +1556,7 @@ mod tests {
                 params: vec![],
                 name: "start".to_owned(),
                 body: vec![Statement::Ambient {
-                    track: Some("crowd.ogg".to_owned()),
+                    track: Some(FileRef::Literal("crowd.ogg".to_owned())),
                     fadein: None,
                     fadeout: Some(1.0),
                 }],

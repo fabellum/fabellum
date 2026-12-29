@@ -4,13 +4,40 @@
 //! Emit synchronous native control flow. Static slices contain only
 //! presentation requests and cannot alter variables or branch.
 
-use super::{CodegenError, Edge, GROUP, Graph, Statement, error, option_literal, rust_string};
+use super::{
+    AudioChannel, CodegenError, Edge, GROUP, Graph, Statement, error, option_literal, rust_string,
+};
+use crate::ast::FileRef;
 use std::fmt::Write as _;
 
 impl Graph<'_> {
     fn arm(&self, edge: &Edge<'_>) -> Result<String, CodegenError> {
         Ok(match edge {
             Edge::Wait(..) | Edge::Present(..) => "self.present()".into(),
+            Edge::Audio {
+                code,
+                channel,
+                fadein,
+                fadeout,
+                next,
+            } => {
+                let action = match channel {
+                    AudioChannel::Music => format!(
+                        "Music(Some(Track::Dynamic(name)),fabellum_runtime::render::Fades{{fadein:{},fadeout:{}}})",
+                        fade(*fadein),
+                        fade(*fadeout)
+                    ),
+                    AudioChannel::Ambient => format!(
+                        "Ambient(Some(Track::Dynamic(name)),fabellum_runtime::render::Fades{{fadein:{},fadeout:{}}})",
+                        fade(*fadein),
+                        fade(*fadeout)
+                    ),
+                    AudioChannel::Sound => "Sound(Track::Dynamic(name))".to_owned(),
+                };
+                format!(
+                    "let name={code};self.site=(self.pc,self.offset);self.pc={next};Ok(Some(Action::{action}))"
+                )
+            }
             Edge::Jump(name) => self.transfer(name, &[], None)?,
             Edge::Call(name, args, next) => self.transfer(name, args, Some(*next))?,
             Edge::Goto(next) => format!("self.pc={next}; Ok(None)"),
@@ -250,13 +277,13 @@ pub(super) fn action(
             };
             format!(
                 "{channel}({},fabellum_runtime::render::Fades{{fadein:{},fadeout:{}}})",
-                option_literal(track.as_deref()),
+                track_literal(track.as_ref())?,
                 fade(*fadein),
                 fade(*fadeout)
             )
         }
         Statement::StopSound { fadeout } => format!("StopSound({})", fade(*fadeout)),
-        Statement::Sound { path } => format!("Sound({})", rust_string(path)),
+        Statement::Sound { path } => format!("Sound({})", static_track(path)?),
         Statement::Voice { path } => format!("Voice({})", rust_string(path)),
         Statement::Hide { character, with } => format!(
             "Hide({},{})",
@@ -303,4 +330,23 @@ fn fade(duration: Option<f64>) -> String {
         || "None".to_owned(),
         |seconds| format!("Some({}f32)", super::super::expr::rust_float(seconds)),
     )
+}
+
+/// A loop channel's static track for the cue table: `None` stops the
+/// channel, a literal path becomes a `Track::Static`. A computed name has no
+/// static cue (it lowers to a runtime edge instead).
+fn track_literal(track: Option<&FileRef>) -> Result<String, CodegenError> {
+    match track {
+        None => Ok("None".to_owned()),
+        Some(FileRef::Literal(path)) => Ok(format!("Some(Track::Static({}))", rust_string(path))),
+        Some(FileRef::Computed(_)) => Err(error("a computed audio name is not a static cue")),
+    }
+}
+
+/// A one-shot sound's static path for the cue table.
+fn static_track(path: &FileRef) -> Result<String, CodegenError> {
+    match path {
+        FileRef::Literal(path) => Ok(format!("Track::Static({})", rust_string(path))),
+        FileRef::Computed(_) => Err(error("a computed sound is not a static cue")),
+    }
 }

@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! A display snapshot only refers to resources of the compiled story.
-//! No filesystem path, one-shot sound or side effect comes from the slot.
+//! A display snapshot refers to resources of the compiled story. A static
+//! track is a cue site; a computed loop stores its resolved path, because a
+//! variable may drift after playback and the cue table cannot see variables.
+//! No one-shot sound or other side effect comes from the slot.
 
-use super::{Action, Durable, Site};
+use super::{Action, Durable, Site, Track};
 use crate::{game::Game, render::Renderer};
 use serde::{Deserialize, Serialize};
+
+/// The resolved state of a looping channel. `Static` points back at its cue
+/// site; `Dynamic` carries the resolved path a computed name produced (spec
+/// §4.11).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(crate = "serde")]
+enum TrackState {
+    Static(Site),
+    Dynamic(String),
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(crate = "serde", deny_unknown_fields)]
@@ -16,8 +28,8 @@ pub(super) struct View {
     dialogue: Option<(Site, Option<Site>)>,
     style: Option<Site>,
     language: Option<Site>,
-    music: Option<Site>,
-    ambient: Option<Site>,
+    music: Option<TrackState>,
+    ambient: Option<TrackState>,
     hidden: bool,
     main: bool,
 }
@@ -34,16 +46,29 @@ fn actor<S: Durable>(site: Site) -> Option<&'static str> {
     }
 }
 
+/// Resolve an observed loop action into its persisted state: a static track
+/// keeps its cue site, a computed track keeps the resolved path.
+fn track_state(track: Option<&Track>, site: Site) -> Option<TrackState> {
+    track.map(|track| match track {
+        Track::Static(_) => TrackState::Static(site),
+        Track::Dynamic(path) => TrackState::Dynamic(path.clone()),
+    })
+}
+
 impl View {
-    fn ambient_track<S: Durable>(&self) -> Option<&'static str> {
-        match self.ambient.and_then(cue::<S>) {
-            Some(Action::Ambient(name, _)) => name,
-            _ => None,
+    fn ambient_track<S: Durable>(&self) -> Option<String> {
+        match &self.ambient {
+            Some(TrackState::Static(site)) => match cue::<S>(*site) {
+                Some(Action::Ambient(Some(Track::Static(name)), _)) => Some(name.to_owned()),
+                _ => None,
+            },
+            Some(TrackState::Dynamic(path)) => Some(path.clone()),
+            None => None,
         }
     }
 
     pub fn keep_music(&mut self, current: &Self) {
-        self.music = current.music;
+        self.music.clone_from(&current.music);
     }
 
     pub fn dialogue(&self) -> Option<Site> {
@@ -73,8 +98,8 @@ impl View {
             Action::Say(..) => self.dialogue = Some((site, self.language)),
             Action::Style(_) => self.style = Some(site),
             Action::Language(_) => self.language = Some(site),
-            Action::Music(track, _) => self.music = track.map(|_| site),
-            Action::Ambient(track, _) => self.ambient = track.map(|_| site),
+            Action::Music(track, _) => self.music = track_state(track.as_ref(), site),
+            Action::Ambient(track, _) => self.ambient = track_state(track.as_ref(), site),
             Action::MainMenu(on) => self.main = *on,
             Action::Window(show) => self.hidden = !*show,
             _ => {}
@@ -90,12 +115,18 @@ impl View {
                 .style
                 .is_none_or(|s| matches!(cue::<S>(s), Some(Action::Style(_))))
             && self.language.is_none_or(lang)
-            && self
-                .music
-                .is_none_or(|s| matches!(cue::<S>(s), Some(Action::Music(Some(_), _))))
-            && self
-                .ambient
-                .is_none_or(|s| matches!(cue::<S>(s), Some(Action::Ambient(Some(_), _))))
+            && match &self.music {
+                None | Some(TrackState::Dynamic(_)) => true,
+                Some(TrackState::Static(s)) => {
+                    matches!(cue::<S>(*s), Some(Action::Music(Some(_), _)))
+                }
+            }
+            && match &self.ambient {
+                None | Some(TrackState::Dynamic(_)) => true,
+                Some(TrackState::Static(s)) => {
+                    matches!(cue::<S>(*s), Some(Action::Ambient(Some(_), _)))
+                }
+            }
             && self.dialogue.is_none_or(|(s, l)| {
                 matches!(cue::<S>(s), Some(Action::Say(..))) && l.is_none_or(lang)
             })
@@ -112,14 +143,18 @@ impl View {
     }
 
     pub async fn restore<S: Durable, R: Renderer>(&self, game: &mut Game<R>, previous: &Self) {
-        let music = match self.music.and_then(cue::<S>) {
-            Some(Action::Music(Some(name), _)) => Some(name.to_owned()),
-            _ => None,
+        let music = match &self.music {
+            Some(TrackState::Static(site)) => match cue::<S>(*site) {
+                Some(Action::Music(Some(Track::Static(name)), _)) => Some(name.to_owned()),
+                _ => None,
+            },
+            Some(TrackState::Dynamic(path)) => Some(path.clone()),
+            None => None,
         };
         game.restore_music(music).await;
         let ambient = self.ambient_track::<S>();
         if ambient != previous.ambient_track::<S>() {
-            match ambient {
+            match ambient.as_deref() {
                 Some(name) => {
                     game.play_ambient(name, crate::render::Fades::default())
                         .await;

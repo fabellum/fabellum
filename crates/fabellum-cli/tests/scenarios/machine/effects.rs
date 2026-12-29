@@ -58,6 +58,28 @@ fn machine_plays_audio_channels_in_order() {
 }
 
 #[test]
+fn machine_computes_audio_names_from_variables_at_runtime() {
+    let source = r#"label start:
+    let theme = "hero.ogg"
+    music theme
+    let mood = "rain"
+    ambient mood + ".ogg"
+    let rank = "gold"
+    sound "hits/" + rank + ".ogg"
+    narrator "End"
+"#;
+    let story = Story::build("machine-dynamic-audio", source);
+    let trace = stdout_text(&story.play(""));
+    assert!(
+        trace.contains("[music: hero.ogg]")
+            && trace.contains("[ambient: rain.ogg]")
+            && trace.contains("[sound: hits/gold.ogg]")
+            && trace.ends_with("End\n"),
+        "{trace}"
+    );
+}
+
+#[test]
 fn machine_gallery_and_overlay_do_not_consume_a_choice() {
     let source = r#"image cg_beach = "beach.png"
 label start:

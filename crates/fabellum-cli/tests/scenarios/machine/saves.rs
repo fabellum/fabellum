@@ -295,6 +295,32 @@ label checkpoint:
 }
 
 #[test]
+fn a_computed_track_survives_a_save_when_the_variable_drifts() {
+    let story = Story::build(
+        "dynamic-audio-drift",
+        r#"label start:
+    menu:
+        "New":
+            let theme = "hero.ogg"
+            music theme
+            theme = "villain.ogg"
+            save "auto"
+            narrator "saved"
+        "Load":
+            load "auto"
+"#,
+    );
+    story.play("1\n");
+    let loaded = stdout_text(&story.play("2\n"));
+    // The snapshot captured the resolved path "hero.ogg" even though the
+    // variable later drifted to "villain.ogg"; the load replays the captured
+    // path, never the drifted variable.
+    assert!(loaded.contains("[music: hero.ogg]"), "{loaded}");
+    assert!(!loaded.contains("[music: villain.ogg]"), "{loaded}");
+    assert!(loaded.ends_with("saved\n"), "{loaded}");
+}
+
+#[test]
 fn null_survives_a_restart_inside_a_call() {
     let story = Story::build(
         "null-save",

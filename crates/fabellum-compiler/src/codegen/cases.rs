@@ -112,6 +112,40 @@ fn generates_ambient_fadeout_commands() {
 }
 
 #[test]
+fn a_literal_audio_path_stays_a_static_cue() {
+    let code = compile("label start:\n    music \"theme.ogg\"\n").unwrap();
+    assert!(code.contains("Track::Static(\"theme.ogg\")"), "{code}");
+}
+
+#[test]
+fn a_computed_audio_name_becomes_a_runtime_track() {
+    let code = compile("label start:\n    let theme = \"a.ogg\"\n    music theme\n").unwrap();
+    assert!(code.contains("Track::Dynamic"), "{code}");
+    assert!(code.contains("self.v0.clone()"), "{code}");
+}
+
+#[test]
+fn a_computed_sound_concatenates_its_path() {
+    let code =
+        compile("label start:\n    let rank = \"gold\"\n    sound \"hits/\" + rank + \".ogg\"\n")
+            .unwrap();
+    assert!(code.contains("Track::Dynamic"), "{code}");
+}
+
+#[test]
+fn a_computed_ambient_name_is_a_runtime_track() {
+    let code =
+        compile("label start:\n    let mood = \"rain\"\n    ambient mood + \".ogg\"\n").unwrap();
+    assert!(code.contains("Ambient(Some(Track::Dynamic"), "{code}");
+}
+
+#[test]
+fn rejects_a_non_string_computed_audio_name() {
+    assert!(compile("label start:\n    let n = 1\n    music n\n").is_err());
+    assert!(compile("label start:\n    let n = 1\n    sound n\n").is_err());
+}
+
+#[test]
 fn achievement_statement_and_query() {
     compile("label start:\n    $ unlock(\"gallery_art\")\n    if is_unlocked(\"gallery_art\"):\n        narrator \"seen\"\n    else:\n        narrator \"hidden\"\n").unwrap();
 }

@@ -508,6 +508,14 @@ Loading restores both loops before showing the scene. A channel already playing
 the saved path continues uninterrupted. A silent channel in the save stops
 the corresponding loop. One-shot effects and voice lines are not replayed.
 
+A track or effect path may instead be a string expression computed at runtime,
+such as `music theme` or `sound "hits/" + rank + ".ogg"`. It must evaluate to a
+string; any other type is a compile error. A computed loop persists its
+resolved path in the save, because a variable may drift after playback and the
+compiled cue table cannot see variables — restoring therefore replays the path
+that was actually playing. A computed one-shot effect is evaluated only when it
+plays and is never persisted. The `stop` forms and `voice` stay literal paths.
+
 `sound "path"` plays a one-shot sound effect at `path`.
 `sound stop` stops all current effects. With `sound stop fadeout N` those
 effects fade out over N seconds while the story continues. Both forms leave

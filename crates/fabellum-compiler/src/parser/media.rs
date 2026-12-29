@@ -4,6 +4,7 @@
 //! Scene, dialogue, sound, and checkpoint statements.
 
 use super::{ParseError, Parser, Statement, Token};
+use crate::ast::{Expr, FileRef};
 use std::fmt::Write as _;
 
 impl Parser<'_> {
@@ -263,14 +264,34 @@ impl Parser<'_> {
         })
     }
 
-    fn loop_track(&mut self, channel: &str) -> Result<Option<String>, ParseError> {
+    fn loop_track(&mut self, channel: &str) -> Result<Option<FileRef>, ParseError> {
         self.bump();
-        match self.bump() {
-            Some(Token::Str(track)) => Ok(Some(track.clone())),
-            Some(Token::Ident(word)) if word == "stop" => Ok(None),
-            _ => Err(Self::error(format!(
+        if matches!(self.peek(), Some(Token::Ident(word)) if word == "stop") {
+            self.bump();
+            return Ok(None);
+        }
+        let track = self.file_ref()?;
+        // A bare number, boolean or null is never a path; reject it here so
+        // the mistake points at the statement, not at a later type check.
+        if let FileRef::Computed(Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Null) =
+            &track
+        {
+            return Err(Self::error(format!(
                 "expected a track path or `stop` after `{channel}`"
-            ))),
+            )));
+        }
+        Ok(Some(track))
+    }
+
+    /// Parses a runtime file reference: a bare string literal stays a
+    /// `FileRef::Literal`, any other string expression becomes a
+    /// `FileRef::Computed` (spec §4.11). The whole expression is parsed, so
+    /// `"hits/" + rank + ".ogg"` is one computed reference, not a literal
+    /// followed by trailing tokens.
+    fn file_ref(&mut self) -> Result<FileRef, ParseError> {
+        match self.parse_expr()? {
+            Expr::Str(path) => Ok(FileRef::Literal(path)),
+            other => Ok(FileRef::Computed(other)),
         }
     }
 
@@ -317,7 +338,7 @@ impl Parser<'_> {
             let (_, fadeout) = self.parse_fades(false)?;
             return Ok(Statement::StopSound { fadeout });
         }
-        let path = self.expect_str()?;
+        let path = self.file_ref()?;
         self.end_statement()?;
         Ok(Statement::Sound { path })
     }

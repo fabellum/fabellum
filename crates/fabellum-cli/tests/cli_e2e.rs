@@ -749,7 +749,8 @@ fn demo_example_showcases_menu_gallery_and_saves() {
     assert!(notes.contains("loaded auto"), "{notes}");
     let save = script_save(scratch.path(), "auto");
     assert_eq!(save["story"]["v0"], 1);
-    assert!(save["view"]["music"].is_array());
+    // A static track is stored as a cue site under the `Static` variant.
+    assert!(save["view"]["music"]["Static"].is_array());
 }
 
 #[test]

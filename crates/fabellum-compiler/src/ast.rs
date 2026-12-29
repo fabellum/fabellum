@@ -6,6 +6,17 @@
 /// A parsed `.fbl` program: top-level statements.
 pub type Program = Vec<Statement>;
 
+/// An audio file reference (spec §4.11). `Literal` is a fixed path; `Computed`
+/// is a string expression evaluated at runtime from story variables. A loop
+/// channel persists the resolved name of a computed track in the snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileRef {
+    /// A fixed path written as a string literal.
+    Literal(String),
+    /// A string expression computed when the statement runs.
+    Computed(Expr),
+}
+
 /// A single statement of a `.fbl` program.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
@@ -73,25 +84,28 @@ pub enum Statement {
     /// statement onward (spec §4.14).
     Language { lang: String },
     /// `music "track"` starts looping background music; `music stop` stops it.
-    /// An optional `fadeout N` ramps the volume down over `N` seconds while
-    /// stopping (or, with a track, fades the outgoing track out as the new
-    /// one starts).
+    /// The track may also be a string expression computed at runtime (spec
+    /// §4.11). An optional `fadeout N` ramps the volume down over `N` seconds
+    /// while stopping (or, with a track, fades the outgoing track out as the
+    /// new one starts).
     Music {
-        track: Option<String>,
+        track: Option<FileRef>,
         fadein: Option<f64>,
         fadeout: Option<f64>,
     },
     /// `ambient "track"` starts a looping background-ambience channel;
-    /// `ambient stop` stops it. An optional `fadeout N` ramps the volume
-    /// down over `N` seconds while stopping (or, with a track, fades the
-    /// outgoing track out as the new one starts).
+    /// `ambient stop` stops it. The track may also be a string expression
+    /// computed at runtime (spec §4.11). An optional `fadeout N` ramps the
+    /// volume down over `N` seconds while stopping (or, with a track, fades
+    /// the outgoing track out as the new one starts).
     Ambient {
-        track: Option<String>,
+        track: Option<FileRef>,
         fadein: Option<f64>,
         fadeout: Option<f64>,
     },
-    /// `sound "path"` plays a one-shot sound effect.
-    Sound { path: String },
+    /// `sound "path"` plays a one-shot sound effect. The path may also be a
+    /// string expression computed at runtime (spec §4.11).
+    Sound { path: FileRef },
     /// Stops all active sound effects independently of voice and loops.
     StopSound { fadeout: Option<f64> },
     /// `voice "path"` plays a one-shot voice line, typically synchronized with dialogue.

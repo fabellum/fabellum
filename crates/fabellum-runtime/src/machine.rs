@@ -23,6 +23,27 @@ pub enum Event {
     Answer(bool),
 }
 
+/// A resolved audio file reference. `Static` is a fixed path baked into the
+/// compiled cue table; `Dynamic` is a path computed at runtime from story
+/// variables. A loop channel persists the resolved string in the snapshot so
+/// a variable that drifts after playback cannot reroute the restored channel
+/// (spec §4.11).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Track {
+    Static(&'static str),
+    Dynamic(String),
+}
+
+impl Track {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Track::Static(path) => path,
+            Track::Dynamic(path) => path,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Scene(&'static str, Option<&'static str>, Option<&'static str>),
@@ -36,9 +57,9 @@ pub enum Action {
     ),
     Hide(&'static str, Option<&'static str>),
     Window(bool),
-    Music(Option<&'static str>, crate::render::Fades),
-    Ambient(Option<&'static str>, crate::render::Fades),
-    Sound(&'static str),
+    Music(Option<Track>, crate::render::Fades),
+    Ambient(Option<Track>, crate::render::Fades),
+    Sound(Track),
     StopSound(Option<f32>),
     Voice(&'static str),
     Language(&'static str),
