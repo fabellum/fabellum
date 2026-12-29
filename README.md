@@ -42,6 +42,11 @@ still requires Rust, Cargo, third-party crates and native platform libraries.
 Each build installs the required sources under `.fabellum/build/sdk`.
 Keep your changes outside this generated directory.
 
+Graphics games use Kira for WAV and Ogg Vorbis playback. On Debian and
+Ubuntu, install `pkg-config` and `libasound2-dev` before building with
+`--graphics`. Native games stream background tracks longer than ten
+seconds from disk. Short clips are decoded once and shared.
+
 To share intermediate Cargo artifacts across trusted projects, set
 `FBL_BUILD_CACHE` to an absolute directory, for example
 `export FBL_BUILD_CACHE="$HOME/.cache/fabellum"`. This uses Cargo's

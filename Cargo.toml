@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["vendor/quad-snd"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,6 +20,3 @@ unsafe_code = "forbid"
 all = { level = "forbid", priority = -1 }
 pedantic = { level = "forbid", priority = -1 }
 multiple_crate_versions = "warn"
-
-[patch.crates-io]
-quad-snd = { path = "vendor/quad-snd" }

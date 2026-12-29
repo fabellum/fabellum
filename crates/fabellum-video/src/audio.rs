@@ -1,132 +1,150 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Audio loading: a cache of loaded sounds and the looping background channels.
+//! Audio resources and playback handles live only in the graphics adapter.
 
-use macroquad::audio::{PlaySoundParams, Sound, load_sound, play_sound, stop_sound};
-use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
+use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
+use kira::{
+    AudioManager, AudioManagerSettings, DefaultBackend, Tween,
+    sound::static_sound::{StaticSoundData, StaticSoundHandle},
+};
+use std::{collections::HashMap, io::Cursor, time::Duration};
 
-/// Volume for the looping background channels (music, ambience); sound
-/// effects play at full volume.
-pub(crate) const BACKGROUND_VOLUME: f32 = 0.8;
+#[cfg(test)]
+mod tests;
 
-/// Loads each sound once and remembers it; in smoke mode (`FBL_AUTOCLOSE`)
-/// every loaded file is announced on stderr so tests can assert real audio
-/// was picked up.
+fn decode(bytes: Vec<u8>) -> Option<StaticSoundData> {
+    StaticSoundData::from_cursor(Cursor::new(bytes))
+        .ok()
+        .filter(|data| data.num_frames() > 0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn stream(path: &std::path::Path) -> Option<StreamingSoundData<kira::sound::FromFileError>> {
+    let data = StreamingSoundData::from_file(path).ok()?;
+    (data.duration() > Duration::from_secs(10)).then(|| data.loop_region(..))
+}
+
+fn fade(seconds: Option<f32>) -> Tween {
+    Tween {
+        duration: seconds
+            .and_then(|value| Duration::try_from_secs_f32(value).ok())
+            .unwrap_or_default(),
+        ..Tween::default()
+    }
+}
+
+/// Keep decoded short clips shared. Create the device on first playback so
+/// silent stories can run on systems without an audio output.
 pub(crate) struct SoundBook {
-    book: HashMap<String, Sound>,
+    clips: HashMap<String, StaticSoundData>,
+    manager: std::cell::OnceCell<Option<AudioManager<DefaultBackend>>>,
     verbose: bool,
 }
 
 impl SoundBook {
-    #[must_use]
     pub(crate) fn new(verbose: bool) -> Self {
         Self {
-            book: HashMap::new(),
+            clips: HashMap::new(),
+            manager: std::cell::OnceCell::new(),
             verbose,
         }
     }
 
-    /// Loads `path`, from cache when possible; `None` (with a warning) when
-    /// the file is missing or unreadable.
-    pub(crate) async fn load(&mut self, path: &str) -> Option<Sound> {
-        if let Some(sound) = self.book.get(path) {
-            return Some(sound.clone());
+    fn output(&mut self) -> Option<&mut AudioManager<DefaultBackend>> {
+        self.manager.get_or_init(|| {
+            AudioManager::new(AudioManagerSettings::default())
+                .map_err(|err| eprintln!("fabellum: audio unavailable: {err}"))
+                .ok()
+        });
+        self.manager.get_mut()?.as_mut()
+    }
+
+    fn loaded(&self, path: &str) {
+        if self.verbose {
+            eprintln!("fabellum: loaded {path}");
         }
-        if let Ok(sound) = load_sound(path).await {
-            if self.verbose {
-                eprintln!("fabellum: loaded {path}");
-            }
-            self.book.insert(path.to_string(), sound.clone());
-            Some(sound)
-        } else {
+    }
+
+    async fn clip(&mut self, path: &str) -> Option<StaticSoundData> {
+        if let Some(data) = self.clips.get(path) {
+            return Some(data.clone());
+        }
+        let bytes = macroquad::file::load_file(path).await.ok();
+        let Some(data) = bytes.and_then(decode) else {
             eprintln!("fabellum: could not load asset {path}");
-            None
+            return None;
+        };
+        self.loaded(path);
+        self.clips.insert(path.to_owned(), data.clone());
+        Some(data)
+    }
+
+    pub(crate) async fn play_once(&mut self, path: &str) {
+        if let Some(data) = self.clip(path).await
+            && let Some(manager) = self.output()
+            && let Err(err) = manager.play(data)
+        {
+            eprintln!("fabellum: could not play {path}: {err}");
         }
+    }
+
+    async fn start_loop(&mut self, path: &str) -> Option<Playing> {
+        // Kira expects decibels. Preserve the previous linear gain of 0.8.
+        let gain = 20.0 * 0.8_f32.log10();
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.clips.contains_key(path)
+            && let Some(data) = stream(path.as_ref())
+        {
+            let handle = self
+                .output()?
+                .play(data.volume(gain))
+                .map_err(|err| eprintln!("fabellum: could not stream {path}: {err}"))
+                .ok()?;
+            if self.verbose {
+                eprintln!("fabellum: streaming {path}");
+            }
+            return Some(Playing::Stream(handle));
+        }
+        let data = self.clip(path).await?;
+        self.output()?
+            .play(data.loop_region(..).volume(gain))
+            .map(Playing::Clip)
+            .map_err(|err| eprintln!("fabellum: could not play {path}: {err}"))
+            .ok()
     }
 }
 
-/// A looping background channel (music or ambience): at most one track plays
-/// at a time.
+enum Playing {
+    Clip(StaticSoundHandle),
+    #[cfg(not(target_arch = "wasm32"))]
+    Stream(StreamingSoundHandle<kira::sound::FromFileError>),
+}
+
 #[derive(Default)]
 pub(crate) struct LoopChannel {
-    current: Option<(String, Sound)>,
+    current: Option<(String, Playing)>,
 }
 
 impl LoopChannel {
-    /// Plays `track` looped, replacing whatever was playing; repeating the
-    /// track that is already playing does nothing.
-    pub(crate) async fn play(&mut self, book: &mut SoundBook, track: &str) {
-        if self.is_playing(track) {
+    pub(crate) async fn play(&mut self, book: &mut SoundBook, path: &str, seconds: Option<f32>) {
+        if self.current.as_ref().is_some_and(|(name, _)| name == path) {
             return;
         }
-        self.stop();
-        if let Some(sound) = book.load(track).await {
-            play_sound(
-                &sound,
-                PlaySoundParams {
-                    looped: true,
-                    volume: BACKGROUND_VOLUME,
-                },
-            );
-            self.current = Some((track.to_string(), sound));
+        self.stop(seconds);
+        if let Some(handle) = book.start_loop(path).await {
+            self.current = Some((path.to_owned(), handle));
         }
     }
 
-    /// Stops the current track, if any.
-    pub(crate) fn stop(&mut self) {
-        if let Some((_, sound)) = self.current.take() {
-            stop_sound(&sound);
+    pub(crate) fn stop(&mut self, seconds: Option<f32>) {
+        if let Some((_, mut handle)) = self.current.take() {
+            match &mut handle {
+                Playing::Clip(sound) => sound.stop(fade(seconds)),
+                #[cfg(not(target_arch = "wasm32"))]
+                Playing::Stream(sound) => sound.stop(fade(seconds)),
+            }
         }
-    }
-
-    /// Whether `track` is the track currently playing; replaying it is a
-    /// no-op, including when a fadeout asks for the same track again.
-    #[must_use]
-    pub(crate) fn is_playing(&self, track: &str) -> bool {
-        self.current.as_ref().is_some_and(|(path, _)| path == track)
-    }
-
-    /// Detaches the current track from the channel without stopping it: the
-    /// caller keeps it playing while a crossfade ramps its volume down.
-    pub(crate) fn detach_current(&mut self) -> Option<Sound> {
-        self.current.take().map(|(_, sound)| sound)
-    }
-}
-
-/// Fraction of `duration` elapsed since a fade began, clamped to `[0, 1]`;
-/// a non-positive duration counts as fully elapsed, so `fadeout 0` stops
-/// the channel at once (Ren'Py parity).
-#[must_use]
-pub(crate) fn fade_fraction(elapsed: f32, duration: f32) -> f32 {
-    if duration <= 0.0 {
-        return 1.0;
-    }
-    (elapsed / duration).clamp(0.0, 1.0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::fade_fraction;
-
-    #[test]
-    fn fade_fraction_tracks_elapsed_over_duration() {
-        assert!(fade_fraction(0.0, 2.0).abs() < 1e-6);
-        assert!((fade_fraction(0.5, 2.0) - 0.25).abs() < 1e-6);
-        assert!((fade_fraction(1.0, 2.0) - 0.5).abs() < 1e-6);
-        assert!((fade_fraction(2.0, 2.0) - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn fade_fraction_clamps_outside_the_duration() {
-        assert!((fade_fraction(5.0, 2.0) - 1.0).abs() < 1e-6);
-        assert!(fade_fraction(-1.0, 2.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn a_zero_duration_fade_is_instantly_complete() {
-        // Ren'Py parity: `fadeout 0` stops the channel at once.
-        assert!((fade_fraction(0.0, 0.0) - 1.0).abs() < 1e-6);
-        assert!((fade_fraction(1.0, 0.0) - 1.0).abs() < 1e-6);
     }
 }

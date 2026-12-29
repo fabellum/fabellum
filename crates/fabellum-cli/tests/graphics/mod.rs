@@ -240,9 +240,23 @@ fn a_graphics_game_loads_real_audio() {
     let dir = project.path();
     std::fs::write(dir.join("demo/story.fbl"), stories::AUDIO).expect("write story");
     write_wav(&dir.join("demo/assets/audio/theme.wav"), 11_025);
+    write_wav(&dir.join("demo/assets/audio/empty.wav"), 0);
     write_wav(&dir.join("demo/assets/audio/click.wav"), 2_205);
+    write_wav(&dir.join("demo/assets/audio/voice.wav"), 4_410);
+    write_wav(&dir.join("demo/assets/audio/long.wav"), 11 * 22_050);
     let play = play(dir);
     let played = stderr_text(&play);
+    assert!(play.status.success(), "{played}");
+    assert!(
+        played.contains("could not load asset assets/audio/empty.wav"),
+        "{played}"
+    );
+    assert!(played.contains("loaded assets/audio/voice.wav"), "{played}");
+    assert!(
+        played.contains("streaming assets/audio/long.wav"),
+        "{played}"
+    );
+    assert!(!played.contains("could not play"), "{played}");
     assert!(
         played.contains("loaded assets/audio/theme.wav"),
         "the music track was not picked up: {played}"

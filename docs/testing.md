@@ -4,6 +4,14 @@ Run `cargo test` from the repository root for the standard suite. It
 includes terminal games, imports, generated Rust, snapshot and rollback
 tests, graphics source generation and the PNG reader. No windows open.
 
+## Audio
+
+Run `cargo test -p fabellum-video --lib audio` to decode generated WAV
+data and compare stereo samples through Kira without opening a device.
+Cover multiple wraps per callback, a two-second loop across 66 callbacks
+of 4096 frames, and empty or malformed input. The graphics suite also
+exercises music, ambient sound, effects and voice in a generated game.
+
 ## GUI feature
 
 Run `cargo test --features e2e` to opt in. On Linux the `gui_e2e`

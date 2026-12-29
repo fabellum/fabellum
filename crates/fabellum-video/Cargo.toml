@@ -11,9 +11,8 @@ repository.workspace = true
 [dependencies]
 fabellum-runtime = { path = "../fabellum-runtime" }
 fontdue = "0.9"
-macroquad = { version = "0.4", features = ["audio"] }
-# Keep macroquad on the SDK mixer even when a later 0.2.x is available.
-quad-snd = "=0.2.8"
+macroquad = "0.4"
+kira = { version = "0.12", default-features = false, features = ["cpal", "wav", "pcm", "ogg", "vorbis"] }
 png = "0.18"
 num-traits = "0.2"
 
@@ -22,7 +21,3 @@ hound = "3.5"
 
 [lints]
 workspace = true
-
-[dev-dependencies.quad-snd]
-version = "=0.2.8"
-features = ["offline-mixer"]

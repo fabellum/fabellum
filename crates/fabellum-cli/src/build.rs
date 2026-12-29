@@ -78,20 +78,11 @@ fn manifest_with_version(
     version: &str,
 ) -> String {
     let runtime = runtime.display().to_string();
+    let video = video.display().to_string();
     let backend = if graphics {
-        let mixer = video
-            .parent()
-            .and_then(Path::parent)
-            .unwrap_or_else(|| Path::new("."))
-            .join("vendor/quad-snd")
-            .display()
-            .to_string();
-        let video = video.display().to_string();
         format!(
             "fabellum-video = {{ path = {video:?} }}\n\
-             macroquad = \"0.4\"\n\
-             \n[patch.crates-io]\n\
-             quad-snd = {{ path = {mixer:?} }}\n"
+             macroquad = \"0.4\"\n"
         )
     } else {
         String::new()
@@ -261,24 +252,6 @@ mod tests {
     }
 
     #[test]
-    fn graphics_manifest_uses_the_mixer_from_the_selected_sdk() {
-        let manifest = cargo_manifest(
-            "demo",
-            Path::new("other/crates/runtime"),
-            Path::new("other/crates/video"),
-            true,
-        );
-        let mixer = Path::new("other")
-            .join("vendor/quad-snd")
-            .display()
-            .to_string();
-        assert!(
-            manifest.contains(&format!("quad-snd = {{ path = {mixer:?} }}")),
-            "{manifest}"
-        );
-    }
-
-    #[test]
     fn graphics_manifest_adds_video_and_macroquad() {
         let manifest = cargo_manifest("demo", Path::new("/r"), Path::new("/v"), true);
         assert!(
@@ -289,8 +262,7 @@ mod tests {
         let plain = cargo_manifest("demo", Path::new("/r"), Path::new("/v"), false);
         assert!(!plain.contains("fabellum-video"), "{plain}");
         assert!(!plain.contains("macroquad"), "{plain}");
-        assert!(!plain.contains("quad-snd"));
-        assert!(manifest.contains("[patch.crates-io]"));
+        assert!(!manifest.contains("[patch.crates-io]"));
     }
 
     #[test]

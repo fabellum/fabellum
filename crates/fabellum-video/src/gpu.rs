@@ -18,7 +18,6 @@ use crate::overlay::Overlay;
 use crate::transition::{Transition, TransitionState, play_transition, resolve_transition};
 
 mod draw;
-mod fade;
 mod gallery;
 mod renderer;
 mod smoke;

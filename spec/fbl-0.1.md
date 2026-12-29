@@ -61,7 +61,7 @@ character names, and variable names follow this rule.
 ### 2.5 Keywords
 
 Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `table`,
-`language`, `narrator`, `music`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`,
+`language`, `narrator`, `music`, `ambient`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`,
 `call`, `return`, `pause`, `while`, `break`, `continue`, `pass`, `let`, `with`, `at`, `and`, `or`, `not`,
 `true`, `false`, `null`, `save`, `load`, `preload`, `overlay`, `main_menu`, `gallery`.
 
@@ -466,11 +466,16 @@ The `pass` statement does nothing. It exists so a block — typically a `menu` c
 body even when no action should follow; imported Ren'Py scripts use it for choices that end
 immediately.
 
-### 4.11 `music` / `sound` / `voice`
+### 4.11 `music` / `ambient` / `sound` / `voice`
 
 `music "track"` starts looping background music at `track`, a path relative to the game
 directory (e.g. `assets/audio/theme.ogg`). Playing a new track replaces the current one;
 repeating the track that is already playing does nothing. `music stop` stops the music.
+
+`ambient` controls a separate looping background channel. Both channels accept
+`fadeout N` on replacement and stop. The outgoing track fades over N seconds
+while the story continues. Replacing a track starts its successor immediately.
+Stopping one channel leaves the other playing even if both use the same file.
 
 `sound "path"` plays a one-shot sound effect at `path`.
 

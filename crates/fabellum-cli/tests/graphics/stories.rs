@@ -79,7 +79,14 @@ label start:
 
     AUDIO = r#"label start:
     music "assets/audio/theme.wav"
+    ambient "assets/audio/theme.wav"
+    music stop fadeout 0.1
+    sound "assets/audio/empty.wav"
     sound "assets/audio/click.wav"
+    voice "assets/audio/voice.wav"
+    music "assets/audio/long.wav"
+    music stop fadeout 0.1
+    ambient stop
     narrator "Hello, night."
 "#;
 
