@@ -3,6 +3,8 @@
 
 //! Line scanning: significant lines with indentation and 1-based numbers.
 
+use crate::Diagnostic;
+
 /// One significant line of a Ren'Py script.
 pub(super) struct Line {
     /// 1-based position in the source.
@@ -11,6 +13,10 @@ pub(super) struct Line {
     pub indent: usize,
     /// The line without leading or trailing whitespace.
     pub text: String,
+}
+
+pub(super) fn starts_label(text: &str) -> bool {
+    text.ends_with(':') && crate::text::split_first_word(text).0 == "label"
 }
 
 /// Splits `source` into significant lines: blank and comment-only lines are
@@ -24,9 +30,8 @@ pub(super) struct Line {
 ///
 /// Triple-quoted Ren'Py strings (`"""…"""`, `'''…'''`) may span lines; they
 /// are joined into one logical line and rewritten as a single-line fbl
-/// string with `\n` escapes. A string left open at end of input closes
-/// implicitly there.
-pub(super) fn scan(source: &str) -> Vec<Line> {
+/// string with `\n` escapes.
+pub(super) fn scan(source: &str) -> Result<Vec<Line>, Diagnostic> {
     let mut lines = Vec::new();
     let mut open: Option<Multiline> = None;
     let mut pending: Option<Pending> = None;
@@ -79,6 +84,16 @@ pub(super) fn scan(source: &str) -> Vec<Line> {
             // alive, as Ren'Py's lexer skips them between continued lines.
             continue;
         }
+        if let Some(first) = &pending
+            && indent <= first.indent
+            && starts_label(&text)
+        {
+            return Err(Diagnostic {
+                file: None,
+                line: first.number,
+                message: "unterminated line continuation before label".into(),
+            });
+        }
         if continued {
             let head = text
                 .strip_suffix('\\')
@@ -111,26 +126,21 @@ pub(super) fn scan(source: &str) -> Vec<Line> {
             },
         });
     }
-    // An unterminated triple-quoted string at end of input closes there.
-    if let Some(mut multiline) = open {
-        multiline.closed = true;
-        let text = multiline.finish();
-        lines.push(Line {
-            number: multiline.number,
-            indent: multiline.indent,
-            text,
+    if let Some(multiline) = open {
+        return Err(Diagnostic {
+            file: None,
+            line: multiline.number,
+            message: "unterminated triple-quoted string".into(),
         });
     }
-    // A `\` continuation left dangling at end of input is kept as-is; the
-    // mapper reports it rather than the scanner dropping it silently.
     if let Some(pending) = pending {
-        lines.push(Line {
-            number: pending.number,
-            indent: pending.indent,
-            text: pending.text,
+        return Err(Diagnostic {
+            file: None,
+            line: pending.number,
+            message: "unterminated line continuation".into(),
         });
     }
-    lines
+    Ok(lines)
 }
 
 /// A line ended with a `\` continuation: its text (backslash stripped) waits
@@ -314,7 +324,9 @@ fn normalize(text: &str) -> (String, Option<(char, String)>, bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::scan;
+    fn scan(source: &str) -> Vec<super::Line> {
+        super::scan(source).unwrap()
+    }
 
     #[test]
     fn drops_blank_and_comment_lines() {
@@ -431,10 +443,12 @@ mod tests {
     }
 
     #[test]
-    fn an_unterminated_triple_string_closes_at_end_of_input() {
-        let lines = scan("mei \"\"\"abc");
-        assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].text, "mei \"abc\"");
+    fn an_unterminated_triple_string_reports_its_start() {
+        let error = super::scan("# heading\nmei \"\"\"abc\nsecond line")
+            .err()
+            .unwrap();
+        assert_eq!(error.line, 2);
+        assert!(error.message.contains("unterminated"));
     }
 
     #[test]

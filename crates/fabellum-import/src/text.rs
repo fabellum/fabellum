@@ -238,49 +238,58 @@ pub(super) fn take_transition(text: &str) -> Option<&str> {
     None
 }
 
-/// Scans one line of text in a single pass and returns the net balance of
-/// all three delimiter kinds — `()`, `[]`, `{}` — plus whether the line ends
-/// inside a string literal. Each open delimiter adds one to the balance, each
-/// close removes one. Quotes, delimiters, and escapes inside string literals
-/// are handled, so a multi-line expression (`= {` … `}`, `confirm(…`) or an
-/// open string can be tracked line by line. Bytes are safe to scan directly:
-/// quotes and delimiters are ASCII, and multi-byte UTF-8 sequences never
-/// contain ASCII bytes.
-fn scan_line(text: &str) -> (i32, bool) {
-    let mut balance = 0i32;
-    let mut quote: Option<u8> = None;
-    let mut escaped = false;
-    for &byte in text.as_bytes() {
-        if let Some(open) = quote {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == open {
-                quote = None;
+/// Delimiters and quotes across logical lines joined with a space.
+/// An escape at the end of one line consumes the space, not the next byte.
+#[derive(Default)]
+pub(super) struct Delimiters {
+    pub balance: i32,
+    quote: Option<u8>,
+}
+
+impl Delimiters {
+    pub fn quoted(&self) -> bool {
+        self.quote.is_some()
+    }
+
+    pub fn push(&mut self, text: &str) {
+        let mut escaped = false;
+        for &byte in text.as_bytes() {
+            if let Some(open) = self.quote {
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == open {
+                    self.quote = None;
+                }
+            } else if byte == b'"' || byte == b'\'' {
+                self.quote = Some(byte);
+            } else if matches!(byte, b'(' | b'[' | b'{') {
+                self.balance += 1;
+            } else if matches!(byte, b')' | b']' | b'}') {
+                self.balance -= 1;
             }
-        } else if byte == b'"' || byte == b'\'' {
-            quote = Some(byte);
-        } else if matches!(byte, b'(' | b'[' | b'{') {
-            balance += 1;
-        } else if matches!(byte, b')' | b']' | b'}') {
-            balance -= 1;
         }
     }
-    (balance, quote.is_some())
+}
+
+fn scan_line(text: &str) -> Delimiters {
+    let mut state = Delimiters::default();
+    state.push(text);
+    state
 }
 
 /// Net balance of all three delimiter kinds of one line of text; see
 /// [`scan_line`].
 pub(super) fn delim_balance(text: &str) -> i32 {
-    scan_line(text).0
+    scan_line(text).balance
 }
 
 /// True when the line ends inside a `'…'`/`"…"` string literal: the string
 /// is left open, so this physical line is the first half of a string that
 /// continues on the next line.
 pub(super) fn quote_open(text: &str) -> bool {
-    scan_line(text).1
+    scan_line(text).quoted()
 }
 
 /// Strips Ren'Py translation wrappers — `_(…)` and `_p(…)` — from a whole

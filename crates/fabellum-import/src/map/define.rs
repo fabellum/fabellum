@@ -64,7 +64,7 @@ impl Mapper {
                 line,
                 &format!("`{keyword}` skipped; multi-line expressions are not in Fabellum Script"),
             );
-            self.skip_delims = Some(balance);
+            self.skip_expression(line);
             return None;
         }
         let Some((name, rhs)) = simple_assign(strip_priority(tail)) else {
@@ -122,7 +122,7 @@ impl Mapper {
                 line,
                 "`image` skipped; multi-line expressions are not in Fabellum Script",
             );
-            self.skip_delims = Some(balance);
+            self.skip_expression(line);
             return;
         }
         if tail.trim_end().ends_with(':') {
@@ -202,7 +202,7 @@ impl Mapper {
                 line,
                 "`$` statement skipped; multi-line expressions are not in Fabellum Script",
             );
-            self.skip_delims = Some(balance);
+            self.skip_expression(line);
             return;
         }
         let rest = line.text[1..].trim();

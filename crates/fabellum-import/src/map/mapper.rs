@@ -18,7 +18,7 @@ use super::flat;
 use super::translate;
 use crate::Diagnostic;
 use crate::scan::Line;
-use crate::text::{delim_balance, quote_open, split_first_word, take_transition};
+use crate::text::{split_first_word, take_transition};
 
 mod config;
 
@@ -86,16 +86,7 @@ pub(super) struct Mapper {
     pub(super) scene_block: Option<(usize, usize, String, Vec<String>)>,
     /// The `translate` block being collected, if any.
     pub(super) translate_block: Option<translate::OpenBlock>,
-    /// Running delimiter balance of an open multi-line statement (`call
-    /// screen`, a `$` call, a `default` with a dict/list value): while it is
-    /// `Some`, every line is part of the statement and is skipped until the
-    /// balance returns to zero.
-    pub(super) skip_delims: Option<i32>,
-    /// The `call screen` statement being collected across lines: its line
-    /// number, indent, and the text gathered so far. While it is `Some`,
-    /// every line is part of the call; once the joined text's delimiters
-    /// balance, the whole call maps (or is skipped with a warning).
-    pub(super) pending_call: Option<(usize, usize, String)>,
+    pub(super) continuation: Option<super::continuation::Pending>,
     /// Mapped translation tables (`"original" = "translation"` pairs per
     /// language), hoisted to the top like `defines`.
     pub(super) tables: Vec<(String, Vec<(String, String)>)>,
@@ -103,10 +94,6 @@ pub(super) struct Mapper {
     /// innermost one ends that menu, and bare strings around it are its
     /// caption or choice-body narration (spec §4.5, AUD-07).
     pub(super) menus: Vec<OpenMenu>,
-    /// Text of a string literal left open at the end of a line: the next
-    /// line continues it, and the pair is joined with a space and mapped
-    /// as one statement.
-    pub(super) multiline_string: Option<String>,
     /// The last emitted display statement (`scene`, `show`, `hide`) as an
     /// index into `out` plus a flag saying whether it already carries a
     /// `with` clause: a standalone `with` line carries its transition onto
@@ -156,17 +143,7 @@ impl Mapper {
     }
 
     pub(super) fn line(&mut self, line: &Line) {
-        if self.collect_pending_call(line) {
-            return;
-        }
-        // A multi-line statement swallows every line until its delimiters
-        // balance; its continuation lines are never mapped.
-        if let Some(balance) = self.skip_delims {
-            let next = balance + delim_balance(&line.text);
-            self.skip_delims = (next > 0).then_some(next);
-            return;
-        }
-        if self.join_multiline_string(line) {
+        if self.continue_statement(line) {
             return;
         }
         // Lines indented deeper than an open `transform` header are its
@@ -273,49 +250,6 @@ impl Mapper {
         {
             self.menus.pop();
         }
-    }
-
-    /// Appends the next line of an open `call screen` to the statement being
-    /// collected; while the joined text's delimiters do not balance, every
-    /// line is part of the call. Returns true when the line was consumed.
-    fn collect_pending_call(&mut self, line: &Line) -> bool {
-        let Some((number, indent, text)) = self.pending_call.take() else {
-            return false;
-        };
-        let joined = format!("{text} {}", line.text);
-        if delim_balance(&joined) > 0 || quote_open(&joined) {
-            self.pending_call = Some((number, indent, joined));
-            return true;
-        }
-        let done = Line {
-            number,
-            indent,
-            text: joined,
-        };
-        self.call_screen(&done);
-        true
-    }
-
-    /// A line that ended inside a string literal is the first half of a
-    /// multi-line string: join it with this line and map the pair as one
-    /// statement. Returns true when this line completed the join and was
-    /// consumed.
-    fn join_multiline_string(&mut self, line: &Line) -> bool {
-        let Some(pending) = self.multiline_string.take() else {
-            return false;
-        };
-        let joined = format!("{pending} {}", line.text);
-        if quote_open(&joined) {
-            self.multiline_string = Some(joined);
-            return true;
-        }
-        let joined = Line {
-            number: line.number,
-            indent: line.indent,
-            text: joined,
-        };
-        self.line(&joined);
-        true
     }
 
     /// Handles a line inside an open `scene X:` block: deeper-indented lines

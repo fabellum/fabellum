@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn candidates_keep_literals_and_required_parameters() {
-        let lines = scan("label f(a=1, b=\"x\", c, d=True):\n    pass\n");
+        let lines = scan("label f(a=1, b=\"x\", c, d=True):\n    pass\n").unwrap();
         assert_eq!(
             candidates(&lines)["f"].as_slice(),
             ["a=1", "b=\"x\"", "c", "d=true"]
@@ -394,7 +394,7 @@ mod tests {
             // A list that spans lines is not a candidate.
             "label f(a,\n    b=1):\n    pass\n",
         ] {
-            assert!(candidates(&scan(source)).is_empty(), "{source}");
+            assert!(candidates(&scan(source).unwrap()).is_empty(), "{source}");
         }
     }
 
@@ -432,7 +432,8 @@ mod tests {
 
     #[test]
     fn call_sites_split_targets_and_argument_lists() {
-        let lines = scan("call f(1, \"two\")\ncall g\ncall h(1,\n    2)\ncall screen m(1)\n");
+        let lines =
+            scan("call f(1, \"two\")\ncall g\ncall h(1,\n    2)\ncall screen m(1)\n").unwrap();
         assert_eq!(
             call_sites(&lines),
             [
@@ -448,7 +449,7 @@ mod tests {
 
     #[test]
     fn callable_args_emits_only_literal_lists() {
-        let lines = scan("call f(1, True)\ncall f(x)\ncall f(\n 1)\ncall f()");
+        let lines = scan("call f(1, True)\ncall f(x)\ncall f(\n 1)\ncall f()").unwrap();
         let params = ["a=1".to_string(), "b=2".to_string()];
         assert_eq!(
             callable_args(&lines[0], &params).as_deref(),
@@ -464,7 +465,7 @@ mod tests {
         // Ren'Py keyword arguments bind by name; Fabellum calls are
         // positional, so `is_h=True` at the position of parameter `is_h`
         // carries its value.
-        let lines = scan("call f(\"x\", is_h=True)");
+        let lines = scan("call f(\"x\", is_h=True)").unwrap();
         let params = ["target".to_string(), "is_h=false".to_string()];
         assert_eq!(
             callable_args(&lines[0], &params).as_deref(),
@@ -476,7 +477,7 @@ mod tests {
     fn callable_args_drops_a_keyword_argument_whose_name_mismatches() {
         // A keyword name that is not the parameter at its position cannot
         // be carried positionally: the whole list drops.
-        let lines = scan("call f(\"x\", other=True)");
+        let lines = scan("call f(\"x\", other=True)").unwrap();
         let params = ["target".to_string(), "is_h=false".to_string()];
         assert_eq!(callable_args(&lines[0], &params), None);
     }
@@ -485,7 +486,7 @@ mod tests {
     fn a_comparison_is_not_a_keyword_argument() {
         // `x=="y"` is a boolean expression, not `x` assigned `"y"`: it
         // stays unmappable and the list drops.
-        let lines = scan("call f(x==\"y\")");
+        let lines = scan("call f(x==\"y\")").unwrap();
         let params = ["x=\"\"".to_string()];
         assert_eq!(callable_args(&lines[0], &params), None);
     }

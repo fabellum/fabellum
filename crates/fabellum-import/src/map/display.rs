@@ -181,7 +181,7 @@ impl Mapper {
             );
             let balance = delim_balance(&line.text);
             if balance > 0 {
-                self.skip_delims = Some(balance);
+                self.skip_expression(line);
             }
             return;
         }

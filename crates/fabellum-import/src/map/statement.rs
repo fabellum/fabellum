@@ -194,7 +194,7 @@ impl Mapper {
         self.emit(line, &format!("{keyword} {base}"));
         let balance = delim_balance(&line.text);
         if balance > 0 {
-            self.skip_delims = Some(balance);
+            self.skip_expression(line);
         }
     }
 
@@ -223,7 +223,7 @@ impl Mapper {
     /// mapped as a whole.
     pub(super) fn call_screen(&mut self, line: &Line) {
         if delim_balance(&line.text) > 0 || quote_open(&line.text) {
-            self.pending_call = Some((line.number, line.indent, line.text.clone()));
+            self.join_call(line);
             return;
         }
         let (_, tail) = crate::text::split_first_word(&line.text);

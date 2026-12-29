@@ -17,6 +17,7 @@
 mod audio;
 mod backfill;
 mod condition;
+mod continuation;
 mod define;
 mod depth;
 mod dialogue;
@@ -108,6 +109,7 @@ pub(super) fn map_with(
         mapper.offset = mapper.flat.offsets[index];
         mapper.line(line);
     }
+    mapper.finish_statement();
     // A block left open at end of input is closed like any other.
     mapper.close_transform_block();
     mapper.close_scene_block();

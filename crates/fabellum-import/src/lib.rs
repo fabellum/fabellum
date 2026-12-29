@@ -55,7 +55,7 @@ pub struct Import {
 /// Returns every diagnostic for statements the importer cannot represent;
 /// the caller decides whether to abort (the CLI does).
 pub fn import(source: &str) -> Result<Import, Vec<Diagnostic>> {
-    let lines = scan::scan(source);
+    let lines = scan::scan(source).map_err(|error| vec![error])?;
     let mut mapped = map::map(&lines);
     if !mapped.errors.is_empty() {
         return Err(mapped.errors);
@@ -2646,3 +2646,6 @@ label start:
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
     }
 }
+
+#[cfg(test)]
+mod unfinished_tests;

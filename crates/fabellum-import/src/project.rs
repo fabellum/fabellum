@@ -42,13 +42,14 @@ pub struct ProjectFile {
 /// Returns every diagnostic of every script, each tagged with its file;
 /// the caller decides whether to abort (the CLI does).
 pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> {
+    let mut errors = Vec::new();
     let scans: Vec<Vec<scan::Line>> = files
         .iter()
         .map(|f| {
             if f.translations_only {
                 Vec::new()
             } else {
-                scan::scan(&f.source)
+                scan_file(f, &mut errors)
             }
         })
         .collect();
@@ -104,10 +105,9 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // with `let`, the later ones assign.
     let mut known = defined.clone();
     let mut merged = Mapped::default();
-    let mut errors = Vec::new();
     for (file, lines) in files.iter().zip(&scans) {
         let mapped = if file.translations_only {
-            crate::map::translations(&scan::scan(&file.source))
+            crate::map::translations(&scan_file(file, &mut errors))
         } else {
             map_with(
                 lines,
@@ -157,6 +157,14 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     Ok(Import {
         script: merged.script(),
         warnings: merged.warnings,
+    })
+}
+
+fn scan_file(file: &ProjectFile, errors: &mut Vec<Diagnostic>) -> Vec<scan::Line> {
+    scan::scan(&file.source).unwrap_or_else(|mut error| {
+        error.file = Some(file.name.clone());
+        errors.push(error);
+        Vec::new()
     })
 }
 

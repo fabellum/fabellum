@@ -449,3 +449,38 @@ translate ru start_deadbeef:
     assert!(out.status.success(), "{}", stderr_text(&out));
     assert_eq!(stdout_text(&out), "Привет\nПока\nBonjour\n");
 }
+
+#[test]
+fn an_unfinished_expression_cannot_overwrite_a_story_with_its_prefix() {
+    let project = Scratch::new("unfinished-import");
+    let dir = project.path();
+    std::fs::create_dir(dir.join("game")).unwrap();
+    let output = dir.join("story.fbl");
+    std::fs::write(&output, "previous").unwrap();
+    for broken in [
+        "$ x = func(\"oops",
+        "call screen confirm(",
+        "mei \"oops",
+        "\"\"\"oops",
+    ] {
+        let source = format!(
+            "# first\nlabel start:\n    {broken}\n    \"after\"\nlabel end:\n    \"last\"\n"
+        );
+        std::fs::write(dir.join("game/source.rpy"), source).unwrap();
+        for input in ["game/source.rpy", "game"] {
+            let out = run(dir, &["import", input, "story.fbl"]);
+            let error = stderr_text(&out);
+            assert!(!out.status.success(), "{broken}: {error}");
+            let location = if input == "game" {
+                "source.rpy:3:"
+            } else {
+                "line 3:"
+            };
+            assert!(
+                error.contains(location) && error.contains("unterminated"),
+                "{error}"
+            );
+            assert_eq!(std::fs::read_to_string(&output).unwrap(), "previous");
+        }
+    }
+}

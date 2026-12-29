@@ -28,7 +28,7 @@ impl Mapper {
             if quote_open(&line.text) {
                 // The string continues on the next line; `line` joins the
                 // pair before dispatch.
-                self.multiline_string = Some(line.text.clone());
+                self.join_dialogue(line);
                 return;
             }
             self.error(line, "expected a string");
@@ -105,7 +105,7 @@ impl Mapper {
     fn dialogue(&mut self, line: &Line) {
         let Some((string, start, end)) = find_string_span(&line.text) else {
             if quote_open(&line.text) {
-                self.multiline_string = Some(line.text.clone());
+                self.join_dialogue(line);
                 return;
             }
             self.error(line, &format!("unsupported statement `{}`", line.text));

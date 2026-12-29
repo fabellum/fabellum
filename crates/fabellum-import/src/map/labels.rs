@@ -42,7 +42,7 @@ mod tests {
 
     #[test]
     fn collects_labels_and_named_menus() {
-        let lines = scan("label start:\nlabel x(a=1):\nmenu again:\nmenu:\n");
+        let lines = scan("label start:\nlabel x(a=1):\nmenu again:\nmenu:\n").unwrap();
         let names = label_names(&lines);
         assert!(names.contains("start"));
         assert!(names.contains("x"));
@@ -53,7 +53,7 @@ mod tests {
 
     #[test]
     fn ignores_label_lookalikes() {
-        let lines = scan("label = compute()\nmenu_choice = 1\nlabel\n");
+        let lines = scan("label = compute()\nmenu_choice = 1\nlabel\n").unwrap();
         assert!(label_names(&lines).is_empty());
     }
 }
