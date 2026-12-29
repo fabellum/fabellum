@@ -194,14 +194,21 @@ fn utterance_text(entry: &JournalEntry) -> String {
 /// target. Non-numeric slots ("auto") never block a number.
 #[must_use]
 pub(crate) fn next_free_slot(slots: &[SlotMeta]) -> String {
-    let mut number = 1u64;
-    loop {
-        let candidate = number.to_string();
-        if !slots.iter().any(|meta| meta.slot == candidate) {
-            return candidate;
+    // At most n distinct positive numbers can be taken by n slots.
+    let mut taken = vec![false; slots.len()];
+    for meta in slots {
+        let name = &meta.slot;
+        if name.starts_with(['0', '+']) {
+            continue;
         }
-        number += 1;
+        if let Ok(number) = name.parse::<usize>()
+            && let Some(index) = number.checked_sub(1)
+            && let Some(used) = taken.get_mut(index)
+        {
+            *used = true;
+        }
     }
+    (taken.iter().position(|used| !used).unwrap_or(slots.len()) + 1).to_string()
 }
 
 /// Slot cells per list page once in-list navigation buttons reserve their

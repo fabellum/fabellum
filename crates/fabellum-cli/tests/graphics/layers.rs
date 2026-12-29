@@ -259,3 +259,40 @@ fn capture_preserves_cached_and_new_glyphs() {
         assert!(frame.has_light_text(), "missing dialogue in frame {n}");
     }
 }
+
+#[test]
+#[ignore = "virtual display: cargo test --features e2e"]
+fn a_scene_reloads_after_eviction_and_a_corrupt_gallery_tile_is_skipped() {
+    let project = graphics_project("eviction");
+    let game = project.path().join("demo");
+    assets(&game);
+    write_png(&game.join("assets/scenes/beach.png"), 16, 16, REAR);
+    std::fs::write(game.join("assets/damaged.png"), b"broken").unwrap();
+    std::fs::write(game.join("achievements.json"), r#"["cg_damaged"]"#).unwrap();
+    std::fs::write(game.join("story.fbl"), super::stories::EVICTION).unwrap();
+    let frames = game.join("frames");
+    std::fs::create_dir(&frames).unwrap();
+    let out = std::process::Command::new(super::build(project.path()))
+        .current_dir(&game)
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_FRAMES", &frames)
+        .env("FBL_SMOKE_TEXTURE_BYTES", "1024")
+        .output()
+        .unwrap();
+    let log = super::stderr_text(&out);
+    assert!(out.status.success(), "{log}");
+    assert_eq!(
+        log.matches("loaded assets/scenes/studio.png").count(),
+        2,
+        "{log}"
+    );
+    assert_eq!(
+        log.matches("could not load asset assets/damaged.png")
+            .count(),
+        1,
+        "{log}"
+    );
+    for (number, color) in [(1, BACKDROP), (2, REAR), (3, BACKDROP)] {
+        Frame::read(&frames.join(format!("{number}.png"))).expect_color(120, 300, color);
+    }
+}

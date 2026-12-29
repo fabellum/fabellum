@@ -4,6 +4,8 @@
 //! Grid layout for the save/load overlay screens: Ren'Py-style cells with a
 //! thumbnail area and a caption band, centered in the window.
 
+use num_traits::ToPrimitive;
+
 /// Cell width in pixels.
 const CELL_W: f32 = 200.0;
 /// Cell height in pixels.
@@ -29,12 +31,7 @@ impl Grid {
     #[must_use]
     pub(crate) fn new(count: usize, screen_w: f32, screen_h: f32) -> Self {
         let cols = cols_for(screen_w);
-        let mut rows = 0usize;
-        let mut covered = 0usize;
-        while covered < count {
-            rows += 1;
-            covered += cols;
-        }
+        let rows = count.div_ceil(cols);
         let used_cols = cols.min(count);
         let left = ((screen_w - span(used_cols, CELL_W, GAP)) / 2.0).max(0.0);
         let top = ((screen_h - span(rows, CELL_H, GAP)) / 2.0).max(0.0);
@@ -59,18 +56,8 @@ impl Grid {
         if index >= self.count {
             return None;
         }
-        let mut x = self.left;
-        let mut col = index % self.cols;
-        while col > 0 {
-            x += CELL_W + GAP;
-            col -= 1;
-        }
-        let mut y = self.top;
-        let mut row = index / self.cols;
-        while row > 0 {
-            y += CELL_H + GAP;
-            row -= 1;
-        }
+        let x = self.left + (index % self.cols).to_f32()? * (CELL_W + GAP);
+        let y = self.top + (index / self.cols).to_f32()? * (CELL_H + GAP);
         Some((x, y, CELL_W, CELL_H))
     }
 
@@ -78,86 +65,38 @@ impl Grid {
     /// grid are dead space and yield `None`.
     #[must_use]
     pub(crate) fn index_at(&self, x: f32, y: f32) -> Option<usize> {
-        if self.count == 0 {
-            return None;
-        }
-        let mut rest_x = x - self.left;
-        if rest_x < 0.0 {
-            return None;
-        }
-        let mut col = 0usize;
-        while rest_x >= CELL_W + GAP {
-            rest_x -= CELL_W + GAP;
-            col += 1;
-            if col >= self.cols {
-                return None;
-            }
-        }
-        if rest_x > CELL_W {
-            return None;
-        }
-        let mut rest_y = y - self.top;
-        if rest_y < 0.0 {
-            return None;
-        }
-        let mut row = 0usize;
-        while rest_y >= CELL_H + GAP {
-            rest_y -= CELL_H + GAP;
-            row += 1;
-            if row >= self.rows {
-                return None;
-            }
-        }
-        if rest_y > CELL_H {
-            return None;
-        }
-        let index = row * self.cols + col;
-        if index < self.count {
-            Some(index)
-        } else {
-            None
-        }
+        let col = axis_index(x - self.left, CELL_W, self.cols)?;
+        let row = axis_index(y - self.top, CELL_H, self.rows)?;
+        let index = row.checked_mul(self.cols)?.checked_add(col)?;
+        (index < self.count).then_some(index)
     }
 }
 
-/// Columns that fit a `screen_w` viewport, counting margins; at least one.
+fn axis_index(offset: f32, size: f32, count: usize) -> Option<usize> {
+    let step = size + GAP;
+    let index = (offset / step).to_usize()?;
+    (index < count && (0.0..=size).contains(&(offset - index.to_f32()? * step))).then_some(index)
+}
+
+fn fit(viewport: f32, size: f32) -> usize {
+    ((viewport - 2.0 * MARGIN + GAP) / (size + GAP))
+        .to_usize()
+        .unwrap_or(1)
+        .max(1)
+}
+
 fn cols_for(screen_w: f32) -> usize {
-    let mut cols = 1usize;
-    while span(cols + 1, CELL_W, GAP) <= screen_w - 2.0 * MARGIN {
-        cols += 1;
-    }
-    cols
+    fit(screen_w, CELL_W)
 }
 
-/// Rows that fit a `screen_h` viewport, counting margins; at least one.
-fn rows_for(screen_h: f32) -> usize {
-    let available = screen_h - 2.0 * MARGIN;
-    let mut rows = 1usize;
-    while span(rows + 1, CELL_H, GAP) <= available {
-        rows += 1;
-    }
-    rows
-}
-
-/// How many cells fit on one page of a `screen_w`×`screen_h` viewport.
+/// How many cells fit on one page.
 #[must_use]
 pub(crate) fn page_capacity(screen_w: f32, screen_h: f32) -> usize {
-    cols_for(screen_w) * rows_for(screen_h)
+    cols_for(screen_w).saturating_mul(fit(screen_h, CELL_H))
 }
 
-/// Total span of `n` cells of `size` with `gap` between them, accumulated by
-/// walking — the workspace forbids float casts, so no multiplication.
 fn span(n: usize, size: f32, gap: f32) -> f32 {
-    if n == 0 {
-        return 0.0;
-    }
-    let mut total = size;
-    let mut i = 1usize;
-    while i < n {
-        total += size + gap;
-        i += 1;
-    }
-    total
+    (n.to_f32().unwrap_or_default() * (size + gap) - gap).max(0.0)
 }
 
 /// Formats a Unix timestamp as `YYYY-MM-DD HH:MM` (UTC) for save-slot
@@ -299,4 +238,18 @@ mod tests {
         assert_eq!(format_saved_at(1_767_292_860), "2026-01-01 18:41");
         assert_eq!(format_saved_at(86399), "1970-01-01 23:59");
     }
+}
+
+#[test]
+fn hit_testing_rejects_non_finite_coordinates() {
+    let grid = Grid::new(1, 960.0, 600.0);
+    assert_eq!(grid.index_at(f32::NAN, 300.0), None);
+    assert_eq!(grid.index_at(480.0, f32::NAN), None);
+}
+
+#[test]
+fn grid_capacity_changes_at_the_exact_margin() {
+    assert_eq!(page_capacity(476.0, 336.0), 4);
+    assert_eq!(page_capacity(476.0_f32.next_down(), 336.0), 2);
+    assert_eq!(page_capacity(476.0, 336.0_f32.next_down()), 2);
 }

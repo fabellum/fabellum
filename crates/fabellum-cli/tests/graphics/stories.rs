@@ -14,6 +14,18 @@ macro_rules! stories {
 }
 
 stories! {
+    EVICTION = r#"image cg_damaged = "assets/damaged.png"
+label start:
+    scene studio
+    pause
+    scene beach
+    pause
+    scene studio
+    pause
+    gallery
+    return
+"#;
+
     NEW_GLYPHS = r#"label start:
     scene studio
     narrator "AAAA"

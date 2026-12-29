@@ -32,8 +32,7 @@ impl Gpu {
             }
             self.draw();
             next_frame().await;
-            self.textures.poll_pending();
-            self.preload_overlay_thumbnails();
+            self.poll_textures();
             self.frames += 1;
             self.exit_if_quitting();
             if self.smoke.autoclose() {
@@ -93,7 +92,7 @@ impl Gpu {
         loop {
             self.draw();
             next_frame().await;
-            self.textures.poll_pending();
+            self.poll_textures();
             self.frames += 1;
             self.exit_if_quitting();
             if self.smoke.autoclose() {

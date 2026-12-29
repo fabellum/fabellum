@@ -6,13 +6,16 @@
 //! character sprites in `assets/characters/`. Missing art falls back to
 //! placeholder colors, so a story never fails because of absent assets.
 
+mod cache;
+use cache::Cache;
 use macroquad::Error;
-use macroquad::texture::{Texture2D, load_texture};
-use std::collections::HashMap;
+use macroquad::texture::{Image, Texture2D, load_image};
+use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
+use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 /// Candidate file paths for a scene backdrop, most specific first: the
 /// variant file when the scene has one, then the plain scene file.
@@ -39,29 +42,25 @@ pub(crate) fn character_candidates(name: &str, expression: Option<&str>) -> Vec<
 }
 
 /// A boxed texture load future kept between frames.
-type LoadFuture = Pin<Box<dyn Future<Output = Result<Texture2D, Error>>>>;
+type LoadFuture = Pin<Box<dyn Future<Output = Result<Image, Error>>>>;
 
 /// A background texture load in progress: the candidate paths to try and how
 /// far through them we got. The future is boxed because candidates are known
-/// only at runtime; it is polled once per frame by [`TextureBook::poll_pending`].
+/// only at runtime; it is polled in batches by [`TextureBook::poll_pending`].
 struct Pending {
     candidates: Vec<String>,
-    index: usize,
-    future: Option<LoadFuture>,
+    future: LoadFuture,
 }
 
 /// Boxes a texture load with an owned path, so the future is `'static` and can
 /// live in the pending queue between frames.
 fn spawn_load(path: &str) -> LoadFuture {
     let owned = path.to_string();
-    Box::pin(async move { load_texture(&owned).await })
+    Box::pin(async move { load_image(&owned).await })
 }
 
-/// The file modification time a cached texture was loaded from: an entry
-/// whose file changed on disk is stale and must be reloaded. The case that
-/// matters is a save slot overwritten in place — the overlay's thumbnails
-/// are rewritten under the same path.
-#[derive(Clone, Copy)]
+/// Files may be replaced in place. Native saves use a fresh PNG path per generation.
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Stamp(SystemTime);
 
 impl Stamp {
@@ -74,154 +73,147 @@ impl Stamp {
             .map(Stamp)
     }
 
-    /// Whether `path` exists and its modification time differs from this
-    /// stamp. A file that cannot be stat'ed — deleted or inaccessible —
-    /// reads unchanged: the frozen entry keeps serving its last texture
-    /// instead of re-queueing a load of a missing file every frame.
-    fn changed_since(self, path: &str) -> bool {
-        match Self::of(path) {
-            Some(now) => now.0 != self.0,
-            None => false,
-        }
+    /// Keep a loaded texture if its file temporarily becomes inaccessible.
+    fn changed_since(previous: Option<Self>, current: Option<Self>) -> bool {
+        current.is_some() && current != previous
     }
 }
 
-/// A cached texture and the file state it was loaded from.
-struct Entry {
-    texture: Texture2D,
-    stamp: Stamp,
-}
+const BUDGET: usize = 256 * 1024 * 1024;
 
-/// GPU textures loaded from `assets/`, keyed by path, so repeated scenes and
-/// characters never reload the same file. When `verbose` (smoke mode), every
-/// successful load is announced on stderr so tests can assert it happened.
 pub(crate) struct TextureBook {
-    book: HashMap<String, Entry>,
-    pending: Vec<Pending>,
+    book: Cache<Texture2D>,
+    pending: VecDeque<Pending>,
+    visible: Vec<Rc<Texture2D>>,
     verbose: bool,
 }
 
 impl TextureBook {
-    /// Creates an empty book; `verbose` announces loaded assets on stderr.
-    #[must_use]
     pub(crate) fn new(verbose: bool) -> Self {
+        let budget = if verbose {
+            std::env::var("FBL_SMOKE_TEXTURE_BYTES")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(BUDGET)
+        } else {
+            BUDGET
+        };
         Self {
-            book: HashMap::new(),
-            pending: Vec::new(),
+            book: Cache::new(budget),
+            pending: VecDeque::new(),
+            visible: Vec::new(),
             verbose,
         }
     }
 
-    /// Starts a background load of the first existing candidate, without
-    /// waiting for it. Skipped when the first candidate is cached and
-    /// unchanged, or already pending; a cached candidate whose file changed
-    /// is evicted so the fresh load replaces it. Completed loads are cached
-    /// by [`Self::poll_pending`].
-    pub(crate) fn preload(&mut self, candidates: &[String]) {
-        let Some(first) = candidates.first() else {
-            return;
-        };
-        if self.pending.iter().any(|p| &p.candidates[p.index] == first) {
-            return;
-        }
-        if let Some(entry) = self.book.get(first) {
-            if !entry.stamp.changed_since(first) {
-                return;
-            }
-            // The file changed under the cached texture (an overwritten save
-            // thumbnail): evict it so the cell goes blank for a few frames
-            // and then reloads — an honest gap beats a stale picture.
-            self.book.remove(first);
-        }
-        self.pending.push(Pending {
-            candidates: candidates.to_vec(),
-            index: 0,
-            future: Some(spawn_load(first)),
-        });
+    fn upload(&mut self, path: &str, image: &Image) -> Rc<Texture2D> {
+        self.book.insert(
+            path.to_owned(),
+            Texture2D::from_image(image),
+            image.bytes.len(),
+        )
     }
 
-    /// Polls every background load once (call from the frame loop). Finished
-    /// loads are cached and announced in verbose mode; a failed candidate
-    /// advances to the next one, and running out warns like [`Self::load`].
-    pub(crate) fn poll_pending(&mut self) {
-        let waker = Waker::noop();
-        let mut cx = Context::from_waker(waker);
-        let mut index = 0;
-        while index < self.pending.len() {
-            let Some(mut future) = self.pending[index].future.take() else {
-                index += 1;
+    pub(crate) fn preload(&mut self, candidates: &[String]) {
+        self.queue(candidates);
+    }
+
+    fn queue(&mut self, candidates: &[String]) -> Option<Rc<Texture2D>> {
+        let now = Instant::now();
+        for (index, path) in candidates.iter().enumerate() {
+            if let Some(texture) = self.book.lookup(path, now, Stamp::of) {
+                return Some(texture);
+            }
+            if self.book.blocked(path, now) {
                 continue;
+            }
+            if !self.pending.iter().any(|p| &p.candidates[0] == path) {
+                self.pending.push_back(Pending {
+                    candidates: candidates[index..].to_vec(),
+                    future: spawn_load(path),
+                });
+            }
+            break;
+        }
+        None
+    }
+
+    /// Pin only the current page. Stage and transition owners hold their own handles.
+    pub(crate) fn frame<'a>(&mut self, thumbnails: impl Iterator<Item = &'a String>) {
+        self.poll_pending();
+        self.visible.clear();
+        for path in thumbnails {
+            if let Some(texture) = self.queue(std::slice::from_ref(path)) {
+                self.visible.push(texture);
+            }
+        }
+        self.book.trim();
+    }
+
+    /// Limit decode and upload bursts before the frame trims idle textures.
+    /// Rotate unfinished requests so a slow load cannot stall the queue.
+    fn poll_pending(&mut self) {
+        const POLLS_PER_FRAME: usize = 4;
+        let mut cx = Context::from_waker(Waker::noop());
+        for _ in 0..self.pending.len().min(POLLS_PER_FRAME) {
+            let Some(mut request) = self.pending.pop_front() else {
+                break;
             };
-            match future.as_mut().poll(&mut cx) {
-                Poll::Ready(Ok(texture)) => {
-                    let finished = self.pending.remove(index);
-                    let path = finished.candidates[finished.index].clone();
+            let path = &request.candidates[0];
+            // A foreground request may have finished while this was queued.
+            if self.book.get(path).is_some() {
+                continue;
+            }
+            match request.future.as_mut().poll(&mut cx) {
+                Poll::Ready(Ok(image)) => {
                     if self.verbose {
                         eprintln!("fabellum: preloaded {path}");
                     }
-                    // A file that vanished before the load finished gets the
-                    // epoch sentinel: changed_since reads missing files as
-                    // unchanged, so the frozen entry is harmless.
-                    let stamp = Stamp::of(&path).unwrap_or(Stamp(SystemTime::UNIX_EPOCH));
-                    self.book.insert(path, Entry { texture, stamp });
+                    self.upload(path, &image);
                 }
                 Poll::Ready(Err(_)) => {
-                    self.pending[index].index += 1;
-                    let next = self.pending[index].index;
-                    if next < self.pending[index].candidates.len() {
-                        let path = self.pending[index].candidates[next].clone();
-                        self.pending[index].future = Some(spawn_load(&path));
+                    self.book.failed(path, Instant::now());
+                    if request.candidates.len() > 1 {
+                        self.queue(&request.candidates[1..]);
                     } else {
-                        let failed = self.pending.remove(index);
-                        for path in &failed.candidates {
-                            eprintln!("fabellum: could not load asset {path} (using placeholder)");
-                        }
+                        eprintln!("fabellum: could not load asset {path} (using placeholder)");
                     }
                 }
-                Poll::Pending => {
-                    self.pending[index].future = Some(future);
-                    index += 1;
-                }
+                Poll::Pending => self.pending.push_back(request),
             }
         }
     }
 
-    /// The cached texture for `path`, once its background load finished;
-    /// `None` while it is still loading or the file is missing. Staleness is
-    /// handled by [`Self::preload`], which evicts changed files every frame
-    /// before any draw consults this.
-    #[must_use]
-    pub(crate) fn cached(&self, path: &str) -> Option<Texture2D> {
-        self.book.get(path).map(|entry| entry.texture.clone())
+    pub(crate) fn cached(&self, path: &str) -> Option<&Texture2D> {
+        self.book.get(path)
     }
 
-    /// Loads the first candidate that exists and caches it. Returns `None`
-    /// when every candidate is missing, warning about each one on stderr.
-    /// A cached candidate whose file changed on disk is reloaded.
-    pub(crate) async fn load(&mut self, candidates: &[String]) -> Option<Texture2D> {
+    /// Decode before uploading so invalid images return errors instead of panicking.
+    pub(crate) async fn load(&mut self, candidates: &[String]) -> Option<Rc<Texture2D>> {
+        let mut attempted = false;
         for path in candidates {
-            if let Some(entry) = self.book.get(path)
-                && !entry.stamp.changed_since(path)
-            {
-                return Some(entry.texture.clone());
+            let now = Instant::now();
+            if let Some(texture) = self.book.lookup(path, now, Stamp::of) {
+                return Some(texture);
             }
-            if let Ok(texture) = load_texture(path).await {
+            if self.book.blocked(path, now) {
+                continue;
+            }
+            attempted = true;
+            if let Ok(image) = load_image(path).await {
                 if self.verbose {
                     eprintln!("fabellum: loaded {path}");
                 }
-                let stamp = Stamp::of(path).unwrap_or(Stamp(SystemTime::UNIX_EPOCH));
-                self.book.insert(
-                    path.clone(),
-                    Entry {
-                        texture: texture.clone(),
-                        stamp,
-                    },
-                );
+                let texture = self.upload(path, &image);
+                self.book.trim();
                 return Some(texture);
             }
+            self.book.failed(path, Instant::now());
         }
-        for path in candidates {
-            eprintln!("fabellum: could not load asset {path} (using placeholder)");
+        if attempted {
+            for path in candidates {
+                eprintln!("fabellum: could not load asset {path} (using placeholder)");
+            }
         }
         None
     }
@@ -246,7 +238,7 @@ mod tests {
         let path = temp_file("fbl-stamp-untouched.png");
         fs::write(&path, b"first").expect("write temp file");
         let stamp = Stamp::of(&path).expect("file exists");
-        assert!(!stamp.changed_since(&path));
+        assert!(!Stamp::changed_since(Some(stamp), Stamp::of(&path)));
         let _ = fs::remove_file(&path);
     }
 
@@ -258,7 +250,7 @@ mod tests {
         let path = temp_file("fbl-stamp-changed.png");
         fs::write(&path, b"first").expect("write temp file");
         let stamp = Stamp(std::time::SystemTime::UNIX_EPOCH);
-        assert!(stamp.changed_since(&path));
+        assert!(Stamp::changed_since(Some(stamp), Stamp::of(&path)));
         let _ = fs::remove_file(&path);
     }
 
@@ -270,7 +262,7 @@ mod tests {
         fs::write(&path, b"first").expect("write temp file");
         let stamp = Stamp::of(&path).expect("file exists");
         fs::remove_file(&path).expect("remove temp file");
-        assert!(!stamp.changed_since(&path));
+        assert!(!Stamp::changed_since(Some(stamp), Stamp::of(&path)));
     }
 
     #[test]
@@ -306,5 +298,40 @@ mod tests {
             character_candidates("mei", None),
             ["assets/characters/mei.png"]
         );
+    }
+}
+
+#[test]
+fn failed_thumbnails_are_not_requeued_each_frame() {
+    let path = String::from("nonexistent-preview.png");
+    let paths = std::slice::from_ref(&path);
+    let mut book = TextureBook::new(false);
+    book.preload(paths);
+    book.pending[0].future = Box::pin(async { Err(Error::UnknownError("bad png")) });
+    book.poll_pending();
+    for _ in 0..120 {
+        book.preload(paths);
+    }
+    assert!(
+        book.pending.is_empty(),
+        "a failed preview was immediately retried"
+    );
+}
+
+#[test]
+fn background_work_is_spread_over_frames() {
+    let count = Rc::new(std::cell::Cell::new(0));
+    let mut book = TextureBook::new(false);
+    for i in 0..12 {
+        book.preload(&[format!("missing-{i}.png")]);
+        let observed = Rc::clone(&count);
+        book.pending[i].future = Box::pin(async move {
+            observed.set(observed.get() + 1);
+            Err(Error::UnknownError("bad png"))
+        });
+    }
+    for expected in [4, 8, 12] {
+        book.frame(std::iter::empty());
+        assert_eq!(count.get(), expected);
     }
 }

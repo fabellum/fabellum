@@ -12,14 +12,10 @@ pub(crate) fn wrap_text(text: &str, max_chars: usize) -> Vec<&str> {
     let mut lines = Vec::new();
     let mut rest = text;
     while !rest.is_empty() {
-        if rest.chars().count() <= max_chars {
+        let Some((byte_cut, _)) = rest.char_indices().nth(max_chars) else {
             lines.push(rest);
             break;
-        }
-        let byte_cut = rest
-            .char_indices()
-            .nth(max_chars)
-            .map_or(rest.len(), |(byte_index, _)| byte_index);
+        };
         let head = &rest[..byte_cut];
         let cut = head
             .rfind(' ')
@@ -114,4 +110,13 @@ mod tests {
         assert!(wide > 0);
         assert_eq!(wide, wider);
     }
+}
+
+#[test]
+fn long_utf8_words_wrap_without_losing_text() {
+    let text = "Ж🌳".repeat(25_000);
+    let lines = wrap_text(&text, 79);
+    assert_eq!(lines.concat(), text);
+    assert_eq!(lines.len(), 50_000_usize.div_ceil(79));
+    assert_eq!(wrap_text("😀 😀😀", 3), ["😀", "😀😀"]);
 }

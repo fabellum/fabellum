@@ -88,7 +88,7 @@ impl Gpu {
         for _ in 0..SMOKE_PHASE_FRAMES {
             self.draw();
             next_frame().await;
-            self.textures.poll_pending();
+            self.poll_textures();
         }
         self.frames = 0;
     }

@@ -77,8 +77,7 @@ impl Gpu {
         loop {
             self.draw();
             next_frame().await;
-            self.textures.poll_pending();
-            self.preload_overlay_thumbnails();
+            self.poll_textures();
             self.frames += 1;
             self.exit_if_quitting();
             if self.smoke.autoclose() {
@@ -109,8 +108,7 @@ impl Gpu {
         loop {
             self.draw();
             next_frame().await;
-            self.textures.poll_pending();
-            self.preload_overlay_thumbnails();
+            self.poll_textures();
             self.frames += 1;
             self.exit_if_quitting();
             let expired = clock.expired(get_time(), timed, self.overlay.is_some());
@@ -192,8 +190,7 @@ impl Gpu {
             self.hover = row_index_at(mouse_y, screen_height(), self.menu.len());
             self.draw();
             next_frame().await;
-            self.textures.poll_pending();
-            self.preload_overlay_thumbnails();
+            self.poll_textures();
             self.frames += 1;
             self.exit_if_quitting();
             if self.slots.is_some()
@@ -248,22 +245,18 @@ impl Gpu {
         for _ in 0..frames {
             self.draw();
             next_frame().await;
-            self.textures.poll_pending();
+            self.poll_textures();
         }
         self.frames = 0;
     }
 
-    /// Starts background loads for every open-overlay thumbnail so grid cells
-    /// show their art as soon as it finishes loading.
-    pub(super) fn preload_overlay_thumbnails(&mut self) {
-        let Some(overlay) = &self.overlay else {
-            return;
-        };
-        for row in overlay.rows() {
-            if let Some(path) = &row.thumbnail {
-                self.textures.preload(std::slice::from_ref(path));
-            }
-        }
+    pub(super) fn poll_textures(&mut self) {
+        let thumbnails = self
+            .overlay
+            .iter()
+            .flat_map(Overlay::rows)
+            .filter_map(|row| row.thumbnail.as_ref());
+        self.textures.frame(thumbnails);
     }
 
     /// Opens what Esc means in the current mode: the confirm-quit dialog in

@@ -608,6 +608,18 @@ mod tests {
     }
 
     #[test]
+    fn dense_slot_names_use_only_canonical_numbers() {
+        let mut slots = numbered_slots(3000);
+        slots.reverse();
+        slots.extend(
+            ["03001", "+3001", "auto", "2", "0", "9999999999999999999999"].map(|s| meta(s, "")),
+        );
+        assert_eq!(super::next_free_slot(&slots), "3001");
+        slots.retain(|meta| meta.slot != "789");
+        assert_eq!(super::next_free_slot(&slots), "789");
+    }
+
+    #[test]
     fn the_new_slot_cell_skips_taken_numbers() {
         let slots = vec![meta("1", "start"), meta("2", "start")];
         let mut overlay = Overlay::new(&slots, &[], 960.0, 600.0);

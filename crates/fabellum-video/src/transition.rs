@@ -94,8 +94,8 @@ pub(crate) async fn play_transition(state: &mut Option<TransitionState>) {
 /// The clock counts in rendered frames as `f32`; whole numbers up to 2^24 are
 /// exact in `f32`, so `tick` never drifts.
 pub(crate) struct TransitionState {
-    from: Option<Texture2D>,
-    to: Option<Texture2D>,
+    from: Option<std::rc::Rc<Texture2D>>,
+    to: Option<std::rc::Rc<Texture2D>>,
     kind: Transition,
     frame: f32,
     total: f32,
@@ -105,8 +105,8 @@ impl TransitionState {
     /// Starts a transition from `from` to `to` lasting `total` frames.
     #[must_use]
     pub(crate) fn new(
-        from: Option<Texture2D>,
-        to: Option<Texture2D>,
+        from: Option<std::rc::Rc<Texture2D>>,
+        to: Option<std::rc::Rc<Texture2D>>,
         kind: Transition,
         total: f32,
     ) -> Self {
@@ -136,39 +136,39 @@ impl TransitionState {
         let height = screen_height();
         let t = progress(self.frame, self.total);
         match self.kind {
-            Transition::None => draw_stretched(self.to.as_ref(), width, height),
+            Transition::None => draw_stretched(self.to.as_deref(), width, height),
             Transition::Fade => {
                 // First half shows the old scene darkening; second half shows
                 // the new scene emerging from black.
                 let shown = if t < 0.5 {
-                    self.from.as_ref()
+                    self.from.as_deref()
                 } else {
-                    self.to.as_ref()
+                    self.to.as_deref()
                 };
                 draw_stretched(shown, width, height);
                 let overlay = Color::new(0.0, 0.0, 0.0, fade_overlay(t));
                 draw_rectangle(0.0, 0.0, width, height, overlay);
             }
             Transition::Dissolve => {
-                draw_stretched(self.to.as_ref(), width, height);
+                draw_stretched(self.to.as_deref(), width, height);
                 let alpha = Color::new(1.0, 1.0, 1.0, (1.0 - t).max(0.0));
-                draw_tinted(self.from.as_ref(), 0.0, 0.0, width, height, alpha);
+                draw_tinted(self.from.as_deref(), 0.0, 0.0, width, height, alpha);
             }
             Transition::Wipe => {
-                draw_stretched(self.to.as_ref(), width, height);
+                draw_stretched(self.to.as_deref(), width, height);
                 self.draw_wipe_remainder(width, height, t);
             }
             Transition::Slide => {
-                draw_stretched(self.from.as_ref(), width, height);
+                draw_stretched(self.from.as_deref(), width, height);
                 let x = (1.0 - t) * width;
-                draw_tinted(self.to.as_ref(), x, 0.0, width, height, WHITE);
+                draw_tinted(self.to.as_deref(), x, 0.0, width, height, WHITE);
             }
         }
     }
 
     /// Wipe: the old scene's right of the sweeping edge stays on screen.
     fn draw_wipe_remainder(&self, width: f32, height: f32, t: f32) {
-        let Some(from) = self.from.as_ref() else {
+        let Some(from) = self.from.as_deref() else {
             return;
         };
         let edge = t * width;

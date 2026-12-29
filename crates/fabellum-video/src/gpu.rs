@@ -35,14 +35,14 @@ struct Sprite {
     name: String,
     expression: Option<String>,
     transform: Option<Transform>,
-    texture: Option<Texture2D>,
+    texture: Option<std::rc::Rc<Texture2D>>,
     zorder: i32,
 }
 
 /// The [`Renderer`](fabellum_runtime::render::Renderer) backend generated graphics games run on.
 pub struct Gpu {
     bg: Color,
-    scene_texture: Option<Texture2D>,
+    scene_texture: Option<std::rc::Rc<Texture2D>>,
     textures: TextureBook,
     sounds: SoundBook,
     music: LoopChannel,

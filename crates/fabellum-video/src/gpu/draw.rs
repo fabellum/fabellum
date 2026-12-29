@@ -349,7 +349,7 @@ impl Gpu {
         if let Some(path) = &row.thumbnail
             && let Some(texture) = self.textures.cached(path)
         {
-            draw_thumbnail(&texture, x + 6.0, y + 6.0, w - 12.0, h - 12.0 - CELL_BAND);
+            draw_thumbnail(texture, x + 6.0, y + 6.0, w - 12.0, h - 12.0 - CELL_BAND);
         }
         self.draw_centered(&row.text, x, w, y + h - 26.0, CELL_TEXT_SIZE, WHITE);
         if let Some(subtitle) = &row.subtitle {

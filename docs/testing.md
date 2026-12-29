@@ -75,6 +75,16 @@ The centered textbox case checks that opaque dialogue cannot hide either choice.
 Use `cargo test --features e2e graphics::` on Linux. A successful build alone
 does not verify pixels or input.
 
+With `FBL_AUTOCLOSE=1`, set `FBL_SMOKE_TEXTURE_BYTES` to exercise eviction
+with small fixtures. The eviction case allows one 16×16 RGBA texture (1024
+bytes), changes scenes twice and verifies the returned backdrop and a single
+warning for a corrupt gallery tile. The default cache budget is 256 MiB of
+decoded RGBA data. Visible textures and transitions stay pinned even above
+budget. Decoder buffers and driver allocations are outside this estimate.
+The renderer polls up to four background requests per frame, checks file
+timestamps at most once per second per cached path and retries a failed load
+after five seconds or when a timestamp change is detected.
+
 Run `cargo test -p fabellum-cli --test cli_e2e machine::saves` for disk
 validation, nested returns and repeated loads. The generated game's test
 adapter in `tests/scenarios/machine/interface.rs.txt` injects UI requests at

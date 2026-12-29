@@ -29,7 +29,7 @@ impl Gpu {
             self.draw();
             next_frame().await;
             elapsed += get_frame_time();
-            self.textures.poll_pending();
+            self.poll_textures();
             self.frames += 1;
             self.exit_if_quitting();
             if self.save_request.is_some() {
