@@ -28,6 +28,20 @@ enum Edge<'a> {
     Wait(String, usize),
     Present(&'a [Statement], usize),
     Select(Vec<usize>),
+    /// A menu with optional per-choice conditions (spec §4.5). Each
+    /// condition is pre-lowered boolean code; `None` means unconditional.
+    /// The availability is computed once at display time and stored in
+    /// `menu_avail`; `skip` continues the story when no choice remains.
+    CondMenu {
+        conditions: Vec<Option<String>>,
+        prompts: Vec<String>,
+        caption: String,
+        skip: usize,
+        select: usize,
+    },
+    /// The choice edge of a conditional menu: maps the displayed index
+    /// through `menu_avail` to the choice body.
+    CondSelect(Vec<usize>),
     Jump(&'a str),
     Call(&'a str, &'a [Expr], usize),
     Goto(usize),

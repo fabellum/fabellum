@@ -46,7 +46,9 @@ pub enum Action {
     PreloadScene(&'static str, Option<&'static str>),
     PreloadCharacter(&'static str, Option<&'static str>),
     Say(Option<&'static str>, &'static str),
-    Menu(Option<&'static str>, &'static [&'static str]),
+    /// A displayed menu. The prompts are the choices available at display
+    /// time; conditional menus filter them before presentation (spec §4.5).
+    Menu(Option<&'static str>, Vec<&'static str>),
     Overlay,
     Gallery,
     MainMenu(bool),
@@ -80,6 +82,10 @@ pub trait Durable: Story + Send + 'static + serde::Serialize + serde::de::Deseri
     const REVISION: u64;
     fn site(&self) -> Site;
     fn cue(site: Site) -> Option<(Action, usize, usize)>;
+    /// Reconstruct the pending action from persisted state. Unlike [`cue`],
+    /// this sees the story state, so a conditional menu can rebuild its
+    /// filtered prompt list from the availability computed at display time.
+    fn state_cue(&self, site: Site) -> Option<(Action, usize, usize)>;
     fn valid(&self, pc: usize, offset: usize) -> bool;
 }
 

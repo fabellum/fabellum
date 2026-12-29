@@ -39,6 +39,33 @@ impl Graph<'_> {
                 writeln!(out,"fn cue{page}(site:(usize,usize))->Option<(Action,usize,usize)>{{match site{{{arms}_=>None}}}}").unwrap();
             }
         }
+        // Rebuild a pending conditional menu from stored availability. This
+        // is emitted after the revision hash: it follows the graph, and the
+        // graph itself is already fingerprinted above.
+        // Plain strings, not format strings: braces are literal here.
+        let mut state_cue = String::from(
+            "fn state_cue(&self,site:(usize,usize))->Option<(Action,usize,usize)>{\nmatch site{",
+        );
+        for (page, chunk) in self.edges.chunks(GROUP).enumerate() {
+            for (index, edge) in chunk.iter().enumerate() {
+                if let Edge::CondMenu {
+                    prompts,
+                    caption,
+                    select,
+                    ..
+                } = edge
+                {
+                    let id = page * GROUP + index + 1;
+                    write!(
+                        state_cue,
+                        "({id},0)=>Some((Action::Menu({caption},{{let all=&[{}];let mut shown:Vec<&'static str>=Vec::new();for i in self.menu_avail.iter(){{shown.push(all[*i]);}}shown}}),{select},0)),",
+                        prompts.join(",")
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        state_cue.push_str("_=>Self::cue(site),}}\n");
         let frames = self.validation();
         // Compatibility fingerprint, not a signature. Exclude the renderer
         // entry point so terminal and GPU builds can exchange checkpoints.
@@ -54,10 +81,11 @@ impl Durable for Story {{
         match site.0.checked_sub(1)?/{GROUP}{{{pages}_=>None}}
     }}
     fn site(&self)->(usize,usize){{self.site}}
+    {state_cue}
     fn valid(&self,pc:usize,offset:usize)->bool{{
         self.pc==pc && self.offset==offset && {frames}
     }}
-}}"#).unwrap();
+}}"#, state_cue = state_cue.trim_end()).unwrap();
         Ok(())
     }
 

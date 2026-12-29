@@ -2063,6 +2063,7 @@ mod tests {
                 choices: vec![
                     Choice {
                         prompt: "Open.".to_owned(),
+                        condition: None,
                         body: vec![
                             Statement::Assign {
                                 name: "trust".to_owned(),
@@ -2076,11 +2077,76 @@ mod tests {
                     },
                     Choice {
                         prompt: "Ask.".to_owned(),
+                        condition: None,
                         body: vec![Statement::Jump {
                             label: "noise".to_owned(),
                         }],
                     },
                 ],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_a_menu_choice_with_a_condition() {
+        // Spec §4.5: `"prompt" if <expr>:` shows the choice only while the
+        // condition holds. The condition belongs to the choice, not the menu.
+        assert_eq!(
+            ast(
+                "menu:\n    \"Open.\" if trust > 5:\n        jump letter\n    \"Ask.\":\n        jump noise\n"
+            ),
+            vec![Statement::Menu {
+                label: None,
+                caption: None,
+                say: None,
+                choices: vec![
+                    Choice {
+                        prompt: "Open.".to_owned(),
+                        condition: Some(Expr::Binary {
+                            op: BinOp::Gt,
+                            left: Box::new(Expr::Var("trust".to_owned())),
+                            right: Box::new(Expr::Int(5)),
+                        }),
+                        body: vec![Statement::Jump {
+                            label: "letter".to_owned(),
+                        }],
+                    },
+                    Choice {
+                        prompt: "Ask.".to_owned(),
+                        condition: None,
+                        body: vec![Statement::Jump {
+                            label: "noise".to_owned(),
+                        }],
+                    },
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_a_menu_choice_condition_with_logic() {
+        assert_eq!(
+            ast("menu:\n    \"go\" if trust > 0 and not silent:\n        pass\n"),
+            vec![Statement::Menu {
+                label: None,
+                caption: None,
+                say: None,
+                choices: vec![Choice {
+                    prompt: "go".to_owned(),
+                    condition: Some(Expr::Binary {
+                        op: BinOp::And,
+                        left: Box::new(Expr::Binary {
+                            op: BinOp::Gt,
+                            left: Box::new(Expr::Var("trust".to_owned())),
+                            right: Box::new(Expr::Int(0)),
+                        }),
+                        right: Box::new(Expr::Unary {
+                            op: UnaryOp::Not,
+                            expr: Box::new(Expr::Var("silent".to_owned())),
+                        }),
+                    }),
+                    body: vec![Statement::Pass],
+                }],
             }]
         );
     }
@@ -2219,6 +2285,7 @@ mod tests {
                 say: None,
                 choices: vec![Choice {
                     prompt: "quiet".to_owned(),
+                    condition: None,
                     body: vec![Statement::Pass],
                 }],
             }]
@@ -2240,6 +2307,7 @@ mod tests {
                     say: None,
                     choices: vec![Choice {
                         prompt: "go".to_owned(),
+                        condition: None,
                         body: vec![Statement::Return],
                     }],
                 }],
@@ -2262,6 +2330,7 @@ mod tests {
                     say: Some(("mei".to_owned(), "Again?".to_owned())),
                     choices: vec![Choice {
                         prompt: "go".to_owned(),
+                        condition: None,
                         body: vec![Statement::Return],
                     }],
                 }],
@@ -2281,6 +2350,7 @@ mod tests {
                 say: None,
                 choices: vec![Choice {
                     prompt: "go".to_owned(),
+                    condition: None,
                     body: vec![Statement::Pass],
                 }],
             }]
@@ -2297,6 +2367,7 @@ mod tests {
                 say: Some(("mei".to_owned(), "Again?".to_owned())),
                 choices: vec![Choice {
                     prompt: "go".to_owned(),
+                    condition: None,
                     body: vec![Statement::Pass],
                 }],
             }]

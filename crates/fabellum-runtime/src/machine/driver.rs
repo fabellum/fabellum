@@ -160,7 +160,7 @@ fn recall<S: Durable>(history: &mut History, index: usize) -> Option<(super::Sna
     let bytes = history.get(index).ok()?;
     let (story, view, remaining): (S, View, Option<std::time::Duration>) =
         serde_json::from_slice(&bytes).ok()?;
-    let (mut action, pc, offset) = S::cue(story.site())?;
+    let (mut action, pc, offset) = story.state_cue(story.site())?;
     if let Some(left) = remaining {
         let Action::Pause(Some(total)) = &mut action else {
             return None;
@@ -278,7 +278,7 @@ async fn perform<R: Renderer>(game: &mut Game<R>, action: Action) -> Result<Even
             return Ok(Event::Advance);
         }
         Action::Menu(caption, prompts) => {
-            return Ok(Event::Choice(game.menu(caption, prompts).await));
+            return Ok(Event::Choice(game.menu(caption, &prompts).await));
         }
     }
     Ok(Event::Completed)

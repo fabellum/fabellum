@@ -201,6 +201,9 @@ fn check(
                     None => menu,
                 };
                 for choice in choices {
+                    if let Some(condition) = &choice.condition {
+                        check_expr(condition, &scope.vars)?;
+                    }
                     check(&choice.body, scope, depth, menu_scope)?;
                 }
             }
@@ -544,6 +547,18 @@ mod tests {
     fn rejects_condition_on_undefined_variable() {
         let source = "label start:\n    if ghost:\n        narrator \"?\"\n";
         assert_eq!(error(source), "undefined variable `ghost`");
+    }
+
+    #[test]
+    fn rejects_undefined_variable_in_a_menu_choice_condition() {
+        let source = "label start:\n    menu:\n        \"go\" if ghost:\n            return\n";
+        assert_eq!(error(source), "undefined variable `ghost`");
+    }
+
+    #[test]
+    fn accepts_a_menu_choice_condition_on_a_declared_variable() {
+        let source = "label start:\n    let trust = 0\n    menu:\n        \"go\" if trust > 5:\n            return\n";
+        assert!(analyze_source(source).is_ok());
     }
 
     #[test]

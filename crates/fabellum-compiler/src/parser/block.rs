@@ -247,9 +247,12 @@ impl Parser<'_> {
         while !self.at_end() && self.peek() != Some(&Token::Dedent) {
             match self.peek() {
                 Some(Token::Str(_)) => {
-                    // A string followed by `:` opens a choice; a bare string
-                    // is the caption above the choices (spec §4.5).
-                    if self.tokens.get(self.pos + 1) == Some(&Token::Colon) {
+                    // A string followed by `:` or `if` opens a choice; a bare
+                    // string is the caption above the choices (spec §4.5).
+                    if matches!(
+                        self.tokens.get(self.pos + 1),
+                        Some(&Token::Colon | &Token::If)
+                    ) {
                         choices.push(self.parse_choice()?);
                     } else if caption.is_some() {
                         return Err(Self::error("a menu can have at most one caption"));
@@ -286,12 +289,23 @@ impl Parser<'_> {
         })
     }
 
-    /// Parses one menu choice: a string prompt, a colon, and a block.
+    /// Parses one menu choice: a string prompt, an optional `if <expr>`
+    /// availability condition, a colon, and a block (spec §4.5).
     fn parse_choice(&mut self) -> Result<Choice, ParseError> {
         let prompt = self.expect_str()?;
+        let condition = if self.peek() == Some(&Token::If) {
+            self.bump();
+            Some(self.parse_expr()?)
+        } else {
+            None
+        };
         self.expect(&Token::Colon, "`:`")?;
         let body = self.parse_indented_block(Self::parse_statement)?;
-        Ok(Choice { prompt, body })
+        Ok(Choice {
+            prompt,
+            condition,
+            body,
+        })
     }
 
     /// Parses a `while` loop: a condition, a colon, and an indented body.

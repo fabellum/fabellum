@@ -32,14 +32,37 @@ impl<'a> Graph<'a> {
             .iter()
             .map(|c| self.block(&c.body, next, inside))
             .collect::<Result<Vec<_>, _>>()?;
-        let select = self.push(Edge::Select(targets));
         let prompts = choices
             .iter()
             .map(|c| rust_string(&c.prompt))
-            .collect::<Vec<_>>()
-            .join(",");
+            .collect::<Vec<_>>();
         let caption = option_literal(caption.as_deref());
-        let menu = self.push(Edge::Wait(format!("Menu({caption}, &[{prompts}])"), select));
+        // A menu with any condition evaluates them once at display time and
+        // stores the available indices (spec §4.5); an unconditional menu
+        // keeps the static prompt list.
+        let menu = if choices.iter().any(|c| c.condition.is_some()) {
+            let mut conditions = Vec::new();
+            for choice in choices {
+                match &choice.condition {
+                    Some(expr) => conditions.push(Some(self.value(expr)?.boolean())),
+                    None => conditions.push(None),
+                }
+            }
+            let select = self.push(Edge::CondSelect(targets));
+            self.push(Edge::CondMenu {
+                conditions,
+                prompts,
+                caption,
+                skip: next,
+                select,
+            })
+        } else {
+            let select = self.push(Edge::Select(targets));
+            self.push(Edge::Wait(
+                format!("Menu({caption}, vec![{}])", prompts.join(",")),
+                select,
+            ))
+        };
         self.edges[head - 1] = if let Some((name, text)) = say {
             Edge::Wait(
                 format!("Say(Some({}),{})", rust_string(name), rust_string(text)),

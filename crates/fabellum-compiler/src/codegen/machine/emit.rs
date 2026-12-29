@@ -25,7 +25,74 @@ impl Graph<'_> {
             Edge::Select(targets) => format!(
                 "let Event::Choice(i) = event else {{ return Err(StoryError::UnexpectedEvent) }}; self.pc=*{targets:?}.get(i).ok_or(StoryError::UnexpectedEvent)?; Ok(None)"
             ),
+            Edge::CondMenu {
+                conditions,
+                prompts,
+                caption,
+                skip,
+                select,
+            } => {
+                // Conditions run once, in declaration order; a query
+                // condition may suspend the transition mid-evaluation and
+                // resume over the accumulated answers.
+                let checks = conditions
+                    .iter()
+                    .enumerate()
+                    .map(|(i, condition)| match condition {
+                        // Like the branch edge, drop the grouping pair so a
+                        // query condition reads `if match ...` without a
+                        // redundant-parens warning.
+                        Some(code) => format!(
+                            "if {} {{ avail.push({i}); }}",
+                            super::value::standalone(code)
+                        ),
+                        None => format!("avail.push({i});"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!(
+                    "{{ let mut avail:Vec<usize>=Vec::new(); {checks} if avail.is_empty() {{ self.pc={skip}; Ok(None) }} else {{ let all=&[{}]; let mut shown:Vec<&'static str>=Vec::new(); for i in avail.iter() {{ shown.push(all[*i]); }} self.menu_avail=avail; self.site=(self.pc,self.offset); self.pc={select}; Ok(Some(Action::Menu({caption},shown))) }} }}",
+                    prompts.join(",")
+                )
+            }
+            Edge::CondSelect(targets) => format!(
+                "let Event::Choice(i) = event else {{ return Err(StoryError::UnexpectedEvent) }}; let i=*self.menu_avail.get(i).ok_or(StoryError::UnexpectedEvent)?; self.pc=*{targets:?}.get(i).ok_or(StoryError::UnexpectedEvent)?; Ok(None)"
+            ),
         })
+    }
+
+    /// The `Story` struct and its `Default` impl: program counter, site,
+    /// answers, optional call stack, conditional-menu availability and the
+    /// typed variable slots.
+    fn story_source(&self, entry: usize, conditional: bool) -> String {
+        let mut out = String::from(
+            "\nstruct Story {pc:usize,offset:usize,site:(usize,usize),#[serde(skip)] answers:Vec<bool>,",
+        );
+        if conditional {
+            out.push_str("menu_avail:Vec<usize>,");
+        }
+        if !self.frames.is_empty() {
+            out.push_str("stack:Vec<Frame>,");
+        }
+        for (i, kind) in self.kinds.iter().enumerate() {
+            write!(out, "v{i}:{},", kind.name()).unwrap();
+        }
+        write!(
+            out,
+            "}}\nimpl Default for Story {{fn default()->Self {{Self {{pc:{entry},offset:0,site:(0,0),answers:Vec::new(),"
+        )
+        .unwrap();
+        if conditional {
+            out.push_str("menu_avail:Vec::new(),");
+        }
+        if !self.frames.is_empty() {
+            out.push_str("stack:Vec::new(),");
+        }
+        for (i, kind) in self.kinds.iter().enumerate() {
+            write!(out, "v{i}:{},", kind.zero()).unwrap();
+        }
+        out.push_str("}}}\nimpl Story {\n");
+        out
     }
 
     pub(super) fn emit(
@@ -40,28 +107,16 @@ impl Graph<'_> {
         } else {
             self.frames_source()?
         };
+        // Conditional menus persist the availability computed at display
+        // time so a loaded save can rebuild the filtered prompt list.
+        let conditional = self
+            .edges
+            .iter()
+            .any(|e| matches!(e, Edge::CondMenu { .. }));
         let mut out = frames
             + "\nuse fabellum_runtime::machine::{Action,Event,StoryError,Durable};\n"
-            + super::durable::DERIVE
-            + "\nstruct Story {pc:usize,offset:usize,site:(usize,usize),#[serde(skip)] answers:Vec<bool>,";
-        if !self.frames.is_empty() {
-            out.push_str("stack:Vec<Frame>,");
-        }
-        for (i, kind) in self.kinds.iter().enumerate() {
-            write!(out, "v{i}:{},", kind.name()).unwrap();
-        }
-        write!(
-            out,
-            "}}\nimpl Default for Story {{fn default()->Self {{Self {{pc:{entry},offset:0,site:(0,0),answers:Vec::new(),"
-        )
-        .unwrap();
-        if !self.frames.is_empty() {
-            out.push_str("stack:Vec::new(),");
-        }
-        for (i, kind) in self.kinds.iter().enumerate() {
-            write!(out, "v{i}:{},", kind.zero()).unwrap();
-        }
-        out.push_str("}}}\nimpl Story {\n");
+            + super::durable::DERIVE;
+        out.push_str(&self.story_source(entry, conditional));
         if self
             .edges
             .iter()

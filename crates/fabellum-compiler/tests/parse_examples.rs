@@ -107,12 +107,14 @@ fn hello_start_label_is_complete() {
                 choices: vec![
                     Choice {
                         prompt: "Ask her name.".into(),
+                        condition: None,
                         body: vec![Statement::Jump {
                             label: "ask".into(),
                         }],
                     },
                     Choice {
                         prompt: "Stay silent.".into(),
+                        condition: None,
                         body: vec![Statement::Jump {
                             label: "silent".into(),
                         }],

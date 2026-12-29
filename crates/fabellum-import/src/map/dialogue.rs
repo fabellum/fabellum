@@ -11,6 +11,7 @@ use crate::text::{
 };
 
 use super::Mapper;
+use super::condition;
 
 mod content;
 
@@ -98,11 +99,25 @@ impl Mapper {
             let after = normalize_strings(after);
             let (word, rest) = split_first_word(&after);
             if word == "if" && rest.ends_with(':') {
-                self.warn(
-                    line,
-                    "choice condition dropped; the choice is always available",
-                );
-                self.emit(line, &format!("{string}:"));
+                // `after` is already normalized above; the condition is
+                // extracted from it as-is (spec §4.5).
+                let condition = rest.strip_suffix(':').unwrap_or(rest).trim();
+                if condition.is_empty() {
+                    self.warn(
+                        line,
+                        "choice condition dropped; the choice is always available",
+                    );
+                    self.emit(line, &format!("{string}:"));
+                } else if condition::is_fabellum(condition) {
+                    self.emit(line, &format!("{string} if {condition}:"));
+                    self.note_reads(condition);
+                } else {
+                    self.warn(
+                        line,
+                        "choice condition dropped; the condition is not a Fabellum expression",
+                    );
+                    self.emit(line, &format!("{string}:"));
+                }
             } else if word == "with" {
                 self.warn(line, "`with` dropped from narration");
                 self.clear_last_display();
@@ -260,6 +275,48 @@ label start:
                 .any(|w| w.line == 6 && w.message.contains("Unicode"))
         );
         assert!(result.script.contains(r"\\N{UNKNOWN NAME}"));
+    }
+
+    #[test]
+    fn a_fabellum_menu_choice_condition_is_kept() {
+        let result = import(
+            r#"label start:
+    $ trust = 0
+    menu:
+        "go" if trust > 5:
+            pass
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            result.script,
+            "label start:\n    let trust = 0\n    menu:\n        \"go\" if trust > 5:\n            pass\n"
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn a_non_fabellum_menu_choice_condition_is_dropped() {
+        let result = import(
+            r#"label start:
+    menu:
+        "go" if trust is None:
+            pass
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            result.script,
+            "label start:\n    menu:\n        \"go\":\n            pass\n"
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.line == 3 && w.message.contains("not a Fabellum expression")),
+            "{:?}",
+            result.warnings
+        );
     }
 }
 

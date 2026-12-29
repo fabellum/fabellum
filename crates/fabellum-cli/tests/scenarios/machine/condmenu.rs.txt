@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+include!("../src/main.rs");
+
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Default)]
+struct Ui {
+    trace: Rc<RefCell<Vec<String>>>,
+    load: Option<String>,
+    save: Option<String>,
+    record: bool,
+    rewind: bool,
+    rollback: Option<usize>,
+    rewound: bool,
+    requested: Vec<String>,
+}
+impl Ui {
+    fn log(&self, text: &str) {
+        self.trace.borrow_mut().push(text.to_owned());
+    }
+    fn capture(&mut self, label: &str) {
+        if self.record && !self.requested.iter().any(|name| name == label) {
+            self.requested.push(label.to_owned());
+            self.save = Some(label.into());
+        }
+    }
+}
+impl Renderer for Ui {
+    async fn narrate(&mut self, text: &str) {
+        self.log(text);
+        if self.rewind && text == "done" && !self.rewound {
+            self.rollback = Some(1);
+            self.rewound = true;
+        }
+    }
+    async fn say(&mut self, _: &str, _: &str) {
+        panic!()
+    }
+    async fn pause(&mut self) {
+        panic!()
+    }
+    async fn scene(&mut self, _: &str, _: Option<&str>, _: Option<&str>) {}
+    async fn show(
+        &mut self,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&Transform>,
+        _: Option<&str>,
+        _: Option<i32>,
+    ) {
+    }
+    async fn hide(&mut self, _: &str, _: Option<&str>) {}
+    async fn choose(&mut self, _: Option<&str>, prompts: &[&str]) -> usize {
+        self.log(&format!("menu:{}", prompts.join(",")));
+        self.capture("menu");
+        if self.save.is_some() || self.rewound {
+            0
+        } else {
+            1
+        }
+    }
+    fn restore_dialogue(&mut self, _: Option<&str>, text: &str) {
+        self.log(&format!("paint {text}"));
+    }
+    fn take_rollback_request(&mut self) -> Option<usize> {
+        self.rollback.take()
+    }
+    fn take_save_request(&mut self) -> Option<String> {
+        self.save.take()
+    }
+    fn take_load_request(&mut self) -> Option<String> {
+        self.load.take()
+    }
+    fn screenshot(&self) -> Option<Vec<u8>> {
+        Some(b"preview".to_vec())
+    }
+}
+fn play(slot: Option<&str>) -> Vec<String> {
+    let ui = Ui {
+        record: slot.is_none(),
+        load: slot.map(String::from),
+        ..Ui::default()
+    };
+    let trace = ui.trace.clone();
+    fabellum_runtime::block_on(fabellum_runtime::machine::play(
+        Game::with_renderer(ui),
+        Story::default(),
+    ))
+    .unwrap();
+    trace.borrow().clone()
+}
+
+#[test]
+fn conditional_menu_choices_survive_a_disk_save() {
+    // Recording run: the menu is displayed once, the save is captured at the
+    // menu, then the choice is re-taken after the save intercept, landing on
+    // the second available choice ("Any").
+    let record = play(None);
+    assert_eq!(
+        record,
+        ["before", "menu:Low,Any", "menu:Low,Any", "any", "done"]
+    );
+    // Loading run: the disk checkpoint restores the menu with its filtered
+    // choices intact and accepts a fresh choice without replaying the prefix.
+    let loaded = play(Some("menu"));
+    assert_eq!(
+        loaded,
+        ["before", "paint before", "menu:Low,Any", "any", "done"]
+    );
+}
+
+#[test]
+fn conditional_menu_rollback_redisplays_the_filtered_choices() {
+    let ui = Ui {
+        rewind: true,
+        ..Ui::default()
+    };
+    let trace = ui.trace.clone();
+    fabellum_runtime::block_on(fabellum_runtime::machine::play(
+        Game::with_renderer(ui),
+        Story::default(),
+    ))
+    .unwrap();
+    // Rolling back to the menu re-displays the same filtered choices and lets
+    // the player take the other branch ("Low" raises trust instead of "Any").
+    assert_eq!(
+        *trace.borrow(),
+        [
+            "before",
+            "menu:Low,Any",
+            "any",
+            "done",
+            "paint before",
+            "menu:Low,Any",
+            "raised",
+            "done"
+        ]
+    );
+}

@@ -41,7 +41,7 @@ enum Wait {
 
 impl<S: Durable> Save<S> {
     fn pending(&self) -> Option<Action> {
-        let (action, pc, offset) = S::cue(self.story.site())?;
+        let (action, pc, offset) = self.story.state_cue(self.story.site())?;
         if !self.story.valid(pc, offset) || !self.view.valid::<S>() {
             return None;
         }

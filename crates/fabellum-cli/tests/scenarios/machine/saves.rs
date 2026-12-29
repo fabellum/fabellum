@@ -167,6 +167,28 @@ fn rollback_uses_the_first_retained_wait_after_journal_eviction() {
     run_ui(&story, include_str!("window.rs.txt"), 2048);
 }
 
+#[test]
+fn conditional_menu_choices_survive_saves_and_rollback() {
+    let story = Story(Scratch::new("fsm-condmenu"));
+    build(
+        &story,
+        r#"let trust = 0
+label start:
+    narrator "before"
+    menu:
+        "Low" if trust < 5:
+            trust += 10
+            narrator "raised"
+        "High" if trust >= 5:
+            narrator "high"
+        "Any":
+            narrator "any"
+    narrator "done"
+"#,
+    );
+    run_ui(&story, include_str!("condmenu.rs.txt"), 1);
+}
+
 fn run_ui(story: &Story, source: &str, index: usize) {
     let project = story.0.path().join("demo/.fabellum/build");
     fs::create_dir(project.join("tests")).unwrap();

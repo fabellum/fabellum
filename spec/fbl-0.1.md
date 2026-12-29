@@ -349,6 +349,30 @@ menu:
 The caption is translated with the prompts and stored with the menu
 presentation. It does not create its own journal entry.
 
+A choice may carry a condition — a `"prompt" if <expr>:` header. A menu with at
+least one condition evaluates every condition once, in declaration order, at
+display time; only the choices whose condition holds are shown, and a choice
+without a condition is always available:
+
+```fbl
+menu:
+    "Agree." if trust > 5:
+        jump accept
+    "Refuse.":
+        jump decline
+```
+
+The choice indexes the player picks are relative to the filtered list, not the
+source order. When the menu is re-displayed — by a `jump` to its own label — the
+conditions are evaluated again, so a choice can appear or disappear between
+displays. If no choice is available the menu is silently skipped and execution
+continues with the statement following the `menu`; a say menuitem is still shown
+before the skip, because it runs ahead of the availability check.
+
+The available indexes are part of the menu's durable state: they are stored in
+the save and rebuilt on load, so a loaded checkpoint re-displays the same
+filtered prompts without re-evaluating the conditions.
+
 ### 4.6 `if` / `elif` / `else`
 
 Conditional branching.

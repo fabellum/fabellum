@@ -194,11 +194,15 @@ pub struct Param {
     pub default: Option<Expr>,
 }
 
-/// One `menu` choice: a prompt string and its indented body.
+/// One `menu` choice: a prompt string, an optional availability condition,
+/// and its indented body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
     /// The choice text shown to the player.
     pub prompt: String,
+    /// The availability condition (`"prompt" if <expr>:`), evaluated when
+    /// the menu is displayed (spec §4.5).
+    pub condition: Option<Expr>,
     /// Statements executed when the choice is taken.
     pub body: Vec<Statement>,
 }

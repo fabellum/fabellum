@@ -1639,20 +1639,23 @@ label start:
     }
 
     #[test]
-    fn menu_choice_conditions_are_dropped_with_a_warning() {
+    fn menu_choice_conditions_are_kept_and_undeclared_reads_become_phantoms() {
         let result = imported(
             "label start:\n    menu:\n        \"Go\" if trust > 1:\n            jump go\n\
              label go:\n    pass\n",
         );
+        // A Fabellum condition is kept (spec §4.5); `trust` is read by the
+        // condition but never introduced, so it is hoisted as a phantom
+        // `let` with a warning.
         assert_eq!(
             result.script,
-            "label start:\n    menu:\n        \"Go\":\n            jump go\nlabel go:\n    pass\n"
+            "let trust = 0\nlabel start:\n    menu:\n        \"Go\" if trust > 1:\n            jump go\nlabel go:\n    pass\n"
         );
         assert!(
             result
                 .warnings
                 .iter()
-                .any(|w| w.message.contains("condition")),
+                .any(|w| w.message.contains("never introduced")),
             "{:?}",
             result.warnings
         );
