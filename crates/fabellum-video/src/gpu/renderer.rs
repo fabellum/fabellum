@@ -12,6 +12,20 @@ use macroquad::audio::play_sound_once;
 use std::future::Future;
 
 impl Renderer for Gpu {
+    async fn wait_for_storage<T>(&mut self, work: impl Future<Output = T>) -> T {
+        use std::task::{Context, Poll, Waker};
+        let mut work = std::pin::pin!(work);
+        loop {
+            if let Poll::Ready(value) = work.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+            {
+                return value;
+            }
+            self.draw();
+            macroquad::window::next_frame().await;
+            self.poll_textures();
+        }
+    }
+
     fn set_slot_source(&mut self, list: fn() -> Vec<fabellum_runtime::save::SlotMeta>) {
         self.slots = Some(list);
     }

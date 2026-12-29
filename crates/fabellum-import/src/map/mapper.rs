@@ -48,6 +48,7 @@ pub(super) struct Mapper {
     /// Names this script introduced with `define`/`default` — reported to a
     /// project import so every script maps knowing the whole game's names.
     pub(super) defined: HashSet<String>,
+    pub(super) declarations_only: bool,
     /// Every label name the project defines (`label` headers and named
     /// `menu` headers): a transfer maps only targets from this set, the
     /// rest get an empty stub (decompiled sources can reference labels
@@ -178,6 +179,10 @@ impl Mapper {
         }
         self.skip_from = None;
         self.skip_init = false;
+        if self.declarations_only {
+            self.declaration_line(line);
+            return;
+        }
         if self.in_translate_body(line) {
             self.translate_body(line);
             return;

@@ -32,9 +32,6 @@ pub(crate) struct Mapped {
     pub stub_labels: Vec<String>,
     /// The mapped statement lines, labels and blocks included.
     pub statements: Vec<String>,
-    /// Names this script introduced with `define`/`default`: project-wide,
-    /// because the merged script hoists every `let` to the top.
-    pub defined: HashSet<String>,
     /// Variables this script's conditions read, with the kind each read
     /// implies — a project import declares the ones nothing introduces.
     pub reads: Vec<(String, condition::ReadKind)>,

@@ -56,6 +56,16 @@ A new regression should first fail on the original behavior. Keep the fixture
 small enough to run on CI. Record large memory and latency experiments
 separately so routine tests stay bounded.
 
+## CLI relocation and save operations
+
+The relocation test copies the CLI, builds two games named `demo` against
+one intermediate build directory and launches both local executables.
+The SDK ships with the CLI, so rebuild the CLI after changing runtime or
+video sources. The slot listing test waits for a signal from the story
+executor. A synchronous listing would block that signal. The generated
+interface adapter also checks that saves and loads use the storage wait
+hook and resume the original input.
+
 ## Native state machine
 
 Run `cargo test -p fabellum-cli --test cli_e2e scenarios::machine` for

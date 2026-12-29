@@ -11,6 +11,7 @@ pub mod build;
 pub mod import;
 pub mod play;
 pub mod project;
+mod sdk;
 
 use clap::error::ErrorKind;
 use std::path::Path;

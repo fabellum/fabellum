@@ -85,25 +85,14 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // kind takes that kind, so a phantom gets the value that compiles.
     let mut kinds = HashMap::new();
     for lines in scans.iter().filter(|lines| !lines.is_empty()) {
-        defined.extend(
-            map_with(
-                lines,
-                &mut HashSet::new(),
-                &mut kinds,
-                &labels,
-                &params,
-                &screens,
-                &emitted_transforms,
-            )
-            .defined,
-        );
+        crate::map::collect_declarations(lines, &mut defined, &mut kinds);
     }
     // Pass 2: map each script with the project-wide declarations, carrying
     // the names the scripts themselves introduce (`$ x = …`) from script to
     // script, tag every diagnostic with its file, and merge the parts in
     // file order: the first script that introduces a variable declares it
     // with `let`, the later ones assign.
-    let mut known = defined.clone();
+    let mut known = defined;
     let mut merged = Mapped::default();
     for (file, lines) in files.iter().zip(&scans) {
         let mapped = if file.translations_only {
@@ -302,6 +291,24 @@ mod tests {
             name: name.to_string(),
             source: source.to_string(),
             translations_only: false,
+        }
+    }
+
+    #[test]
+    fn later_init_declarations_cross_files_but_skipped_bodies_do_not() {
+        let files = [
+            file(
+                "a.rpy",
+                "label start:\n    $ total += 1\n    $ hidden = 3\n    if score == LIMIT:\n        return\n",
+            ),
+            file(
+                "b.rpy",
+                "init -2:\n    default total = 0\n    define LIMIT = 7\ninit python:\n    default hidden = 0\n",
+            ),
+        ];
+        let result = import_project(&files).unwrap();
+        for expected in ["let score = 0", "total = total + 1", "let hidden = 3"] {
+            assert!(result.script.contains(expected), "{}", result.script);
         }
     }
 

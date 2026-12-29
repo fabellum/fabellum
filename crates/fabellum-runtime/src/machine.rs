@@ -74,7 +74,7 @@ pub type Site = (usize, usize);
 
 /// Only a compiled story can resolve a persisted reference to a display
 /// action or establish that a return address belongs to the right callee.
-pub trait Durable: Story + serde::Serialize + serde::de::DeserializeOwned {
+pub trait Durable: Story + Send + 'static + serde::Serialize + serde::de::DeserializeOwned {
     const GAME: &'static str;
     const REVISION: u64;
     fn site(&self) -> Site;

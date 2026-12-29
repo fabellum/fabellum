@@ -152,8 +152,8 @@ impl Gpu {
         }
     }
 
-    fn slot_list(&self) -> Vec<fabellum_runtime::save::SlotMeta> {
-        self.slots.map_or_else(Vec::new, |list| list())
+    async fn slot_list(&mut self) -> Vec<fabellum_runtime::save::SlotMeta> {
+        fabellum_runtime::storage::slots(self, self.slots).await
     }
 
     fn clear_sprites(&mut self) {

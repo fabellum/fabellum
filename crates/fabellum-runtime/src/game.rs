@@ -16,8 +16,9 @@ use std::collections::HashMap;
 /// Presentation and input adapter shared by terminal and graphics games.
 pub struct Game<R> {
     pub(crate) achievements: crate::achievements::Store,
-    images: Vec<(String, String)>,
-    transforms: Vec<Transform>,
+    images: HashMap<String, (u64, String)>,
+    image_order: u64,
+    transforms: HashMap<String, Transform>,
     tables: HashMap<String, HashMap<String, String>>,
     language: Option<String>,
     music: Option<String>,
@@ -50,8 +51,9 @@ impl<R: Renderer> Game<R> {
     pub fn with_renderer(renderer: R) -> Self {
         Self {
             achievements: crate::achievements::Store::default(),
-            images: Vec::new(),
-            transforms: Vec::new(),
+            images: HashMap::new(),
+            image_order: 0,
+            transforms: HashMap::new(),
             tables: HashMap::new(),
             language: None,
             music: None,
@@ -122,10 +124,15 @@ impl<R: Renderer> Game<R> {
     /// order, its title the name without the prefix, its lock state from the
     /// achievement store.
     fn gallery_items(&mut self) -> Vec<GalleryItem> {
-        self.images
+        let mut gallery: Vec<_> = self
+            .images
             .iter()
             .filter(|(name, _)| name.starts_with("cg_"))
-            .map(|(name, path)| GalleryItem {
+            .collect();
+        gallery.sort_unstable_by_key(|(_, (order, _))| *order);
+        gallery
+            .into_iter()
+            .map(|(name, (_, path))| GalleryItem {
                 title: gallery_title(name),
                 path: path.clone(),
                 unlocked: self.achievements.is_unlocked(name),
@@ -162,12 +169,7 @@ impl<R: Renderer> Game<R> {
         zorder: Option<i32>,
     ) {
         let transform = transform
-            .and_then(|name| {
-                self.transforms
-                    .iter()
-                    .rev()
-                    .find(|known| known.name == name)
-            })
+            .and_then(|name| self.transforms.get(name))
             .cloned();
         self.present(
             character,

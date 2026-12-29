@@ -89,6 +89,10 @@ pub struct GalleryItem {
 /// for a click or a menu pick), while the terminal renderer completes every
 /// call without suspending.
 pub trait Renderer {
+    /// Keep the presentation responsive while a slot operation is pending.
+    fn wait_for_storage<T>(&mut self, work: impl Future<Output = T>) -> impl Future<Output = T> {
+        work
+    }
     /// Whether this adapter can request an earlier journal entry.
     fn supports_rollback(&self) -> bool {
         true

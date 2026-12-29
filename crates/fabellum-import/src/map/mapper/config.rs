@@ -80,7 +80,7 @@ impl Mapper {
     /// definitions are hoisted to the top, spec §4.9), while a `python`,
     /// `screen`, or `style` body holds no Fabellum definitions. `init
     /// offset = N` only shifts Ren'Py priorities and is skipped quietly.
-    pub(super) fn init(&mut self, line: &Line, tail: &str) {
+    pub(in crate::map) fn init(&mut self, line: &Line, tail: &str) {
         let sub = init_sub_keyword(tail);
         if sub == Some("offset") {
             return;

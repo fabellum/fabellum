@@ -15,6 +15,7 @@ pub mod journal;
 pub mod machine;
 pub mod render;
 pub mod save;
+pub mod storage;
 
 pub use crate::exec::block_on;
 

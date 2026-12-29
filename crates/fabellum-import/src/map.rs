@@ -18,7 +18,9 @@ mod audio;
 mod backfill;
 mod condition;
 mod continuation;
+mod declarations;
 mod define;
+pub(super) use declarations::collect_declarations;
 mod depth;
 mod dialogue;
 mod display;
@@ -127,7 +129,6 @@ pub(super) fn map_with(
         phantom_lets: Vec::new(),
         stub_labels: Vec::new(),
         statements: mapper.out,
-        defined: mapper.defined,
         reads: std::mem::take(&mut mapper.reads),
         missing_labels: std::mem::take(&mut mapper.missing_labels),
         declared: known.clone(),

@@ -134,7 +134,7 @@ impl Renderer for TerminalRenderer {
         self.slots = Some(list);
     }
     async fn overlay(&mut self) {
-        let slots = self.slots.map_or_else(Vec::new, |list| list());
+        let slots = crate::storage::slots(self, self.slots).await;
         let mut prompts: Vec<String> = Vec::with_capacity(slots.len() + 1);
         prompts.push("Back".to_string());
         for slot in &slots {
@@ -257,4 +257,38 @@ mod tests {
         assert_eq!(parse_selection("x", 3), None);
         assert_eq!(parse_selection("2", 0), None);
     }
+}
+
+#[test]
+fn slot_listing_keeps_the_story_executor_responsive() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RESUMED: AtomicBool = AtomicBool::new(false);
+    fn slow_storage() -> Vec<crate::save::SlotMeta> {
+        let start = std::time::Instant::now();
+        while !RESUMED.load(Ordering::Acquire)
+            && start.elapsed() < std::time::Duration::from_secs(2)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(
+            RESUMED.load(Ordering::Acquire),
+            "listing blocked the executor"
+        );
+        vec![crate::save::SlotMeta {
+            slot: "slow".into(),
+            label: "game".into(),
+            saved_at: None,
+            thumbnail: None,
+        }]
+    }
+    crate::block_on(async {
+        let signal = tokio::spawn(async {
+            tokio::task::yield_now().await;
+            RESUMED.store(true, Ordering::Release);
+        });
+        let slots =
+            crate::storage::slots(&mut TerminalRenderer::default(), Some(slow_storage)).await;
+        assert_eq!(slots[0].slot, "slow");
+        signal.await.unwrap();
+    });
 }

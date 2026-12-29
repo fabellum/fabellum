@@ -38,7 +38,7 @@ impl Gpu {
     async fn smoke_overlay_cycle(&mut self) {
         self.overlay = Some(Overlay::shared_on(
             crate::overlay::Screen::Main,
-            &self.slot_list(),
+            &self.slot_list().await,
             self.journal.clone(),
             screen_width(),
             screen_height(),
@@ -64,7 +64,7 @@ impl Gpu {
     pub(super) async fn smoke_rollback_cycle(&mut self, target: usize) {
         self.overlay = Some(Overlay::shared_on(
             crate::overlay::Screen::Main,
-            &self.slot_list(),
+            &self.slot_list().await,
             self.journal.clone(),
             screen_width(),
             screen_height(),

@@ -69,7 +69,7 @@ impl Gpu {
         // (Ren'Py's load screen), so open directly on the load tiles.
         self.overlay = Some(Overlay::shared_on(
             Screen::Load,
-            &self.slot_list(),
+            &self.slot_list().await,
             self.journal.clone(),
             screen_width(),
             screen_height(),
@@ -157,7 +157,7 @@ impl Gpu {
                 continue;
             }
             if is_key_pressed(KeyCode::Escape) {
-                self.open_esc_overlay();
+                self.open_esc_overlay().await;
                 continue;
             }
             if is_mouse_button_pressed(MouseButton::Left)
@@ -222,7 +222,7 @@ impl Gpu {
                 continue;
             }
             if is_key_pressed(KeyCode::Escape) {
-                self.open_esc_overlay();
+                self.open_esc_overlay().await;
                 continue;
             }
             if is_mouse_button_pressed(MouseButton::Left)
@@ -265,8 +265,8 @@ impl Gpu {
     /// Opens what Esc means in the current mode: the confirm-quit dialog in
     /// main-menu mode (bug #1B-4 — Esc there has no in-game meaning), the
     /// save/load overlay in game.
-    fn open_esc_overlay(&mut self) {
-        let slots = self.slot_list();
+    async fn open_esc_overlay(&mut self) {
+        let slots = self.slot_list().await;
         let overlay = if self.main_menu {
             Overlay::shared_on(
                 Screen::ConfirmQuit,

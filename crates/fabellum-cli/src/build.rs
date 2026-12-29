@@ -7,7 +7,7 @@ use crate::args::Backend;
 use crate::project::{self, ProjectError};
 use fabellum_compiler::codegen::Flavor;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// A failure while preparing or compiling a story project.
@@ -57,28 +57,6 @@ pub fn transpile(source: &str, flavor: Flavor) -> Result<String, BuildError> {
     ))
 }
 
-/// Absolute path of the `fabellum-runtime` crate, derived from this CLI's
-/// manifest directory at compile time.
-#[must_use]
-pub fn runtime_path() -> PathBuf {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    match manifest_dir.parent() {
-        Some(crates_dir) => crates_dir.join("fabellum-runtime"),
-        None => manifest_dir.join("fabellum-runtime"),
-    }
-}
-
-/// Absolute path of the `fabellum-video` crate, derived from this CLI's
-/// manifest directory at compile time.
-#[must_use]
-pub fn video_path() -> PathBuf {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    match manifest_dir.parent() {
-        Some(crates_dir) => crates_dir.join("fabellum-video"),
-        None => manifest_dir.join("fabellum-video"),
-    }
-}
-
 /// The cargo manifest for a generated story project named `package`,
 /// depending on the runtime at `runtime`.
 ///
@@ -118,7 +96,7 @@ pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: boo
          {backend}\
          {profile}\
          \n\
-         [workspace]\n"
+         [workspace]\nexclude = [\"sdk\"]\n"
     )
 }
 
@@ -152,10 +130,17 @@ pub fn build(game_dir: &Path, release: bool, backend: Backend) -> Result<(), Bui
     let src = generated_dir.join("src");
     std::fs::create_dir_all(&src)
         .map_err(|err| error(format!("cannot create {}: {err}", src.display())))?;
+    crate::sdk::install(&generated_dir, graphics)
+        .map_err(|e| error(format!("cannot install embedded SDK: {e}")))?;
     let manifest = generated_dir.join("Cargo.toml");
     std::fs::write(
         &manifest,
-        cargo_manifest(&package, &runtime_path(), &video_path(), graphics),
+        cargo_manifest(
+            &package,
+            Path::new("sdk/crates/fabellum-runtime"),
+            Path::new("sdk/crates/fabellum-video"),
+            graphics,
+        ),
     )
     .map_err(|err| error(format!("cannot write {}: {err}", manifest.display())))?;
     let main = src.join("main.rs");
@@ -171,6 +156,12 @@ pub fn build(game_dir: &Path, release: bool, backend: Backend) -> Result<(), Bui
     // inherited CARGO_TARGET_DIR cannot move the binary away from where
     // `project::binary` looks for it.
     cargo.arg("--target-dir").arg("target");
+    if let Some(cache) = std::env::var_os("FBL_BUILD_CACHE") {
+        if !Path::new(&cache).is_absolute() {
+            return Err(error("FBL_BUILD_CACHE must be absolute"));
+        }
+        cargo.env("CARGO_BUILD_BUILD_DIR", cache);
+    }
     cargo.current_dir(&generated_dir);
     let status = cargo
         .status()
@@ -183,7 +174,7 @@ pub fn build(game_dir: &Path, release: bool, backend: Backend) -> Result<(), Bui
 
 #[cfg(test)]
 mod tests {
-    use super::{cargo_manifest, runtime_path, transpile, video_path};
+    use super::{cargo_manifest, transpile};
     use fabellum_compiler::codegen::Flavor;
     use std::path::Path;
 
@@ -214,18 +205,6 @@ mod tests {
         let err = transpile("label start:\n    jump nowhere\n", Flavor::Terminal)
             .expect_err("unknown target");
         assert_ne!(err.message, "");
-    }
-
-    #[test]
-    fn runtime_path_points_at_the_crate() {
-        let manifest = runtime_path().join("Cargo.toml");
-        assert!(manifest.is_file(), "missing {}", manifest.display());
-    }
-
-    #[test]
-    fn video_path_points_at_the_crate() {
-        let manifest = video_path().join("Cargo.toml");
-        assert!(manifest.is_file(), "missing {}", manifest.display());
     }
 
     #[test]

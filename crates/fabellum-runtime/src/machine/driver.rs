@@ -34,9 +34,10 @@ pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Resul
         let explicit = matches!(action, Action::Load(_));
         let event = match action {
             Action::Finished => return Ok(()),
-            Action::HasSave(slot) => Event::Answer(disk::load::<S>(&slot).is_some()),
+            Action::HasSave(slot) => Event::Answer(load_slot::<S>(&mut game, slot).await.is_some()),
             Action::Save(slot) => {
-                disk::write(slot, &session.state, &view, game.screenshot().as_deref())
+                save_slot(&mut game, slot.to_owned(), &session.state, &view)
+                    .await
                     .map_err(|e| StoryError::SaveFailed(e.kind()))?;
                 Event::Completed
             }
@@ -52,8 +53,7 @@ pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Resul
             *left = remaining.min(*left);
         }
         if let Some(slot) = game.take_save_request() {
-            if let Err(e) = disk::write(&slot, &session.state, &view, game.screenshot().as_deref())
-            {
+            if let Err(e) = save_slot(&mut game, slot.clone(), &session.state, &view).await {
                 eprintln!("fabellum: cannot save {slot}: {e}");
             }
             action = if matches!(session.pending(), Some(Action::Overlay)) {
@@ -64,7 +64,7 @@ pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Resul
             continue;
         }
         if let Some(slot) = load.or_else(|| game.take_load_request()) {
-            if let Some((saved, display)) = disk::load::<S>(&slot) {
+            if let Some((saved, display)) = load_slot::<S>(&mut game, slot.clone()).await {
                 if let Some(log) = &mut history {
                     *log = History::new(BUDGET);
                 }
@@ -108,6 +108,33 @@ pub async fn play<R: Renderer, S: Durable>(mut game: Game<R>, story: S) -> Resul
         }
         action = session.step(session.ticket(), event)?;
     }
+}
+
+async fn load_slot<S: Durable>(
+    game: &mut Game<impl Renderer>,
+    slot: String,
+) -> Option<(super::Snapshot<S>, View)> {
+    crate::storage::run(game.adapter(), move || disk::load::<S>(&slot))
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("fabellum: cannot read slot: {e}");
+            None
+        })
+}
+
+async fn save_slot<S: Durable>(
+    game: &mut Game<impl Renderer>,
+    slot: String,
+    state: &super::Snapshot<S>,
+    view: &View,
+) -> std::io::Result<()> {
+    let png = game.screenshot();
+    let state = state.clone();
+    let view = view.clone();
+    crate::storage::run(game.adapter(), move || {
+        disk::write(&slot, &state, &view, png.as_deref())
+    })
+    .await?
 }
 
 fn journaled(action: &Action, main_menu: bool) -> bool {

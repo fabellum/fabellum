@@ -36,6 +36,18 @@ window or `fabellum build hello` to build without launching. Both renderers
 use the same native state machine. Current saves live in `saves/fsm/`.
 Older label-based saves are unsupported.
 
+The installed CLI carries the runtime and graphics sources, bundled font
+and licenses. You can move the CLI away from the checkout. Building games
+still requires Rust, Cargo, third-party crates and native platform libraries.
+Each build installs the required sources under `.fabellum/build/sdk`.
+Keep your changes outside this generated directory.
+
+To share intermediate Cargo artifacts across trusted projects, set
+`FBL_BUILD_CACHE` to an absolute directory, for example
+`export FBL_BUILD_CACHE="$HOME/.cache/fabellum"`. This uses Cargo's
+`build.build-dir` support. Each project keeps its own executable under
+`.fabellum/build/target` even when games have the same name.
+
 ## Your first scene
 
 ```fbl

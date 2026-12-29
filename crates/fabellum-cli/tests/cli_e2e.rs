@@ -1306,3 +1306,68 @@ fn imported_sprite_depth_survives_a_costume_change_and_save() {
     assert_eq!(sprites[1][0], sprites[1][1]);
     assert_ne!(sprites[0][1], sprites[1][1]);
 }
+
+#[test]
+fn copied_cli_builds_self_contained_projects_with_isolated_same_name_binaries() {
+    let scratch = Scratch::new("relocated");
+    let root = scratch.path();
+    let cli = root.join(format!("copy{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_fabellum"), &cli).unwrap();
+    let cache = root.join("shared");
+    for name in ["first", "second"] {
+        let project = root.join(name).join("demo");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join("story.fbl"),
+            format!("label start:\n    narrator \"{name}\"\n"),
+        )
+        .unwrap();
+        let out = Command::new(&cli)
+            .current_dir(&project)
+            .env("FBL_BUILD_CACHE", &cache)
+            .env("CARGO_TARGET_DIR", root.join("wrong"))
+            .arg("build")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", stderr_text(&out));
+        let build = project.join(".fabellum/build");
+        let manifest = std::fs::read_to_string(build.join("Cargo.toml")).unwrap();
+        assert!(
+            manifest.contains("sdk/crates/fabellum-runtime"),
+            "{manifest}"
+        );
+        assert!(
+            build
+                .join("sdk/crates/fabellum-runtime/src/lib.rs")
+                .is_file()
+        );
+    }
+    assert!(std::fs::read_dir(&cache).unwrap().next().is_some());
+    assert!(!root.join("wrong").exists());
+    for name in ["first", "second"] {
+        let binary = root
+            .join(name)
+            .join("demo/.fabellum/build/target/debug")
+            .join(format!("demo{}", std::env::consts::EXE_SUFFIX));
+        let out = Command::new(binary).current_dir(root).output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(stdout_text(&out).trim(), name);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_embedded_sdk_refuses_a_redirected_source_directory() {
+    let scratch = Scratch::new("redirected-sdk");
+    let dir = scratch.path();
+    assert!(run(dir, &["new", "demo"]).status.success());
+    let build = dir.join("demo/.fabellum/build");
+    std::fs::create_dir_all(&build).unwrap();
+    let external = dir.join("external");
+    std::fs::create_dir(&external).unwrap();
+    std::os::unix::fs::symlink(&external, build.join("sdk")).unwrap();
+    let out = run(dir, &["build", "demo"]);
+    assert!(!out.status.success());
+    assert!(stderr_text(&out).contains("invalid SDK directory"));
+    assert!(std::fs::read_dir(external).unwrap().next().is_none());
+}

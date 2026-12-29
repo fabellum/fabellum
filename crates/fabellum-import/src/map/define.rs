@@ -97,12 +97,16 @@ impl Mapper {
             );
             return None;
         };
-        let line = format!("let {name} = {value}");
         if let Some(kind) = kind_of_literal(&value) {
             self.remember_kind(&name, kind);
         }
-        self.declared.insert(name.clone());
-        self.defined.insert(name);
+        if self.declarations_only {
+            self.defined.insert(name.clone());
+            self.declared.insert(name);
+            return None;
+        }
+        let line = format!("let {name} = {value}");
+        self.declared.insert(name);
         Some(line)
     }
 
@@ -223,6 +227,12 @@ impl Mapper {
         };
         if let Some(kind) = kind_of_literal(&value) {
             self.remember_kind(&name, kind);
+        }
+        if self.declarations_only {
+            if matches!(op, AssignOp::Set) {
+                self.declared.insert(name);
+            }
+            return;
         }
         match op {
             AssignOp::Set if self.declared.contains(&name) => {
