@@ -1441,6 +1441,7 @@ mod tests {
                 body: vec![
                     Statement::Music {
                         track: Some("theme.ogg".to_owned()),
+                        fadein: None,
                         fadeout: None,
                     },
                     Statement::Sound {
@@ -1448,6 +1449,7 @@ mod tests {
                     },
                     Statement::Music {
                         track: None,
+                        fadein: None,
                         fadeout: None,
                     },
                 ],
@@ -1465,6 +1467,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Music {
                     track: None,
+                    fadein: None,
                     fadeout: Some(2.5),
                 }],
             }]
@@ -1481,6 +1484,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Music {
                     track: Some("theme.ogg".to_owned()),
+                    fadein: None,
                     fadeout: Some(1.0),
                 }],
             }]
@@ -1497,6 +1501,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Music {
                     track: None,
+                    fadein: None,
                     fadeout: Some(2.0),
                 }],
             }]
@@ -1524,14 +1529,17 @@ mod tests {
                 body: vec![
                     Statement::Ambient {
                         track: Some("crowd.ogg".to_owned()),
+                        fadein: None,
                         fadeout: None,
                     },
                     Statement::Ambient {
                         track: None,
+                        fadein: None,
                         fadeout: Some(2.5),
                     },
                     Statement::Ambient {
                         track: None,
+                        fadein: None,
                         fadeout: None,
                     },
                 ],
@@ -1549,6 +1557,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Ambient {
                     track: Some("crowd.ogg".to_owned()),
+                    fadein: None,
                     fadeout: Some(1.0),
                 }],
             }]

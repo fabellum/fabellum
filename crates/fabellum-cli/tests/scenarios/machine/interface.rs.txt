@@ -3,6 +3,7 @@
 
 include!("../src/main.rs");
 
+use fabellum_runtime::render::Fades;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 #[derive(Default)]
 struct Ui {
@@ -76,14 +77,24 @@ impl Renderer for Ui {
     fn take_rollback_request(&mut self) -> Option<usize> {
         self.rollback.take()
     }
-    async fn play_music(&mut self, name: &str, _: Option<f32>) {
+    async fn play_music(&mut self, name: &str, fades: Fades) {
+        if self.rewind && !self.timer_only && name == "first" {
+            assert_eq!(fades, Fades { fadein: Some(0.5), fadeout: Some(2.0) });
+        } else if self.timer_only {
+            assert_eq!(fades, Fades::default());
+        }
         if self.rewind {
             self.log(name);
         }
     }
-    async fn play_ambient(&mut self, name: &str, fade: Option<f32>) {
+    async fn play_ambient(&mut self, name: &str, fades: Fades) {
         if self.rewind {
-            assert_eq!(fade, None);
+            let expected = if name == "rain" && !self.rewound && !self.timer_only {
+                Fades { fadein: Some(1.0), fadeout: Some(3.0) }
+            } else {
+                Fades::default()
+            };
+            assert_eq!(fades, expected);
             self.log(name);
         }
     }

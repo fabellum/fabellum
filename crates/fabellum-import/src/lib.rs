@@ -1761,7 +1761,7 @@ label start:
     #[test]
     fn audio_extras_and_stop_sound_are_skipped() {
         let result = imported(
-            "label start:\n    play music \"a.ogg\" fadein 1\n    stop sound\n    queue music \"b.ogg\"\n",
+            "label start:\n    play music \"a.ogg\" volume 1\n    stop sound\n    queue music \"b.ogg\"\n",
         );
         assert_eq!(result.script, "label start:\n    music \"a.ogg\"\n");
         assert_eq!(result.warnings.len(), 3, "{:?}", result.warnings);

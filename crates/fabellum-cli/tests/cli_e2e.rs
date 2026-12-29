@@ -850,7 +850,7 @@ fn an_imported_script_builds_and_runs() {
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
     std::fs::write(
         scratch.path().join("game.rpy"),
-        "label start:\n    scene bg street\n    narrator \"opening\"\n    $ trust = 0\n    jump finish\nlabel finish:\n    narrator \"the end\"\n    return\n",
+        "label start:\n    scene bg street\n    play music \"opening.ogg\" fadein 1.5\n    play ambient \"rain.ogg\" fadeout 2 fadein 1\n    narrator \"opening\"\n    $ trust = 0\n    jump finish\nlabel finish:\n    narrator \"the end\"\n    return\n",
     )
     .expect("write rpy");
     assert!(
@@ -860,10 +860,15 @@ fn an_imported_script_builds_and_runs() {
     );
     let script = std::fs::read_to_string(scratch.path().join("game.fbl")).expect("read fbl");
     std::fs::write(scratch.path().join("demo/story.fbl"), &script).expect("write story");
+    assert!(script.contains("music \"opening.ogg\" fadein 1.5"));
+    assert!(script.contains("ambient \"rain.ogg\" fadeout 2 fadein 1"));
     let out = run(scratch.path(), &["run", "demo"]);
     assert!(out.status.success(), "{}", stderr_text(&out));
     let played = stdout_text(&out);
-    assert!(played.contains("opening"), "{played}");
+    assert!(
+        played.contains("[music: opening.ogg]\n[ambient: rain.ogg]\nopening"),
+        "{played}"
+    );
     assert!(played.contains("the end"), "{played}");
 }
 

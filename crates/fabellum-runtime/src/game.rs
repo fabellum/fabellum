@@ -207,9 +207,9 @@ impl<R: Renderer> Game<R> {
         chosen
     }
 
-    pub async fn play_music(&mut self, track: &str, fadeout: Option<f32>) {
+    pub async fn play_music(&mut self, track: &str, fades: crate::render::Fades) {
         self.music = Some(track.to_string());
-        self.renderer.play_music(track, fadeout).await;
+        self.renderer.play_music(track, fades).await;
     }
 
     /// Stops the background music, optionally fading it out over `fadeout`
@@ -219,8 +219,8 @@ impl<R: Renderer> Game<R> {
         self.renderer.stop_music(fadeout).await;
     }
 
-    pub async fn play_ambient(&mut self, track: &str, fadeout: Option<f32>) {
-        self.renderer.play_ambient(track, fadeout).await;
+    pub async fn play_ambient(&mut self, track: &str, fades: crate::render::Fades) {
+        self.renderer.play_ambient(track, fades).await;
     }
 
     /// Stops the ambience channel, optionally fading it out over `fadeout`
@@ -479,18 +479,18 @@ mod tests {
                 self.picks.pop_front().unwrap_or(0)
             })
         }
-        async fn play_music(&mut self, track: &str, fadeout: Option<f32>) {
+        async fn play_music(&mut self, track: &str, fades: crate::render::Fades) {
             self.events
                 .borrow_mut()
-                .push(Event::Music(Some(track.to_string()), fadeout));
+                .push(Event::Music(Some(track.to_string()), fades.fadeout));
         }
         async fn stop_music(&mut self, fadeout: Option<f32>) {
             self.events.borrow_mut().push(Event::Music(None, fadeout));
         }
-        async fn play_ambient(&mut self, track: &str, fadeout: Option<f32>) {
+        async fn play_ambient(&mut self, track: &str, fades: crate::render::Fades) {
             self.events
                 .borrow_mut()
-                .push(Event::Ambient(Some(track.to_string()), fadeout));
+                .push(Event::Ambient(Some(track.to_string()), fades.fadeout));
         }
         async fn stop_ambient(&mut self, fadeout: Option<f32>) {
             self.events.borrow_mut().push(Event::Ambient(None, fadeout));
@@ -857,7 +857,8 @@ mod tests {
     fn audio_commands_render_events() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.play_music("theme.ogg", None).await;
+            game.play_music("theme.ogg", crate::render::Fades::default())
+                .await;
             game.play_sound("click.ogg").await;
             game.play_voice("hello.ogg").await;
             game.stop_music(None).await;
@@ -877,7 +878,7 @@ mod tests {
     fn music_state_tracks_what_plays() {
         let (mut game, _events) = record(&[]);
         assert_eq!(game.music(), None);
-        block_on(game.play_music("theme.ogg", None));
+        block_on(game.play_music("theme.ogg", crate::render::Fades::default()));
         assert_eq!(game.music(), Some("theme.ogg"));
         block_on(game.stop_music(None));
         assert_eq!(game.music(), None);
@@ -887,7 +888,14 @@ mod tests {
     fn music_fadeout_reaches_the_renderer() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.play_music("theme.ogg", Some(1.5)).await;
+            game.play_music(
+                "theme.ogg",
+                crate::render::Fades {
+                    fadein: None,
+                    fadeout: Some(1.5),
+                },
+            )
+            .await;
             game.stop_music(Some(2.0)).await;
         });
         assert!(
@@ -906,7 +914,14 @@ mod tests {
     fn ambient_fadeout_reaches_the_renderer() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.play_ambient("crowd.ogg", Some(1.5)).await;
+            game.play_ambient(
+                "crowd.ogg",
+                crate::render::Fades {
+                    fadein: None,
+                    fadeout: Some(1.5),
+                },
+            )
+            .await;
             game.stop_ambient(Some(2.0)).await;
         });
         assert!(
@@ -937,7 +952,7 @@ mod tests {
     #[test]
     fn restore_music_skips_a_track_that_already_plays() {
         let (mut game, events) = record(&[]);
-        block_on(game.play_music("theme.ogg", None));
+        block_on(game.play_music("theme.ogg", crate::render::Fades::default()));
         let before = events.borrow().len();
         block_on(game.restore_music(Some("theme.ogg".to_string())));
         assert_eq!(events.borrow().len(), before, "no restart, no crackle");
@@ -946,7 +961,7 @@ mod tests {
     #[test]
     fn restore_music_stops_when_the_save_was_silent() {
         let (mut game, events) = record(&[]);
-        block_on(game.play_music("theme.ogg", None));
+        block_on(game.play_music("theme.ogg", crate::render::Fades::default()));
         block_on(game.restore_music(None));
         assert_eq!(game.music(), None);
         assert!(

@@ -214,11 +214,11 @@ async fn perform<R: Renderer>(game: &mut Game<R>, action: Action) -> Result<Even
         }
         Action::Music(track, fade) => match track {
             Some(name) => game.play_music(name, fade).await,
-            None => game.stop_music(fade).await,
+            None => game.stop_music(fade.fadeout).await,
         },
         Action::Ambient(track, fade) => match track {
             Some(name) => game.play_ambient(name, fade).await,
-            None => game.stop_ambient(fade).await,
+            None => game.stop_ambient(fade.fadeout).await,
         },
         Action::Sound(path) => {
             game.play_sound(path).await;

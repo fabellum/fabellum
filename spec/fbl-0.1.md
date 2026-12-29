@@ -473,8 +473,12 @@ directory (e.g. `assets/audio/theme.ogg`). Playing a new track replaces the curr
 repeating the track that is already playing does nothing. `music stop` stops the music.
 
 `ambient` controls a separate looping background channel. Both channels accept
-`fadeout N` on replacement and stop. The outgoing track fades over N seconds
-while the story continues. Replacing a track starts its successor immediately.
+`fadein N` on playback and `fadeout N` on replacement or stop. Durations
+are nonnegative literal seconds. Zero applies the change immediately.
+Each modifier may appear once, in either order. For example,
+`music "next.ogg" fadeout 2 fadein 1` starts the new track immediately,
+raises it from silence over one second and fades the old one out over two.
+Neither fade blocks the story. Restoring a loop does not repeat its fade-in.
 Stopping one channel leaves the other playing even if both use the same file.
 Loading restores both loops before showing the scene. A channel already playing
 the saved path continues uninterrupted. A silent channel in the save stops
@@ -759,6 +763,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `"text"` (narration)  | `narrator "text"`          | Fabellum makes narration explicit       |
 | `menu:` + choices     | `menu:` + choices          | identical structure                     |
 | `play music "song"`   | `music "song"`             | looping background music                |
+| `play ambient "rain" fadein 2` | `ambient "rain" fadein 2` | both looping channels support fades |
 | `stop music`          | `music stop`               | stops the music                         |
 | `play sound "click"`  | `sound "click"`            | one-shot sound effect                   |
 | `voice "hello"`       | `voice "hello"`            | one-shot voice line                     |

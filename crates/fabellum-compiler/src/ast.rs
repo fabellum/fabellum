@@ -78,6 +78,7 @@ pub enum Statement {
     /// one starts).
     Music {
         track: Option<String>,
+        fadein: Option<f64>,
         fadeout: Option<f64>,
     },
     /// `ambient "track"` starts a looping background-ambience channel;
@@ -86,6 +87,7 @@ pub enum Statement {
     /// outgoing track out as the new one starts).
     Ambient {
         track: Option<String>,
+        fadein: Option<f64>,
         fadeout: Option<f64>,
     },
     /// `sound "path"` plays a one-shot sound effect.

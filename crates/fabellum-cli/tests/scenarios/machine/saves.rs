@@ -132,8 +132,8 @@ fn interface_saves_restore_each_wait_without_replaying_the_prefix() {
 label start:
     overlay
     score += 1
-    music "first"
-    ambient "rain"
+    music "first" fadein 0.5 fadeout 2
+    ambient "rain" fadeout 3 fadein 1
     sound "once"
     narrator "before"
     narrator "hello"

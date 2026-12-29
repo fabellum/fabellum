@@ -138,3 +138,28 @@ fn long_music_streams_from_disk_without_an_audio_device() {
     }
     fs::remove_file(file).unwrap();
 }
+
+#[test]
+fn fadein_ramps_a_loop_to_normal_gain_without_delaying_playback() {
+    let clip = decode(wav(&[16384, 16384])).unwrap();
+    let info = MockInfoBuilder::default().build();
+    for seconds in [None, Some(0.0), Some(0.1)] {
+        let (mut sound, _handle) = super::loop_clip(&clip, seconds).into_sound().unwrap();
+        let mut buffer = [Frame::ZERO; 441];
+        let mut levels = Vec::new();
+        for _ in 0..12 {
+            sound.on_start_processing();
+            sound.process(&mut buffer, 1.0 / 44_100.0, &info);
+            levels.push(buffer[440].left);
+        }
+        if seconds == Some(0.1) {
+            assert!(
+                levels[0] < 0.01 && levels[0] < levels[4] && levels[4] < levels[9],
+                "{levels:?}"
+            );
+        } else {
+            assert!((levels[0] - 0.4).abs() < 0.001);
+        }
+        assert!((levels[11] - 0.4).abs() < 0.001, "{levels:?}");
+    }
+}

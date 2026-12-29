@@ -23,7 +23,11 @@ impl<R: Renderer> Game<R> {
         }
         self.music = track;
         match self.music.as_deref() {
-            Some(track) => self.renderer.play_music(track, None).await,
+            Some(track) => {
+                self.renderer
+                    .play_music(track, crate::render::Fades::default())
+                    .await;
+            }
             None => self.renderer.stop_music(None).await,
         }
     }

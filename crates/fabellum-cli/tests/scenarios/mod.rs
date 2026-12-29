@@ -291,6 +291,25 @@ fn rejects_unrepresentable_pause_before_cargo() {
 }
 
 #[test]
+fn invalid_fadeins_are_rejected_before_codegen() {
+    for channel in ["music", "ambient"] {
+        for suffix in [
+            "stop fadein 1",
+            "\"x\" fadein",
+            "\"x\" fadein -1",
+            "\"x\" fadein 1e20",
+            "\"x\" fadein 1 fadein 2",
+        ] {
+            expect_build_error(
+                "bad-fadein",
+                &format!("label start:\n    {channel} {suffix}\n"),
+                "fadein",
+            );
+        }
+    }
+}
+
+#[test]
 fn oversized_fades_are_rejected_before_codegen() {
     for channel in ["music", "ambient"] {
         for duration in ["1e999", "1e40"] {

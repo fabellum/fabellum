@@ -50,10 +50,29 @@ fn play_ambient_with_a_dynamic_name_warns_and_maps_nothing() {
 }
 
 #[test]
-fn play_ambient_fadein_drops_with_an_extra_details_warning() {
-    let result =
-        import("label start:\n    play ambient \"crowd.ogg\" fadein 1.0\n").expect("import");
-    assert_eq!(result.script, "label start:\n    ambient \"crowd.ogg\"\n");
-    assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
-    assert!(result.warnings[0].message.contains("extra"));
+fn looping_channels_keep_both_fades_in_either_order() {
+    for channel in ["ambient", "music"] {
+        for fades in ["fadein 0", "fadein 1.5 fadeout 2", "fadeout 3 fadein 1"] {
+            let line = format!("{channel} \"rain.ogg\" {fades}");
+            let result = import(&format!("label start:\n    play {line}\n")).unwrap();
+            assert_eq!(result.script, format!("label start:\n    {line}\n"));
+            assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        }
+    }
+}
+
+#[test]
+fn invalid_fadein_warns_and_preserves_a_valid_fadeout() {
+    for bad in ["-1", "delay", "1e40"] {
+        let result = import(&format!(
+            "label start:\n    play music \"rain.ogg\" fadein {bad} fadeout 2\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            result.script,
+            "label start:\n    music \"rain.ogg\" fadeout 2\n"
+        );
+        assert_eq!(result.warnings.len(), 1);
+        assert!(result.warnings[0].message.contains("fadein"));
+    }
 }

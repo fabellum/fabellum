@@ -167,13 +167,13 @@ impl Renderer for TerminalRenderer {
         }
         std::future::ready(())
     }
-    async fn play_music(&mut self, track: &str, _fadeout: Option<f32>) {
+    async fn play_music(&mut self, track: &str, _fades: super::Fades) {
         println!("[music: {track}]");
     }
     async fn stop_music(&mut self, _fadeout: Option<f32>) {
         println!("[music: stop]");
     }
-    async fn play_ambient(&mut self, track: &str, _fadeout: Option<f32>) {
+    async fn play_ambient(&mut self, track: &str, _fades: super::Fades) {
         println!("[ambient: {track}]");
     }
     async fn stop_ambient(&mut self, _fadeout: Option<f32>) {

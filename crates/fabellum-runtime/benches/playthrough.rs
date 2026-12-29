@@ -49,7 +49,11 @@ struct Bench {
 
 async fn alpha<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
     game.scene("street").at("night").with("fade").play().await;
-    game.play_music("assets/audio/theme.wav", None).await;
+    game.play_music(
+        "assets/audio/theme.wav",
+        fabellum_runtime::render::Fades::default(),
+    )
+    .await;
     game.narrator("The city hums after midnight.").await;
     game.show("mei", Some("neutral"), None, None, None).await;
     game.say("mei", "There you are.").await;

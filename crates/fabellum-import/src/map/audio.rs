@@ -31,51 +31,64 @@ impl Mapper {
         };
         let before: Vec<&str> = tail[..start].split_whitespace().skip(1).collect();
         let after: Vec<&str> = tail[end..].split_whitespace().collect();
-        // `play music "x" fadeout N` crossfades onto the new track; the
-        // suffix only maps on the looping channels (Ren'Py has no fading
-        // one-shot sounds), and `fadeout_suffix` reports malformed suffixes.
-        let mut fadeout = String::new();
-        let leftover = if (kind == "music" || kind == "ambient")
-            && matches!(after.as_slice(), ["fadeout", ..])
-        {
-            fadeout = self.fadeout_suffix(line, &after);
-            Vec::new()
+        let fades = if kind == "sound" {
+            if !after.is_empty() {
+                self.warn(line, "extra `play` details dropped");
+            }
+            String::new()
         } else {
-            after
+            self.fades(line, &after, true)
         };
-        if !before.is_empty() || !leftover.is_empty() {
+        if !before.is_empty() {
             self.warn(line, "extra `play` details dropped");
         }
-        self.emit(
-            line,
-            &format!("{kind} {}{fadeout}", normalize_string(string)),
-        );
+        self.emit(line, &format!("{kind} {}{fades}", normalize_string(string)));
     }
 
-    /// Reads a `fadeout N` suffix from words that start with `fadeout`:
-    /// with a literal `N` it returns the suffix to emit (`" fadeout N"`);
-    /// a malformed suffix warns and maps nothing.
-    fn fadeout_suffix(&mut self, line: &Line, rest: &[&str]) -> String {
-        match rest {
-            ["fadeout", number] if is_fbl_number(number) => {
-                format!(" fadeout {number}")
+    fn fades(&mut self, line: &Line, mut words: &[&str], playing: bool) -> String {
+        use std::fmt::Write as _;
+        let mut result = String::new();
+        let (mut incoming, mut outgoing) = (false, false);
+        while let Some((&name, rest)) = words.split_first() {
+            let seen = match name {
+                "fadein" if playing => &mut incoming,
+                "fadeout" => &mut outgoing,
+                _ => {
+                    self.warn(
+                        line,
+                        &format!("extra audio details dropped starting at {name}"),
+                    );
+                    break;
+                }
+            };
+            words = rest;
+            let Some((&value, tail)) = words.split_first() else {
+                self.warn(line, &format!("{name} needs a duration"));
+                break;
+            };
+            if matches!(value, "fadein" | "fadeout") {
+                self.warn(line, &format!("{name} needs a duration"));
+                continue;
             }
-            ["fadeout", other] => {
+            words = tail;
+            let literal = value.replace('_', "");
+            if *seen
+                || !is_fbl_number(value)
+                || !value.starts_with(|c: char| c.is_ascii_digit())
+                || !literal.parse::<f64>().is_ok_and(|seconds| {
+                    seconds <= f64::from(std::time::Duration::MAX.as_secs_f32().next_down())
+                })
+            {
                 self.warn(
                     line,
-                    &format!("`fadeout {other}` dropped; only literal durations map"),
+                    &format!("invalid or duplicate {name} {value} dropped"),
                 );
-                String::new()
+                continue;
             }
-            ["fadeout"] => {
-                self.warn(line, "`fadeout` dropped; it needs a duration");
-                String::new()
-            }
-            _ => {
-                self.warn(line, "`fadeout` suffix dropped; only `fadeout N` maps");
-                String::new()
-            }
+            *seen = true;
+            write!(result, " {name} {value}").unwrap();
         }
+        result
     }
 
     pub(super) fn voice_(&mut self, line: &Line, tail: &str) {
@@ -95,17 +108,7 @@ impl Mapper {
         let mut words = tail.split_whitespace();
         match words.next() {
             Some(channel) if channel == "music" || channel == "ambient" => {
-                // `stop <channel> fadeout N` ramps the track down while it
-                // stops; malformed suffixes warn and map a plain stop.
-                let rest: Vec<&str> = words.collect();
-                let fadeout = if matches!(rest.as_slice(), ["fadeout", ..]) {
-                    self.fadeout_suffix(line, &rest)
-                } else {
-                    if !rest.is_empty() {
-                        self.warn(line, &format!("extra `stop {channel}` details dropped"));
-                    }
-                    String::new()
-                };
+                let fadeout = self.fades(line, &words.collect::<Vec<_>>(), false);
                 self.emit(line, &format!("{channel} stop{fadeout}"));
             }
             Some(other) => self.warn(

@@ -243,55 +243,70 @@ impl Parser<'_> {
         Ok(Statement::Narrator { text })
     }
 
-    /// `music "track"` starts looping background music; `music stop` stops it.
-    /// An optional `fadeout N` suffix sets the ramp-down duration in seconds.
     pub(super) fn parse_music(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let track = match self.bump() {
-            Some(Token::Str(track)) => Some(track.clone()),
-            Some(Token::Ident(word)) if word == "stop" => None,
-            _ => return Err(Self::error("expected a track path or `stop` after `music`")),
-        };
-        let fadeout = self.parse_fadeout()?;
-        self.end_statement()?;
-        Ok(Statement::Music { track, fadeout })
+        let track = self.loop_track("music")?;
+        let (fadein, fadeout) = self.parse_fades(track.is_some())?;
+        Ok(Statement::Music {
+            track,
+            fadein,
+            fadeout,
+        })
     }
 
-    /// `ambient "track"` starts a looping background-ambience channel;
-    /// `ambient stop` stops it. An optional `fadeout N` suffix sets the
-    /// ramp-down duration in seconds.
     pub(super) fn parse_ambient(&mut self) -> Result<Statement, ParseError> {
-        self.bump();
-        let track = match self.bump() {
-            Some(Token::Str(track)) => Some(track.clone()),
-            Some(Token::Ident(word)) if word == "stop" => None,
-            _ => {
-                return Err(Self::error(
-                    "expected a track path or `stop` after `ambient`",
-                ));
-            }
-        };
-        let fadeout = self.parse_fadeout()?;
-        self.end_statement()?;
-        Ok(Statement::Ambient { track, fadeout })
+        let track = self.loop_track("ambient")?;
+        let (fadein, fadeout) = self.parse_fades(track.is_some())?;
+        Ok(Statement::Ambient {
+            track,
+            fadein,
+            fadeout,
+        })
     }
 
-    /// Parses an optional `fadeout N` suffix, where `N` is a float or int
-    /// number of seconds. Returns `None` when the suffix is absent.
-    fn parse_fadeout(&mut self) -> Result<Option<f64>, ParseError> {
-        if !matches!(self.peek(), Some(Token::Ident(word)) if word == "fadeout") {
-            return Ok(None);
-        }
+    fn loop_track(&mut self, channel: &str) -> Result<Option<String>, ParseError> {
         self.bump();
-        let seconds = match self.bump() {
-            Some(Token::Float(value)) => *value,
-            Some(Token::Int(value)) => super::block::int_as_f64(*value),
-            _ => return Err(Self::error("expected a fadeout duration after `fadeout`")),
-        };
-        if seconds > f64::from(f32::MAX) || !seconds.is_finite() {
-            return Err(Self::error("fadeout duration exceeds the audio range"));
+        match self.bump() {
+            Some(Token::Str(track)) => Ok(Some(track.clone())),
+            Some(Token::Ident(word)) if word == "stop" => Ok(None),
+            _ => Err(Self::error(format!(
+                "expected a track path or `stop` after `{channel}`"
+            ))),
         }
-        Ok(Some(seconds))
+    }
+
+    fn parse_fades(&mut self, playing: bool) -> Result<(Option<f64>, Option<f64>), ParseError> {
+        let (mut fadein, mut fadeout) = (None, None);
+        while let Some(Token::Ident(word)) = self.peek() {
+            let (name, slot) = match word.as_str() {
+                "fadein" if playing => ("fadein", &mut fadein),
+                "fadein" => return Err(Self::error("fadein requires a track")),
+                "fadeout" => ("fadeout", &mut fadeout),
+                _ => break,
+            };
+            if slot.is_some() {
+                return Err(Self::error(format!("duplicate {name}")));
+            }
+            self.bump();
+            let seconds = match self.bump() {
+                Some(Token::Float(value)) => *value,
+                Some(Token::Int(value)) => super::block::int_as_f64(*value),
+                _ => {
+                    return Err(Self::error(format!(
+                        "expected a {name} duration after `{name}`"
+                    )));
+                }
+            };
+            // Duration::MAX rounds up when converted to the mixer’s f32 seconds.
+            let max = std::time::Duration::MAX.as_secs_f32().next_down();
+            if !(0.0..=f64::from(max)).contains(&seconds) {
+                return Err(Self::error(format!(
+                    "{name} duration exceeds the audio range"
+                )));
+            }
+            *slot = Some(seconds);
+        }
+        self.end_statement()?;
+        Ok((fadein, fadeout))
     }
 
     /// `sound "path"` plays a one-shot sound effect.

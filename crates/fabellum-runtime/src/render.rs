@@ -220,10 +220,8 @@ pub trait Renderer {
     fn screenshot(&self) -> Option<Vec<u8>> {
         None
     }
-    /// Starts looping background music at `track`; renderers without audio
-    /// ignore it (default no-op). A `Some(seconds)` fadeout crossfades the
-    /// outgoing track out over that many seconds.
-    fn play_music(&mut self, _track: &str, _fadeout: Option<f32>) -> impl Future<Output = ()> {
+    /// Starts looping music with independent incoming and outgoing fades.
+    fn play_music(&mut self, _track: &str, _fades: Fades) -> impl Future<Output = ()> {
         std::future::ready(())
     }
     /// Stops the background music, optionally fading it out over `fadeout`
@@ -231,10 +229,8 @@ pub trait Renderer {
     fn stop_music(&mut self, _fadeout: Option<f32>) -> impl Future<Output = ()> {
         std::future::ready(())
     }
-    /// Starts a looping background-ambience channel at `track`; renderers
-    /// without audio ignore it (default no-op). A `Some(seconds)` fadeout
-    /// crossfades the outgoing track out over that many seconds.
-    fn play_ambient(&mut self, _track: &str, _fadeout: Option<f32>) -> impl Future<Output = ()> {
+    /// Starts looping ambient with independent incoming and outgoing fades.
+    fn play_ambient(&mut self, _track: &str, _fades: Fades) -> impl Future<Output = ()> {
         std::future::ready(())
     }
     /// Stops the ambience channel, optionally fading it out over `fadeout`
@@ -282,4 +278,11 @@ pub trait Renderer {
     ) -> impl Future<Output = ()> {
         std::future::ready(())
     }
+}
+
+/// Independent loop transition durations in seconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fades {
+    pub fadein: Option<f32>,
+    pub fadeout: Option<f32>,
 }

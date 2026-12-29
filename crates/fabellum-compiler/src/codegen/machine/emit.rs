@@ -178,17 +178,33 @@ pub(super) fn action(
                 option_literal(with.as_deref())
             )
         }
-        Statement::Music { track, fadeout } | Statement::Ambient { track, fadeout } => {
+        Statement::Music {
+            track,
+            fadein,
+            fadeout,
+        }
+        | Statement::Ambient {
+            track,
+            fadein,
+            fadeout,
+        } => {
             let channel = if matches!(stmt, Statement::Music { .. }) {
                 "Music"
             } else {
                 "Ambient"
             };
-            let fade = fadeout.map_or_else(
-                || "None".to_owned(),
-                |seconds| format!("Some({}f32)", super::super::expr::rust_float(seconds)),
-            );
-            format!("{channel}({},{fade})", option_literal(track.as_deref()))
+            let fade = |duration: Option<f64>| {
+                duration.map_or_else(
+                    || "None".to_owned(),
+                    |seconds| format!("Some({}f32)", super::super::expr::rust_float(seconds)),
+                )
+            };
+            format!(
+                "{channel}({},fabellum_runtime::render::Fades{{fadein:{},fadeout:{}}})",
+                option_literal(track.as_deref()),
+                fade(*fadein),
+                fade(*fadeout)
+            )
         }
         Statement::Sound { path } => format!("Sound({})", rust_string(path)),
         Statement::Voice { path } => format!("Voice({})", rust_string(path)),

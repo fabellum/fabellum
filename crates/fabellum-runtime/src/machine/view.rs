@@ -120,7 +120,10 @@ impl View {
         let ambient = self.ambient_track::<S>();
         if ambient != previous.ambient_track::<S>() {
             match ambient {
-                Some(name) => game.play_ambient(name, None).await,
+                Some(name) => {
+                    game.play_ambient(name, crate::render::Fades::default())
+                        .await;
+                }
                 None => game.stop_ambient(None).await,
             }
         }

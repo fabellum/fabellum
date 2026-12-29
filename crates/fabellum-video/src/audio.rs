@@ -35,6 +35,22 @@ fn fade(seconds: Option<f32>) -> Tween {
     }
 }
 
+fn loop_gain() -> f32 {
+    // Kira expects decibels. Preserve the linear gain of 0.8.
+    20.0 * 0.8_f32.log10()
+}
+
+fn fade_in(seconds: Option<f32>) -> Option<Tween> {
+    let tween = fade(seconds);
+    (!tween.duration.is_zero()).then_some(tween)
+}
+
+fn loop_clip(clip: &StaticSoundData, seconds: Option<f32>) -> StaticSoundData {
+    clip.loop_region(..)
+        .volume(loop_gain())
+        .fade_in_tween(fade_in(seconds))
+}
+
 /// Keep decoded short clips shared. Create the device on first playback so
 /// silent stories can run on systems without an audio output.
 pub(crate) struct SoundBook {
@@ -90,16 +106,14 @@ impl SoundBook {
         }
     }
 
-    async fn start_loop(&mut self, path: &str) -> Option<Playing> {
-        // Kira expects decibels. Preserve the previous linear gain of 0.8.
-        let gain = 20.0 * 0.8_f32.log10();
+    async fn start_loop(&mut self, path: &str, fadein: Option<f32>) -> Option<Playing> {
         #[cfg(not(target_arch = "wasm32"))]
         if !self.clips.contains_key(path)
             && let Some(data) = stream(path.as_ref())
         {
             let handle = self
                 .output()?
-                .play(data.volume(gain))
+                .play(data.volume(loop_gain()).fade_in_tween(fade_in(fadein)))
                 .map_err(|err| eprintln!("fabellum: could not stream {path}: {err}"))
                 .ok()?;
             if self.verbose {
@@ -109,7 +123,7 @@ impl SoundBook {
         }
         let data = self.clip(path).await?;
         self.output()?
-            .play(data.loop_region(..).volume(gain))
+            .play(loop_clip(&data, fadein))
             .map(Playing::Clip)
             .map_err(|err| eprintln!("fabellum: could not play {path}: {err}"))
             .ok()
@@ -128,12 +142,17 @@ pub(crate) struct LoopChannel {
 }
 
 impl LoopChannel {
-    pub(crate) async fn play(&mut self, book: &mut SoundBook, path: &str, seconds: Option<f32>) {
+    pub(crate) async fn play(
+        &mut self,
+        book: &mut SoundBook,
+        path: &str,
+        fades: fabellum_runtime::render::Fades,
+    ) {
         if self.current.as_ref().is_some_and(|(name, _)| name == path) {
             return;
         }
-        self.stop(seconds);
-        if let Some(handle) = book.start_loop(path).await {
+        self.stop(fades.fadeout);
+        if let Some(handle) = book.start_loop(path, fades.fadein).await {
             self.current = Some((path.to_owned(), handle));
         }
     }

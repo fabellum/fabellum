@@ -170,16 +170,16 @@ impl Renderer for Gpu {
         self.window_visible = visible;
     }
 
-    async fn play_music(&mut self, track: &str, fadeout: Option<f32>) {
-        self.music.play(&mut self.sounds, track, fadeout).await;
+    async fn play_music(&mut self, track: &str, fades: fabellum_runtime::render::Fades) {
+        self.music.play(&mut self.sounds, track, fades).await;
     }
 
     async fn stop_music(&mut self, fadeout: Option<f32>) {
         self.music.stop(fadeout);
     }
 
-    async fn play_ambient(&mut self, track: &str, fadeout: Option<f32>) {
-        self.ambient.play(&mut self.sounds, track, fadeout).await;
+    async fn play_ambient(&mut self, track: &str, fades: fabellum_runtime::render::Fades) {
+        self.ambient.play(&mut self.sounds, track, fades).await;
     }
 
     async fn stop_ambient(&mut self, fadeout: Option<f32>) {
