@@ -7,8 +7,8 @@
 use crate::scan::Line;
 use crate::text::{
     AssignOp, delim_balance, find_string_span, is_character_call, map_expression,
-    map_literal_value, normalize_display_name, simple_assign, split_assign, split_image_assign,
-    strip_priority, strip_translation_wrapper,
+    map_literal_value, normalize_display_name, normalize_string, simple_assign, split_assign,
+    split_image_assign, strip_priority, strip_translation_wrapper,
 };
 
 use super::Mapper;
@@ -182,6 +182,7 @@ impl Mapper {
             self.warn(line, "`image` skipped; trailing content after the path");
             return;
         }
+        let path = normalize_string(path);
         self.defines
             .push(format!("image {} = {path}", words.join(" ")));
     }

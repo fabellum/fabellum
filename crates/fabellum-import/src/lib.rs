@@ -1294,6 +1294,24 @@ label start:
     }
 
     #[test]
+    fn image_paths_escape_unknown_sequences_once() {
+        let result = imported(
+            r#"image street = "bg\q.png"
+image hero happy = 'арт\\new\q.png'
+image room = "art/\u0434\x22.png"
+"#,
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        assert_eq!(
+            result.script,
+            r#"image street = "bg\\q.png"
+image hero happy = 'арт\\new\\q.png'
+image room = "art/д\".png"
+"#
+        );
+    }
+
+    #[test]
     fn image_definitions_are_hoisted_to_the_top() {
         let source = "\
 label start:

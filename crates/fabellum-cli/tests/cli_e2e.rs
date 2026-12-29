@@ -974,7 +974,17 @@ fn an_imported_image_definition_builds_and_runs() {
     assert!(run(scratch.path(), &["new", "demo"]).status.success());
     std::fs::write(
         scratch.path().join("game.rpy"),
-        "image bg street = \"art/street.png\"\nimage eileen happy = \"art/happy.png\"\nlabel start:\n    scene bg street\n    show eileen happy\n    narrator \"the end\"\n",
+        r#"image bg street = "art/street.png"
+image eileen happy = "art/happy.png"
+image room = "bg\q.png"
+image hero idle = 'арт\\new\q.png'
+label start:
+    scene bg street
+    show eileen happy
+    scene room
+    show hero idle
+    narrator "the end"
+"#,
     )
     .expect("write rpy");
     assert!(
@@ -993,6 +1003,11 @@ fn an_imported_image_definition_builds_and_runs() {
     );
     assert!(
         played.contains("[show eileen = art/happy.png (happy)]"),
+        "{played}"
+    );
+    assert!(played.contains(r"[scene: room = bg\q.png]"), "{played}");
+    assert!(
+        played.contains(r"[show hero = арт\new\q.png (idle)]"),
         "{played}"
     );
     assert!(played.contains("the end"), "{played}");
