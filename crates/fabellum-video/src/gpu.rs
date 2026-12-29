@@ -29,9 +29,11 @@ use smoke_state::Smoke;
 const TRANSITION_FRAMES: f32 = 30.0;
 
 /// A character currently on stage: real sprite art when `assets/characters/`
-/// has it, a placeholder rectangle otherwise.
+/// has it, a placeholder rectangle otherwise. `tag` is the instance key from
+/// `as`, defaulting to the character name (spec §4.3).
 struct Sprite {
     name: String,
+    tag: String,
     label: String,
     transform: Option<Transform>,
     texture: Option<std::rc::Rc<Texture2D>>,
@@ -164,6 +166,7 @@ impl Gpu {
     async fn place_sprite(
         &mut self,
         character: &str,
+        tag: Option<&str>,
         paths: &[String],
         expression: Option<&str>,
         transform: Option<&Transform>,
@@ -174,6 +177,7 @@ impl Gpu {
             &mut self.sprites,
             Sprite {
                 name: character.to_string(),
+                tag: tag.unwrap_or(character).to_string(),
                 label: sprite_label(character, expression),
                 transform: transform.cloned(),
                 texture,
@@ -203,13 +207,13 @@ fn paint_order(sprites: &[Sprite]) -> Vec<(usize, f32)> {
     slots
 }
 
-/// Adds `sprite` to the stage, replacing any sprite of the same character in
-/// place: showing a character twice updates them instead of stacking a second
-/// copy, the way Ren'Py keeps one sprite per character name.
+/// Adds `sprite` to the stage, replacing any sprite of the same tag in place:
+/// showing an instance twice updates it instead of stacking a second copy, the
+/// way Ren'Py keeps one sprite per instance tag (spec §4.3).
 fn upsert_sprite(sprites: &mut Vec<Sprite>, sprite: Sprite) {
     match sprites
         .iter_mut()
-        .find(|existing| existing.name == sprite.name)
+        .find(|existing| existing.tag == sprite.tag)
     {
         Some(existing) => {
             *existing = sprite;
@@ -232,6 +236,7 @@ mod tests {
     fn sprite(name: &str, expression: Option<&str>, zoom: Option<f32>) -> Sprite {
         Sprite {
             name: name.to_string(),
+            tag: name.to_string(),
             label: sprite_label(name, expression),
             transform: zoom.map(|zoom| Transform {
                 zoom: Some(zoom),
@@ -282,6 +287,32 @@ mod tests {
         upsert_sprite(&mut sprites, sprite("mei", None, None));
         upsert_sprite(&mut sprites, sprite("ken", None, None));
         assert_eq!(sprites.len(), 2);
+    }
+
+    #[test]
+    fn different_tags_of_one_character_coexist() {
+        let mut sprites = Vec::new();
+        let mut first = sprite("ruby", None, None);
+        first.tag = "a".to_string();
+        let mut second = sprite("ruby", None, None);
+        second.tag = "b".to_string();
+        upsert_sprite(&mut sprites, first);
+        upsert_sprite(&mut sprites, second);
+        assert_eq!(sprites.len(), 2);
+    }
+
+    #[test]
+    fn the_same_tag_replaces_the_instance() {
+        let mut sprites = Vec::new();
+        let mut first = sprite("ruby", Some("happy"), None);
+        first.tag = "a".to_string();
+        let mut again = sprite("ruby", Some("sad"), None);
+        again.tag = "a".to_string();
+        upsert_sprite(&mut sprites, first);
+        upsert_sprite(&mut sprites, again);
+        assert_eq!(sprites.len(), 1);
+        assert_eq!(sprites[0].tag, "a");
+        assert_eq!(sprites[0].label, sprite_label("ruby", Some("sad")));
     }
 
     #[test]

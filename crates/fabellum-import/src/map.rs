@@ -11,8 +11,8 @@
 //! `statement` (labels, menus, and control flow), `display` (`scene`,
 //! `show`, `hide`), `audio` (audio and timing), `dialogue` (dialogue
 //! lines), `scene` (scene blocks with transform properties), and
-//! `transform` (reusable placements). `condition` validates branch and
-//! loop conditions.
+//! `transform` (reusable placements), and `tags` (the `as` clause on
+//! `show`). `condition` validates branch and loop conditions.
 
 mod audio;
 mod backfill;
@@ -32,6 +32,7 @@ mod params;
 mod scene;
 mod screen;
 mod statement;
+mod tags;
 mod transform;
 mod translate;
 

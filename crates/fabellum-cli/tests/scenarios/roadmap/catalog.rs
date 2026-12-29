@@ -20,9 +20,8 @@ impl Case {
     // Change the entry to &[] to promote the entire case, including pixels.
     pub(crate) fn gaps(self) -> &'static [(usize, &'static str)] {
         match self {
-            Control => &[],
+            Control | Tags => &[],
             Composite => &[(1, "Composite"), (2, "Composite")],
-            Tags => &[(5, "`show`"), (6, "`show`"), (8, "`show`")],
             Depth => &[(6, "`zorder`"), (10, "`zorder`")],
             Transforms => &[
                 (2, "`transform`"),

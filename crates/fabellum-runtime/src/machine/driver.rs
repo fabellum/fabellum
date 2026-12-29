@@ -266,8 +266,8 @@ async fn perform<R: Renderer>(game: &mut Game<R>, action: Action) -> Result<Even
             }
             scene.play().await;
         }
-        Action::Show(character, expression, at, with, z) => {
-            game.show(character, expression, at, with, z).await;
+        Action::Show(character, tag, expression, at, with, z) => {
+            game.show(character, tag, expression, at, with, z).await;
         }
         Action::Say(speaker, text) => {
             if let Some(name) = speaker {

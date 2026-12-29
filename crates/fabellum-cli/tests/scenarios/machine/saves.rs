@@ -295,6 +295,74 @@ label checkpoint:
 }
 
 #[test]
+fn tagged_instances_coexist_and_replace_across_a_save() {
+    let source = r#"label start:
+    menu:
+        "New":
+            scene studio
+            show ruby as a happy
+            show ruby as b
+            show ruby as a sad
+            save "auto"
+            narrator "saved"
+        "Load":
+            load "auto"
+"#;
+    let story = Story::build("tags-coexist", source);
+    story.play("1\n");
+    let loaded = stdout_text(&story.play("2\n"));
+    // The snapshot holds two instances: `a`, whose expression was replaced,
+    // and `b`. The load replays both; the superseded `happy` never returns.
+    assert!(loaded.contains("[show ruby as a (sad)]"), "{loaded}");
+    assert!(loaded.contains("[show ruby as b]"), "{loaded}");
+    assert!(!loaded.contains("(happy)"), "{loaded}");
+}
+
+#[test]
+fn hide_removes_only_the_tagged_instance_across_a_save() {
+    let source = r#"label start:
+    menu:
+        "New":
+            scene studio
+            show ruby as a
+            show ruby as b
+            hide a
+            save "auto"
+            narrator "saved"
+        "Load":
+            load "auto"
+"#;
+    let story = Story::build("tags-hide", source);
+    story.play("1\n");
+    let loaded = stdout_text(&story.play("2\n"));
+    assert!(!loaded.contains("[show ruby as a]"), "{loaded}");
+    assert!(loaded.contains("[show ruby as b]"), "{loaded}");
+}
+
+#[test]
+fn hide_by_character_name_leaves_tagged_instances_across_a_save() {
+    let source = r#"label start:
+    menu:
+        "New":
+            scene studio
+            show ruby
+            show ruby as a
+            hide ruby
+            save "auto"
+            narrator "saved"
+        "Load":
+            load "auto"
+"#;
+    let story = Story::build("tags-untagged-hide", source);
+    story.play("1\n");
+    let loaded = stdout_text(&story.play("2\n"));
+    // `hide ruby` removes the instance keyed `ruby` (the untagged show);
+    // the tagged `a` instance has its own key and survives.
+    assert!(!loaded.contains("[show ruby]"), "{loaded}");
+    assert!(loaded.contains("[show ruby as a]"), "{loaded}");
+}
+
+#[test]
 fn a_computed_track_survives_a_save_when_the_variable_drifts() {
     let story = Story::build(
         "dynamic-audio-drift",

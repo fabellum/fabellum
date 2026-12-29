@@ -221,6 +221,7 @@ pub(super) fn action(
         }
         Statement::Show {
             character,
+            tag,
             expression,
             transform,
             with,
@@ -233,8 +234,9 @@ pub(super) fn action(
                 return Err(error(format!("unknown transform `{name}`")));
             }
             format!(
-                "Show({}, {}, {}, {}, {zorder:?})",
+                "Show({}, {}, {}, {}, {}, {zorder:?})",
                 rust_string(character),
+                option_literal(tag.as_deref()),
                 option_literal(expression.as_deref()),
                 option_literal(transform.as_deref()),
                 option_literal(with.as_deref())

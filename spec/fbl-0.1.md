@@ -149,14 +149,21 @@ displays the picture as-is.
 Displays or removes a character sprite.
 
 ```fbl
-show <character> <expression> [at <transform>] [with <transition>]
-hide <character> [with <transition>]
+show <character> <expression> [as <tag>] [at <transform>] [with <transition>]
+hide <tag> [with <transition>]
 ```
 
 `show mei happy` displays character `mei` with expression `happy`; `hide mei` removes them.
 `at center` places the sprite with the transform `center` (§4.3b); `with fade` plays a
 transition while the sprite appears or leaves (§6). Sprites and expressions are
 resolved by the runtime; the spec fixes the syntax.
+
+`as <tag>` names the sprite instance: `show ruby as first` shows one instance named `first`,
+and a later `show ruby as first` replaces it, while `show ruby as second` shows a separate
+instance that coexists with the first. The tag defaults to the character name, so untagged
+behavior is unchanged — `show mei happy` and `show mei sad` replace a single instance.
+`hide` removes the instance the tag names; an untagged sprite is removed by its character
+name.
 
 The `at` clause may also carry a parameterized placement — `at Fullpan(15.0)` — naming a
 Ren'Py transform the story never defines. Like a parameterized transition (§6) it is kept
@@ -181,8 +188,8 @@ its path. The lookup itself is a `fabellum-runtime` concern — the spec fixes t
 
 Names may be statement keywords: `scene menu`, `show pause happy`, and `image pause menu = ...`
 all parse, as in Ren'Py, where image and character names may collide with keywords. The
-transition keywords `at` and `with`, the expression operators, and the literals `true`,
-`false`, and `null` are never names.
+transition keywords `at` and `with`, the tag keyword `as`, the expression operators, and
+the literals `true`, `false`, and `null` are never names.
 
 ### 4.3b `transform`
 

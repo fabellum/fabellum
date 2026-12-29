@@ -33,15 +33,18 @@ pub enum Statement {
         at: Option<String>,
         with: Option<String>,
     },
-    /// `show character [expression] [at transform] [with transition] [zorder n]`.
+    /// `show character [expression] [as tag] [at transform] [with transition] [zorder n]`.
     Show {
         character: String,
+        /// Instance name from `as`; `None` keys the instance by `character`.
+        tag: Option<String>,
         expression: Option<String>,
         transform: Option<String>,
         with: Option<String>,
         zorder: Option<i32>,
     },
-    /// `hide character [with transition]`.
+    /// `hide tag [with transition]`; the name is the instance key — a tag,
+    /// or the character name for untagged shows.
     Hide {
         character: String,
         with: Option<String>,

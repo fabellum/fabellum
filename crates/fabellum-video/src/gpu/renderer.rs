@@ -8,7 +8,7 @@ use crate::assets::{character_candidates, scene_candidates};
 use crate::audio::OneShot;
 use crate::backdrop::scene_color;
 use fabellum_runtime::journal::JournalEntry;
-use fabellum_runtime::render::{GalleryItem, Renderer, Style, Transform};
+use fabellum_runtime::render::{GalleryItem, Renderer, ShowCue, Style};
 use std::future::Future;
 
 impl Renderer for Gpu {
@@ -79,16 +79,18 @@ impl Renderer for Gpu {
 
     /// Sprite transitions (character change/exit animations) are not animated
     /// yet: the transition is accepted and the sprite switches instantly.
-    async fn show(
-        &mut self,
-        character: &str,
-        expression: Option<&str>,
-        transform: Option<&Transform>,
-        _transition: Option<&str>,
-        zorder: Option<i32>,
-    ) {
+    async fn show(&mut self, cue: ShowCue<'_>) {
+        let ShowCue {
+            character,
+            tag,
+            expression,
+            transform,
+            zorder,
+            ..
+        } = cue;
         self.place_sprite(
             character,
+            tag,
             &character_candidates(character, expression),
             expression,
             transform,
@@ -102,17 +104,18 @@ impl Renderer for Gpu {
             .await;
     }
 
-    async fn show_defined(
-        &mut self,
-        character: &str,
-        path: &str,
-        expression: Option<&str>,
-        transform: Option<&Transform>,
-        _transition: Option<&str>,
-        zorder: Option<i32>,
-    ) {
+    async fn show_defined(&mut self, cue: ShowCue<'_>, path: &str) {
+        let ShowCue {
+            character,
+            tag,
+            expression,
+            transform,
+            zorder,
+            ..
+        } = cue;
         self.place_sprite(
             character,
+            tag,
             &[path.to_string()],
             expression,
             transform,
@@ -122,7 +125,9 @@ impl Renderer for Gpu {
     }
 
     async fn hide(&mut self, character: &str, _transition: Option<&str>) {
-        self.sprites.retain(|sprite| sprite.name != character);
+        // `character` is the instance key: a tag, or the character name for
+        // untagged shows (spec §4.3).
+        self.sprites.retain(|sprite| sprite.tag != character);
         self.paint_order = super::paint_order(&self.sprites);
         self.pump(4).await;
     }

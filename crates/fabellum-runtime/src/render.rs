@@ -82,6 +82,26 @@ pub struct GalleryItem {
     pub unlocked: bool,
 }
 
+/// A sprite cue for [`Renderer::show`]: what to put on stage and how.
+///
+/// The tag is the instance key from `as`; without one the character name
+/// keys the instance (spec §4.3).
+pub struct ShowCue<'a> {
+    /// The character being shown.
+    pub character: &'a str,
+    /// The instance tag from `as`; `None` keys the instance by the
+    /// character name.
+    pub tag: Option<&'a str>,
+    /// The sprite expression, when the cue names one.
+    pub expression: Option<&'a str>,
+    /// The placement from `at`, when the cue carries one.
+    pub transform: Option<&'a Transform>,
+    /// The transition from `with`, when the cue carries one.
+    pub transition: Option<&'a str>,
+    /// The z-order (layering depth); higher values appear on top.
+    pub zorder: Option<i32>,
+}
+
 /// Receives everything the story shows; implemented by the terminal renderer,
 /// the graphics renderer (`fabellum-video`), and test or embedding recorders.
 ///
@@ -127,16 +147,11 @@ pub trait Renderer {
         variant: Option<&str>,
         transition: Option<&str>,
     ) -> impl Future<Output = ()>;
-    /// Puts `character` on stage with an optional expression, transform, transition,
-    /// and z-order (layering depth). Higher z-order values appear on top.
-    fn show(
-        &mut self,
-        character: &str,
-        expression: Option<&str>,
-        transform: Option<&Transform>,
-        transition: Option<&str>,
-        zorder: Option<i32>,
-    ) -> impl Future<Output = ()>;
+    /// Puts `character` on stage with an optional instance tag from `as`,
+    /// expression, transform, transition, and z-order (layering depth). Higher
+    /// z-order values appear on top. The tag keys the sprite instance; without
+    /// one the character name keys it (spec §4.3).
+    fn show(&mut self, cue: ShowCue<'_>) -> impl Future<Output = ()>;
     /// Shows the scene registered under `name` by `image NAME = "path"`;
     /// `path` overrides the conventional asset lookup. The default ignores
     /// the path and renders the scene conventionally.
@@ -151,16 +166,8 @@ pub trait Renderer {
     /// Shows the sprite registered under `name` by `image NAME = "path"` for
     /// `character`; `path` overrides the conventional asset lookup. The
     /// default ignores the path and shows the character conventionally.
-    fn show_defined(
-        &mut self,
-        character: &str,
-        _path: &str,
-        expression: Option<&str>,
-        transform: Option<&Transform>,
-        transition: Option<&str>,
-        zorder: Option<i32>,
-    ) -> impl Future<Output = ()> {
-        self.show(character, expression, transform, transition, zorder)
+    fn show_defined(&mut self, cue: ShowCue<'_>, _path: &str) -> impl Future<Output = ()> {
+        self.show(cue)
     }
     /// Takes `character` off stage, optionally through `transition`.
     fn hide(&mut self, character: &str, transition: Option<&str>) -> impl Future<Output = ()>;

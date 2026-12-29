@@ -740,6 +740,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     zorder: None,
+                    tag: None,
                     character: "menu".to_owned(),
                     expression: None,
                     transform: Some("left".to_owned()),
@@ -758,6 +759,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     zorder: None,
+                    tag: None,
                     character: "mei".to_owned(),
                     expression: Some("menu".to_owned()),
                     transform: None,
@@ -950,6 +952,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     zorder: None,
+                    tag: None,
                     character: "kenji".to_owned(),
                     expression: Some("happy".to_owned()),
                     transform: None,
@@ -968,6 +971,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     zorder: None,
+                    tag: None,
                     character: "kenji".to_owned(),
                     expression: None,
                     transform: Some("center".to_owned()),
@@ -1003,6 +1007,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     zorder: None,
+                    tag: None,
                     character: "ev".to_owned(),
                     expression: None,
                     transform: Some("n(20, dir=\"up\")".to_owned()),
@@ -1145,6 +1150,7 @@ mod tests {
                 body: vec![
                     Statement::Show {
                         zorder: None,
+                        tag: None,
                         character: "mei".to_owned(),
                         expression: Some("happy".to_owned()),
                         transform: None,
@@ -1168,6 +1174,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     zorder: None,
+                    tag: None,
                     character: "mei".to_owned(),
                     expression: None,
                     transform: None,
@@ -1186,6 +1193,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     zorder: None,
+                    tag: None,
                     character: "mei".to_owned(),
                     expression: Some("happy".to_owned()),
                     transform: Some("center".to_owned()),
@@ -1204,6 +1212,7 @@ mod tests {
                 name: "start".to_owned(),
                 body: vec![Statement::Show {
                     zorder: None,
+                    tag: None,
                     character: "mei".to_owned(),
                     expression: None,
                     transform: Some("center".to_owned()),

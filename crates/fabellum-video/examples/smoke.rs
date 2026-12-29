@@ -17,7 +17,8 @@ async fn main() {
     game.scene("street").play().await;
     game.narrator("The city hums after midnight.").await;
     game.say("Mei", "We shouldn't be here.").await;
-    game.show("mei", Some("worried"), None, None, None).await;
+    game.show("mei", None, Some("worried"), None, None, None)
+        .await;
     let choice = game.menu(None, &["Leave.", "Stay."]).await;
     if choice == 0 {
         game.say("Mei", "Let's go. Now.").await;

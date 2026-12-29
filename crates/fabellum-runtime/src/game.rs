@@ -157,12 +157,15 @@ impl<R: Renderer> Game<R> {
         self.renderer.set_window_visible(false);
     }
 
-    /// Puts `character` on stage with an optional expression, transform name,
-    /// and transition; a matching image definition overrides the conventional
-    /// asset lookup. An unknown transform name is ignored.
+    /// Puts `character` on stage with an optional instance tag from `as`,
+    /// expression, transform name, and transition; a matching image
+    /// definition overrides the conventional asset lookup. An unknown
+    /// transform name is ignored. The tag keys the instance and its depth;
+    /// without a tag the character name keys them (spec §4.3).
     pub async fn show(
         &mut self,
         character: &str,
+        tag: Option<&str>,
         expression: Option<&str>,
         transform: Option<&str>,
         transition: Option<&str>,
@@ -173,6 +176,7 @@ impl<R: Renderer> Game<R> {
             .cloned();
         self.present(
             character,
+            tag,
             expression,
             transform.as_ref(),
             transition,
@@ -321,7 +325,7 @@ mod tests {
     use super::Game;
     use crate::exec::block_on;
     use crate::journal::JournalEntry;
-    use crate::render::{GalleryItem, Renderer, Style, Transform};
+    use crate::render::{GalleryItem, Renderer, ShowCue, Style, Transform};
     use std::cell::{Cell, RefCell};
     use std::future::Future;
     use std::rc::Rc;
@@ -400,14 +404,14 @@ mod tests {
                 transition: transition.map(str::to_string),
             });
         }
-        async fn show(
-            &mut self,
-            character: &str,
-            expression: Option<&str>,
-            transform: Option<&Transform>,
-            transition: Option<&str>,
-            _zorder: Option<i32>,
-        ) {
+        async fn show(&mut self, cue: ShowCue<'_>) {
+            let ShowCue {
+                character,
+                expression,
+                transform,
+                transition,
+                ..
+            } = cue;
             self.events.borrow_mut().push(Event::Show(
                 character.to_string(),
                 expression.map(str::to_string),
@@ -422,15 +426,14 @@ mod tests {
                 transition.map(str::to_string),
             ));
         }
-        async fn show_defined(
-            &mut self,
-            character: &str,
-            path: &str,
-            expression: Option<&str>,
-            transform: Option<&Transform>,
-            transition: Option<&str>,
-            _zorder: Option<i32>,
-        ) {
+        async fn show_defined(&mut self, cue: ShowCue<'_>, path: &str) {
+            let ShowCue {
+                character,
+                expression,
+                transform,
+                transition,
+                ..
+            } = cue;
             self.events.borrow_mut().push(Event::ShowDefined(
                 character.to_string(),
                 path.to_string(),
@@ -708,7 +711,7 @@ mod tests {
     fn show_and_hide_carry_their_transition() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.show("mei", None, None, Some("charachange"), None)
+            game.show("mei", None, None, None, Some("charachange"), None)
                 .await;
             game.hide("mei", Some("charaexit")).await;
         });
@@ -730,8 +733,9 @@ mod tests {
     fn show_and_hide_render_events() {
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.show("mei", Some("neutral"), None, None, None).await;
-            game.show("mei", None, None, None, None).await;
+            game.show("mei", None, Some("neutral"), None, None, None)
+                .await;
+            game.show("mei", None, None, None, None, None).await;
             game.hide("mei", None).await;
         });
         assert_eq!(
@@ -750,8 +754,9 @@ mod tests {
         game.define_image("eileen happy", "art/happy.png");
         game.define_image("street", "art/street.png");
         block_on(async {
-            game.show("eileen", Some("happy"), None, None, None).await;
-            game.show("eileen", None, None, None, None).await;
+            game.show("eileen", None, Some("happy"), None, None, None)
+                .await;
+            game.show("eileen", None, None, None, None, None).await;
             game.scene("street").play().await;
             game.scene("hall").play().await;
         });
@@ -979,11 +984,31 @@ mod tests {
     fn costume_changes_keep_depth_until_hidden() {
         let (mut game, _) = record(&[]);
         block_on(async {
-            game.show("mei", None, None, None, Some(-2)).await;
-            game.show("mei", Some("happy"), None, None, None).await;
+            game.show("mei", None, None, None, None, Some(-2)).await;
+            game.show("mei", None, Some("happy"), None, None, None)
+                .await;
             assert_eq!(game.zorders.get("mei"), Some(&-2));
             game.hide("mei", None).await;
             assert!(!game.zorders.contains_key("mei"));
+        });
+    }
+
+    #[test]
+    fn tagged_instances_keep_their_own_depth() {
+        let (mut game, _) = record(&[]);
+        block_on(async {
+            game.show("ruby", Some("a"), None, None, None, Some(-2))
+                .await;
+            game.show("ruby", Some("b"), None, None, None, Some(3))
+                .await;
+            assert_eq!(game.zorders.get("a"), Some(&-2));
+            assert_eq!(game.zorders.get("b"), Some(&3));
+            // A re-show without `zorder` keeps the instance's depth.
+            game.show("ruby", Some("a"), None, None, None, None).await;
+            assert_eq!(game.zorders.get("a"), Some(&-2));
+            game.hide("a", None).await;
+            assert!(!game.zorders.contains_key("a"));
+            assert_eq!(game.zorders.get("b"), Some(&3));
         });
     }
 
@@ -1001,11 +1026,13 @@ mod tests {
             ..Transform::default()
         });
         block_on(async {
-            game.show("mei", None, Some("center"), None, None).await;
-            game.show("mei", Some("happy"), Some("big"), None, None)
+            game.show("mei", None, None, Some("center"), None, None)
                 .await;
-            game.show("mei", None, Some("nowhere"), None, None).await;
-            game.show("mei", None, None, None, None).await;
+            game.show("mei", None, Some("happy"), Some("big"), None, None)
+                .await;
+            game.show("mei", None, None, Some("nowhere"), None, None)
+                .await;
+            game.show("mei", None, None, None, None, None).await;
         });
         assert_eq!(
             *events.borrow(),
@@ -1288,7 +1315,7 @@ mod tests {
         // it feeds) must not keep a character the new scene removed.
         let (mut game, events) = record(&[]);
         block_on(async {
-            game.show("mei", None, None, None, None).await;
+            game.show("mei", None, None, None, None, None).await;
             game.scene("office").play().await;
         });
         assert!(

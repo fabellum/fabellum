@@ -24,5 +24,5 @@ pub mod prelude {
     pub use crate::achievements::{is_unlocked, unlock};
     pub use crate::game::Game;
     pub use crate::machine::Track;
-    pub use crate::render::{Renderer, Style, Transform};
+    pub use crate::render::{Renderer, ShowCue, Style, Transform};
 }

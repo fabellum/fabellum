@@ -9,7 +9,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 
 use fabellum_runtime::{
     block_on,
-    prelude::{Game, Renderer, Transform},
+    prelude::{Game, Renderer, ShowCue},
 };
 
 /// A renderer that does nothing: benchmarks measure dispatch, not I/O.
@@ -24,15 +24,7 @@ impl Renderer for Noop {
 
     async fn scene(&mut self, _image: &str, _variant: Option<&str>, _transition: Option<&str>) {}
 
-    async fn show(
-        &mut self,
-        _character: &str,
-        _expression: Option<&str>,
-        _transform: Option<&Transform>,
-        _transition: Option<&str>,
-        _zorder: Option<i32>,
-    ) {
-    }
+    async fn show(&mut self, _cue: ShowCue<'_>) {}
 
     async fn hide(&mut self, _character: &str, _transition: Option<&str>) {}
 
@@ -55,7 +47,8 @@ async fn alpha<R: Renderer>(game: &mut Game<R>, bench: &mut Bench) {
     )
     .await;
     game.narrator("The city hums after midnight.").await;
-    game.show("mei", Some("neutral"), None, None, None).await;
+    game.show("mei", None, Some("neutral"), None, None, None)
+        .await;
     game.say("mei", "There you are.").await;
     bench.visits += 1;
 }

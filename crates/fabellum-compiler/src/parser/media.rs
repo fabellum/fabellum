@@ -191,33 +191,50 @@ impl Parser<'_> {
     pub(super) fn parse_show(&mut self) -> Result<Statement, ParseError> {
         self.bump();
         let character = self.expect_name()?;
-        let expression = if self.peek().is_some_and(Token::is_name) {
-            Some(self.expect_name()?)
-        } else {
-            None
-        };
+        // Clauses (`as`, `at`, `with`, `zorder`) may appear in any order and
+        // the expression may follow any of them, as in Ren'Py:
+        // `show ruby as a happy at left` and `show ruby happy as a at left`
+        // both parse. A second `as` is rejected.
+        let mut expression = None;
+        let mut tag = None;
         let mut transform = None;
         let mut with = None;
         let mut zorder = None;
-        while matches!(self.peek(), Some(Token::At | Token::With | Token::Zorder)) {
-            match self.bump() {
-                Some(Token::At) => {
-                    let name = self.parse_opaque_name()?;
-                    transform = Some(name);
+        loop {
+            match self.peek() {
+                Some(Token::At | Token::With | Token::Zorder | Token::As) => match self.bump() {
+                    Some(Token::At) => {
+                        let name = self.parse_opaque_name()?;
+                        transform = Some(name);
+                    }
+                    Some(Token::With) => {
+                        let name = self.parse_opaque_name()?;
+                        with = Some(name);
+                    }
+                    Some(Token::Zorder) => {
+                        zorder = Some(self.expect_int()?);
+                    }
+                    Some(Token::As) => {
+                        if tag.is_some() {
+                            return Err(Self::error("`show` takes at most one `as` tag"));
+                        }
+                        if !self.peek().is_some_and(Token::is_name) {
+                            return Err(Self::error("`show` needs a tag name after `as`"));
+                        }
+                        tag = Some(self.expect_name()?);
+                    }
+                    _ => unreachable!(),
+                },
+                Some(token) if token.is_name() && expression.is_none() => {
+                    expression = Some(self.expect_name()?);
                 }
-                Some(Token::With) => {
-                    let name = self.parse_opaque_name()?;
-                    with = Some(name);
-                }
-                Some(Token::Zorder) => {
-                    zorder = Some(self.expect_int()?);
-                }
-                _ => unreachable!(),
+                _ => break,
             }
         }
         self.end_statement()?;
         Ok(Statement::Show {
             character,
+            tag,
             expression,
             transform,
             with,

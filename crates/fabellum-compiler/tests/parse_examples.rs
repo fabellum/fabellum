@@ -60,12 +60,14 @@ label test:
     match &body[0] {
         Statement::Show {
             character,
+            tag,
             expression,
             transform,
             with,
             zorder,
         } => {
             assert_eq!(character, "mei");
+            assert_eq!(tag.as_deref(), None);
             assert_eq!(expression.as_deref(), Some("happy"));
             assert_eq!(transform.as_deref(), None);
             assert_eq!(with.as_deref(), None);
@@ -73,6 +75,83 @@ label test:
         }
         other => panic!("expected Show, got {other:?}"),
     }
+}
+
+#[test]
+fn show_with_tag_parses() {
+    let source = "
+label test:
+    show ruby happy as first at left
+";
+    let tokens = tokenize(source).expect("lex error");
+    let program = parse(&tokens).expect("parse error");
+    let body = label_body(&program, "test");
+    assert_eq!(body.len(), 1);
+    match &body[0] {
+        Statement::Show {
+            character,
+            tag,
+            expression,
+            transform,
+            with,
+            zorder,
+        } => {
+            assert_eq!(character, "ruby");
+            assert_eq!(tag.as_deref(), Some("first"));
+            assert_eq!(expression.as_deref(), Some("happy"));
+            assert_eq!(transform.as_deref(), Some("left"));
+            assert_eq!(*with, None);
+            assert_eq!(*zorder, None);
+        }
+        other => panic!("expected Show, got {other:?}"),
+    }
+}
+
+#[test]
+fn tag_may_precede_the_expression() {
+    let source = "
+label test:
+    show ruby as first happy
+";
+    let tokens = tokenize(source).expect("lex error");
+    let program = parse(&tokens).expect("parse error");
+    let body = label_body(&program, "test");
+    assert_eq!(body.len(), 1);
+    match &body[0] {
+        Statement::Show {
+            character,
+            tag,
+            expression,
+            ..
+        } => {
+            assert_eq!(character, "ruby");
+            assert_eq!(tag.as_deref(), Some("first"));
+            assert_eq!(expression.as_deref(), Some("happy"));
+        }
+        other => panic!("expected Show, got {other:?}"),
+    }
+}
+
+#[test]
+fn show_takes_at_most_one_tag() {
+    let source = "
+label test:
+    show ruby as one as two
+";
+    let tokens = tokenize(source).expect("lex error");
+    let error = parse(&tokens).expect_err("a second `as` must be rejected");
+    assert!(error.message.contains("at most one"), "{error}");
+}
+
+#[test]
+fn show_rejects_a_missing_tag() {
+    let source = "
+label test:
+    show ruby as
+";
+    let tokens = tokenize(source).expect("lex error");
+    let error = parse(&tokens).expect_err("`as` needs a tag name");
+    assert!(error.message.contains("tag"), "{error}");
 }
 
 #[test]
@@ -91,6 +170,7 @@ fn hello_start_label_is_complete() {
             },
             Statement::Show {
                 character: "mei".into(),
+                tag: None,
                 expression: Some("neutral".into()),
                 transform: None,
                 with: None,

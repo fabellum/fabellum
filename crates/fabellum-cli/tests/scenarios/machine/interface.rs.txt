@@ -42,14 +42,7 @@ impl Renderer for Ui {
         panic!()
     }
     async fn scene(&mut self, _: &str, _: Option<&str>, _: Option<&str>) {}
-    async fn show(
-        &mut self,
-        _: &str,
-        _: Option<&str>,
-        _: Option<&Transform>,
-        _: Option<&str>,
-        _: Option<i32>,
-    ) {
+    async fn show(&mut self, _: ShowCue<'_>) {
     }
     async fn hide(&mut self, _: &str, _: Option<&str>) {}
     async fn say(&mut self, _: &str, _: &str) {

@@ -37,6 +37,8 @@ pub enum Token {
     With,
     At,
     Zorder,
+    /// Introduces a sprite tag: `show ... as <tag>` (spec §4.3).
+    As,
     Music,
     Ambient,
     Sound,
@@ -105,9 +107,10 @@ impl Token {
     /// The source word of a statement keyword (`Menu` → `"menu"`), for the
     /// positions where a keyword may legally serve as a name: Ren'Py lets
     /// image and character names collide with keywords (spec §4.3a).
-    /// Transition keywords (`at`, `with`), expression operators
-    /// (`and`, `or`, `not`), and literals (`true`, `false`, `null`) are
-    /// excluded — they carry syntax, not names.
+    /// Transition keywords (`at`, `with`), the tag keyword (`as`),
+    /// expression operators (`and`, `or`, `not`), and literals
+    /// (`true`, `false`, `null`) are excluded — they carry syntax, not
+    /// names.
     #[must_use]
     pub fn as_name_word(&self) -> Option<&'static str> {
         match self {
@@ -185,6 +188,7 @@ pub(super) fn keyword(word: &str) -> Option<Token> {
         "with" => Some(Token::With),
         "at" => Some(Token::At),
         "zorder" => Some(Token::Zorder),
+        "as" => Some(Token::As),
         "music" => Some(Token::Music),
         "ambient" => Some(Token::Ambient),
         "sound" => Some(Token::Sound),

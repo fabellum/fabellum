@@ -39,8 +39,8 @@ fn cue<S: Durable>(site: Site) -> Option<Action> {
 }
 
 fn actor<S: Durable>(site: Site) -> Option<&'static str> {
-    if let Some(Action::Show(name, ..)) = cue::<S>(site) {
-        Some(name)
+    if let Some(Action::Show(name, tag, ..)) = cue::<S>(site) {
+        Some(tag.unwrap_or(name))
     } else {
         None
     }
@@ -82,12 +82,13 @@ impl View {
                 self.sprites.clear();
                 self.dialogue = None;
             }
-            Action::Show(name, _, _, _, z) => {
+            Action::Show(name, tag, _, _, _, z) => {
+                let key = tag.unwrap_or(name);
                 let depth = z.map(|_| site);
                 if let Some(sprite) = self
                     .sprites
                     .iter_mut()
-                    .find(|(s, _)| actor::<S>(*s) == Some(*name))
+                    .find(|(s, _)| actor::<S>(*s) == Some(key))
                 {
                     *sprite = (site, depth.or(sprite.1));
                 } else {
@@ -131,14 +132,15 @@ impl View {
                 matches!(cue::<S>(s), Some(Action::Say(..))) && l.is_none_or(lang)
             })
             && self.sprites.iter().all(|&(s, depth)| {
-                let Some(Action::Show(name, _, _, _, z)) = cue::<S>(s) else {
+                let Some(Action::Show(name, tag, _, _, _, z)) = cue::<S>(s) else {
                     return false;
                 };
-                names.insert(name)
+                let key = tag.unwrap_or(name);
+                names.insert(key)
                     && (z.is_none() || depth == Some(s))
-                    && depth.is_none_or(
-                        |d| matches!(cue::<S>(d),Some(Action::Show(n,_,_,_,Some(_))) if n==name),
-                    )
+                    && depth.is_none_or(|d| {
+                        matches!(cue::<S>(d), Some(Action::Show(n, t, _, _, _, Some(_))) if t.unwrap_or(n) == key)
+                    })
             })
     }
 
@@ -171,12 +173,12 @@ impl View {
             scene.play().await;
         }
         for &(site, depth) in &self.sprites {
-            if let Some(Action::Show(name, expr, at, _, _)) = cue::<S>(site) {
+            if let Some(Action::Show(name, tag, expr, at, _, _)) = cue::<S>(site) {
                 let z = match depth.and_then(cue::<S>) {
-                    Some(Action::Show(_, _, _, _, z)) => z,
+                    Some(Action::Show(_, _, _, _, _, z)) => z,
                     _ => None,
                 };
-                game.show(name, expr, at, None, z).await;
+                game.show(name, tag, expr, at, None, z).await;
             }
         }
         if let Some(Action::Style(style)) = self.style.and_then(cue::<S>) {

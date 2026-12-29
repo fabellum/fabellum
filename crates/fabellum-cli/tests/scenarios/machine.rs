@@ -44,7 +44,7 @@ fn restore() {
     let mut game = Session::new(Story::default());
     let mut send = |event| game.step(game.ticket(),event).unwrap();
     assert_eq!(send(Event::Start),Action::Scene("street",None,None));
-    assert_eq!(send(Event::Completed),Action::Show("alice",Some("happy"),None,None,None));
+    assert_eq!(send(Event::Completed),Action::Show("alice",None,Some("happy"),None,None,None));
     assert_eq!(send(Event::Completed),Action::Say(Some("alice"),"Hello"));
     let menu = send(Event::Advance);
     assert_eq!(menu, Action::Menu(None,vec!["Greet","Leave"]));

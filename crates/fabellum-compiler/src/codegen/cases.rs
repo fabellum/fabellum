@@ -277,6 +277,29 @@ fn emits_bare_scene_and_show_without_expression() {
 }
 
 #[test]
+fn emits_tagged_show_cue() {
+    let code = compile(
+        "transform left:\n    xalign 0.0\nlabel start:\n    show ruby happy as first at left\n",
+    )
+    .unwrap();
+    assert!(
+        code.contains(
+            "Show(\"ruby\", Some(\"first\"), Some(\"happy\"), Some(\"left\"), None, None)"
+        ),
+        "{code}"
+    );
+}
+
+#[test]
+fn emits_untagged_show_cue_without_a_tag() {
+    let code = compile("label start:\n    show mei happy\n").unwrap();
+    assert!(
+        code.contains("Show(\"mei\", None, Some(\"happy\"), None, None, None)"),
+        "{code}"
+    );
+}
+
+#[test]
 fn emits_multi_word_scene_names_as_one_key() {
     compile("label start:\n    scene kitchen night\n").unwrap();
 }

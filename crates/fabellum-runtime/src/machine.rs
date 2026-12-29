@@ -48,8 +48,12 @@ impl Track {
 pub enum Action {
     Scene(&'static str, Option<&'static str>, Option<&'static str>),
     Pause(Option<std::time::Duration>),
+    /// A sprite cue: character, instance tag from `as` (`None` keys the
+    /// instance by the character name), expression, transform, transition,
+    /// and zorder (spec §4.3).
     Show(
         &'static str,
+        Option<&'static str>,
         Option<&'static str>,
         Option<&'static str>,
         Option<&'static str>,

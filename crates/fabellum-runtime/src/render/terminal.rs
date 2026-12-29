@@ -3,7 +3,7 @@
 
 //! Text renderer and terminal input.
 
-use super::{GalleryItem, Renderer, Transform};
+use super::{GalleryItem, Renderer, ShowCue, Transform};
 use std::future::Future;
 
 /// Renders to the terminal: text to stdout, choices from stdin.
@@ -79,15 +79,20 @@ impl Renderer for TerminalRenderer {
         line.push(']');
         println!("{line}");
     }
-    async fn show(
-        &mut self,
-        character: &str,
-        expression: Option<&str>,
-        transform: Option<&Transform>,
-        transition: Option<&str>,
-        _zorder: Option<i32>,
-    ) {
+    async fn show(&mut self, cue: ShowCue<'_>) {
+        let ShowCue {
+            character,
+            tag,
+            expression,
+            transform,
+            transition,
+            ..
+        } = cue;
         let mut line = format!("[show {character}");
+        if let Some(tag) = tag {
+            line.push_str(" as ");
+            line.push_str(tag);
+        }
         show_details(&mut line, expression, transform, transition);
         line.push(']');
         println!("{line}");
@@ -101,16 +106,22 @@ impl Renderer for TerminalRenderer {
         line.push(']');
         println!("{line}");
     }
-    async fn show_defined(
-        &mut self,
-        character: &str,
-        path: &str,
-        expression: Option<&str>,
-        transform: Option<&Transform>,
-        transition: Option<&str>,
-        _zorder: Option<i32>,
-    ) {
-        let mut line = format!("[show {character} = {path}");
+    async fn show_defined(&mut self, cue: ShowCue<'_>, path: &str) {
+        let ShowCue {
+            character,
+            tag,
+            expression,
+            transform,
+            transition,
+            ..
+        } = cue;
+        let mut line = format!("[show {character}");
+        if let Some(tag) = tag {
+            line.push_str(" as ");
+            line.push_str(tag);
+        }
+        line.push_str(" = ");
+        line.push_str(path);
         show_details(&mut line, expression, transform, transition);
         line.push(']');
         println!("{line}");

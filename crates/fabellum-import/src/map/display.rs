@@ -7,6 +7,7 @@
 use crate::scan::Line;
 use crate::text::{delim_balance, is_definition_name, normalize_display_name, take_transition};
 
+use super::tags::TagClause;
 use super::transform::is_builtin_placement;
 use super::{Mapper, POSITION_WORDS};
 
@@ -193,25 +194,23 @@ impl Mapper {
             return;
         };
         let mut rest: Vec<&str> = words.collect();
-        // The `with` clause is kept: Fabellum Script carries transitions on
-        // `show` and `hide` as well (spec §4.3). A parameterized transition
-        // (`Dissolve(0.1, 0.2)`) is captured whole as one opaque string
-        // (spec §6); whatever follows the clause stays a dropped extra.
-        let mut with = None;
-        if let Some(index) = rest.iter().position(|word| *word == "with") {
-            let after = rest[index + 1..].join(" ");
-            if let Some(captured) = take_transition(&after) {
-                with = Some(captured.to_string());
-                rest.splice(index..index + 1 + captured.split_whitespace().count(), []);
-            } else {
-                self.warn(line, "`with` dropped; unsupported transition expression");
-                rest.splice(index..=index, []);
-            }
-        }
+        // The `as` clause names the sprite instance (spec §4.3); a malformed
+        // clause skips the statement rather than mis-keying the sprite.
+        let tag = match self.take_tag(line, &mut rest) {
+            TagClause::Invalid => return,
+            tag => tag,
+        };
+        let with = self.take_with(line, &mut rest);
         let explicit = self.take_zorder(line, &mut rest);
         let relative = self.take_relative(line, &mut rest);
         let layer = self.take_layer(line, &mut rest);
-        let depth = self.depth_suffix(line, &character, explicit, relative, layer);
+        // Depth is keyed by the instance: the tag when present, else the
+        // character name (spec §4.3).
+        let key = match &tag {
+            TagClause::Tag(name) => name.as_str(),
+            TagClause::Absent | TagClause::Invalid => character.as_str(),
+        };
+        let depth = self.depth_suffix(line, key, explicit, relative, layer);
         // `at` introduces the placement; everything before it is the sprite
         // expression and extra details, everything after it is the placement.
         let at = rest.iter().position(|word| *word == "at");
@@ -245,12 +244,16 @@ impl Mapper {
             self.warn(line, "extra `show` details dropped");
         }
         let expr = expression.map_or_default(|e| format!(" {e}"));
+        let tag_clause = match &tag {
+            TagClause::Tag(name) => format!(" as {name}"),
+            TagClause::Absent | TagClause::Invalid => String::new(),
+        };
         let placed = transform.map_or_default(|t| format!(" at {t}"));
         let has_with = with.is_some();
         let with_clause = with.map_or_default(|t| format!(" with {}", standard_transition(&t)));
         self.emit_display(
             line,
-            &format!("show {character}{expr}{placed}{with_clause}{depth}"),
+            &format!("show {character}{expr}{tag_clause}{placed}{with_clause}{depth}"),
             has_with,
         );
     }
@@ -273,6 +276,24 @@ impl Mapper {
             self.warn(line, "`zorder` dropped; expected a signed 32-bit integer");
         }
         value
+    }
+
+    /// The `with` clause is kept: Fabellum Script carries transitions on
+    /// `show` and `hide` as well (spec §4.3). A parameterized transition
+    /// (`Dissolve(0.1, 0.2)`) is captured whole as one opaque string
+    /// (spec §6); whatever follows the clause stays a dropped extra.
+    fn take_with(&mut self, line: &Line, words: &mut Vec<&str>) -> Option<String> {
+        let index = words.iter().position(|word| *word == "with")?;
+        let after = words[index + 1..].join(" ");
+        let mut with = None;
+        if let Some(captured) = take_transition(&after) {
+            with = Some(captured.to_string());
+            words.splice(index..index + 1 + captured.split_whitespace().count(), []);
+        } else {
+            self.warn(line, "`with` dropped; unsupported transition expression");
+            words.splice(index..=index, []);
+        }
+        with
     }
 
     /// Resolves the `at` clause starting at `index` in `rest` into a
@@ -333,21 +354,7 @@ impl Mapper {
         };
         self.depth.hide(&character);
         let mut extras: Vec<&str> = words.collect();
-        // The `with` clause is kept: Fabellum Script carries transitions on
-        // `show` and `hide` as well (spec §4.3). A parameterized transition
-        // is captured whole as one opaque string (spec §6); whatever follows
-        // the clause stays a dropped extra.
-        let mut with = None;
-        if let Some(index) = extras.iter().position(|word| *word == "with") {
-            let after = extras[index + 1..].join(" ");
-            if let Some(captured) = take_transition(&after) {
-                with = Some(captured.to_string());
-                extras.splice(index..index + 1 + captured.split_whitespace().count(), []);
-            } else {
-                self.warn(line, "`with` dropped; unsupported transition expression");
-                extras.splice(index..=index, []);
-            }
-        }
+        let with = self.take_with(line, &mut extras);
         // `hide` carries no depth, but the clause still names the layer the
         // sprite left; consuming it keeps it out of the dropped extras.
         self.take_layer(line, &mut extras);
