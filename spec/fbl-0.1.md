@@ -767,6 +767,11 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `translate <lang> strings:` | `table <lang>:`      | `old`/`new` pairs become table entries; tables hoisted to the top (§4.14) |
 | `language <name>`     | `language "<name>"`        | activates a table; dynamic expressions skipped with a warning (§4.14) |
 
+During project import, scripts under `tl/` contribute only top-level translation
+blocks with `old`/`new` pairs. Other statements produce warnings and cannot
+introduce labels, variables or executable code. Tables merge in file path order.
+A repeated key keeps its first position and takes the last translation.
+
 Known gaps (not in v0.1, by design):
 
 - Ren'Py's arbitrary **`python` blocks** have no `.fbl` equivalent — `.fbl` is minimal and typed,

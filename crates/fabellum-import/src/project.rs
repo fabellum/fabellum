@@ -17,10 +17,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::map::{
-    Mapped, arg_value, call_sites, candidates, declare_phantoms, declare_stub_labels,
+    Mapped, Screens, arg_value, call_sites, candidates, declare_phantoms, declare_stub_labels,
     emitted_transform_names, kind_of, label_names, map_with, retained,
 };
-use crate::map::{Screens, merge_pairs};
 use crate::scan;
 use crate::{Diagnostic, Import};
 use std::rc::Rc;
@@ -32,6 +31,8 @@ pub struct ProjectFile {
     pub name: String,
     /// The Ren'Py script text.
     pub source: String,
+    /// Only import translation pairs, excluding all story declarations.
+    pub translations_only: bool,
 }
 
 /// Converts a whole Ren'Py project to one Fabellum Script.
@@ -41,7 +42,16 @@ pub struct ProjectFile {
 /// Returns every diagnostic of every script, each tagged with its file;
 /// the caller decides whether to abort (the CLI does).
 pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> {
-    let scans: Vec<Vec<scan::Line>> = files.iter().map(|f| scan::scan(&f.source)).collect();
+    let scans: Vec<Vec<scan::Line>> = files
+        .iter()
+        .map(|f| {
+            if f.translations_only {
+                Vec::new()
+            } else {
+                scan::scan(&f.source)
+            }
+        })
+        .collect();
     // The label names the whole project defines — a transfer to a name
     // outside the set gets a stub label (decompiled sources can reference
     // labels they never define).
@@ -73,7 +83,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // script, a condition in another: a name compared with a name of known
     // kind takes that kind, so a phantom gets the value that compiles.
     let mut kinds = HashMap::new();
-    for lines in &scans {
+    for lines in scans.iter().filter(|lines| !lines.is_empty()) {
         defined.extend(
             map_with(
                 lines,
@@ -96,15 +106,19 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     let mut merged = Mapped::default();
     let mut errors = Vec::new();
     for (file, lines) in files.iter().zip(&scans) {
-        let mapped = map_with(
-            lines,
-            &mut known,
-            &mut kinds,
-            &labels,
-            &params,
-            &screens,
-            &emitted_transforms,
-        );
+        let mapped = if file.translations_only {
+            crate::map::translations(&scan::scan(&file.source))
+        } else {
+            map_with(
+                lines,
+                &mut known,
+                &mut kinds,
+                &labels,
+                &params,
+                &screens,
+                &emitted_transforms,
+            )
+        };
         for mut warning in mapped.warnings {
             warning.file = Some(file.name.clone());
             merged.warnings.push(warning);
@@ -146,16 +160,14 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     })
 }
 
-/// Merges one script's tables into the project tables: the same language
-/// combines, a repeated key keeps the last value at the first position
-/// (Fabellum rejects duplicate keys).
+/// Combine languages in source order. Resolve keys when emitting the table.
 fn merge_tables(
     into: &mut Vec<(String, Vec<(String, String)>)>,
     tables: Vec<(String, Vec<(String, String)>)>,
 ) {
     for (lang, entries) in tables {
         match into.iter_mut().find(|(name, _)| *name == lang) {
-            Some((_, existing)) => merge_pairs(existing, entries),
+            Some((_, existing)) => existing.extend(entries),
             None => into.push((lang, entries)),
         }
     }
@@ -281,6 +293,7 @@ mod tests {
         ProjectFile {
             name: name.to_string(),
             source: source.to_string(),
+            translations_only: false,
         }
     }
 
@@ -412,6 +425,61 @@ mod tests {
             result.warnings[0].message.contains("Character"),
             "{:?}",
             result.warnings[0]
+        );
+    }
+
+    #[test]
+    fn catalog_keeps_the_last_value_at_the_first_position() {
+        let catalog = ProjectFile {
+            translations_only: true,
+            ..file(
+                "tl/ru/strings.rpy",
+                r#"translate ru strings:
+    old "A"
+    new "one"
+    old "B"
+    new "two"
+    old "A"
+    new "three"
+"#,
+            )
+        };
+        let result = import_project(&[catalog]).unwrap();
+        assert_eq!(
+            result.script,
+            "table ru:\n    \"A\" = \"three\"\n    \"B\" = \"two\"\n"
+        );
+    }
+
+    #[test]
+    fn malformed_catalog_never_introduces_declarations() {
+        let catalog = ProjectFile {
+            translations_only: true,
+            ..file(
+                "tl/ru/bad.rpy",
+                r#"translate ru bad header:
+    label rogue:
+        "hidden"
+translate ru python:
+    default x = 1
+translate ru strings:
+    old "A"
+    new "ok"
+    old "incomplete"
+"#,
+            )
+        };
+        let result = import_project(&[catalog]).unwrap();
+        assert_eq!(result.script, "table ru:\n    \"A\" = \"ok\"\n");
+        assert_eq!(
+            result.warnings.iter().map(|w| w.line).collect::<Vec<_>>(),
+            [1, 4, 6]
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .all(|w| w.file.as_deref() == Some("tl/ru/bad.rpy"))
         );
     }
 

@@ -44,7 +44,7 @@ pub(crate) use params::{arg_value, call_sites, candidates, kind_of, retained};
 pub(crate) use screen::Screens;
 use std::rc::Rc;
 pub(crate) use transform::emitted_transform_names;
-pub(crate) use translate::merge_pairs;
+pub(crate) use translate::translations;
 
 /// Words that introduce a position or transition, never a sprite expression.
 const POSITION_WORDS: [&str; 5] = ["at", "with", "behind", "zorder", "before"];

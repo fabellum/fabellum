@@ -11,7 +11,35 @@
 use crate::scan::Line;
 use crate::text::{find_string_span, is_definition_name, normalize_string, split_first_word};
 
-use super::Mapper;
+use super::{Mapped, Mapper};
+
+/// Catalogs never participate in label discovery or statement mapping.
+/// Feed only top-level translation blocks to the ordinary pair parser.
+pub(crate) fn translations(lines: &[Line]) -> Mapped {
+    let mut mapper = Mapper::default();
+    for line in lines {
+        if mapper.in_translate_body(line) {
+            mapper.translate_body(line);
+        } else if line.indent == 0 {
+            mapper.close_translate_block();
+            let (keyword, tail) = split_first_word(&line.text);
+            if keyword == "translate" {
+                mapper.translate(line, tail);
+            } else {
+                mapper.warn(
+                    line,
+                    "statement skipped in tl/; only translation blocks are imported",
+                );
+            }
+        }
+    }
+    mapper.close_translate_block();
+    Mapped {
+        tables: mapper.tables,
+        warnings: mapper.warnings,
+        ..Mapped::default()
+    }
+}
 
 /// A `translate` block whose `old`/`new` pairs are being collected.
 #[derive(Default)]
@@ -140,8 +168,7 @@ impl Mapper {
     }
 
     /// Ends the open `translate` block: collected pairs merge into the
-    /// language's table, keeping the last value of a repeated key at the
-    /// first position (Fabellum rejects duplicate table keys).
+    /// language's table. Resolve repeated keys once at output time.
     pub(super) fn close_translate_block(&mut self) {
         let Some(block) = self.translate_block.take() else {
             return;
@@ -156,7 +183,7 @@ impl Mapper {
             return;
         }
         match self.tables.iter_mut().find(|(name, _)| *name == block.lang) {
-            Some((_, entries)) => merge_pairs(entries, block.pairs),
+            Some((_, entries)) => entries.extend(block.pairs),
             None => self.tables.push((block.lang, block.pairs)),
         }
     }
@@ -189,16 +216,5 @@ impl Mapper {
         // Ren'Py escapes Fabellum cannot lex raw are rewritten (see
         // [`normalize_string`]).
         Some(normalize_string(string))
-    }
-}
-
-/// Merges `pairs` into `entries`, replacing the value of a repeated key while
-/// keeping its first position.
-pub(crate) fn merge_pairs(entries: &mut Vec<(String, String)>, pairs: Vec<(String, String)>) {
-    for (old, new) in pairs {
-        match entries.iter_mut().find(|(key, _)| *key == old) {
-            Some(slot) => slot.1 = new,
-            None => entries.push((old, new)),
-        }
     }
 }

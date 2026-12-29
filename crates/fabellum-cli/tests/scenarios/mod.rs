@@ -112,7 +112,7 @@ fn missing_and_truncated_saves_keep_the_current_story_alive() {
 }
 
 #[test]
-fn project_import_skips_translations_and_preserves_output_on_failure() {
+fn project_import_skips_duplicate_labels_and_preserves_output_on_failure() {
     let project = Scratch::new("translation-tree");
     let dir = project.path();
     let game = dir.join("story/game");
@@ -140,6 +140,11 @@ fn project_import_skips_translations_and_preserves_output_on_failure() {
         "{}",
         stderr_text(&failed)
     );
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), good);
+    // With only tl/ left, importing must not overwrite a playable story.
+    std::fs::remove_file(game.join("original.rpy")).unwrap();
+    std::fs::remove_file(game.join("broken.rpy")).unwrap();
+    assert!(!run(dir, &["import", "story"]).status.success());
     assert_eq!(std::fs::read_to_string(output).unwrap(), good);
 }
 
@@ -375,4 +380,72 @@ fn overlay_fixture_reaches_the_saved_label_only_after_an_actual_load() {
     let back = story.play("1\n");
     assert!(!stdout_text(&back).contains("Two."));
     assert!(stderr_text(&back).contains("saved past"));
+}
+
+#[test]
+fn project_plays_localized_strings_without_executing_translation_scripts() {
+    let project = Scratch::new("tl-strings");
+    let dir = project.path();
+    let game = dir.join("source/game");
+    std::fs::create_dir_all(game.join("tl/ru/nested")).unwrap();
+    std::fs::create_dir_all(game.join("tl/fr")).unwrap();
+    std::fs::create_dir(dir.join("demo")).unwrap();
+    std::fs::write(
+        game.join("script.rpy"),
+        r#"label start:
+    language ru
+    "Hello"
+    "Bye"
+    language fr
+    "Hello"
+    return
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        game.join("tl/ru/a.rpy"),
+        r#"label start:
+    "duplicate"
+translate ru strings:
+    old "Hello"
+    new "Здравствуй"
+    old "Bye"
+    new "Пока"
+translate ru start_deadbeef:
+    "unmapped"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        game.join("tl/ru/nested/b.rpy"),
+        r#"translate ru strings:
+    old "Hello"
+    new "Привет"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        game.join("tl/fr/strings.rpy"),
+        r#"translate fr strings:
+    old "Hello"
+    new "Bonjour"
+"#,
+    )
+    .unwrap();
+    for source in ["source", "source/game"] {
+        let out = run(dir, &["import", source, "demo/story.fbl"]);
+        assert!(out.status.success(), "{}", stderr_text(&out));
+        let script = std::fs::read_to_string(dir.join("demo/story.fbl")).unwrap();
+        assert_eq!(script.matches("table ru:").count(), 1, "{script}");
+        assert_eq!(script.matches("label start:").count(), 1, "{script}");
+        assert!(!script.contains("duplicate") && !script.contains("unmapped"));
+        let warnings = stderr_text(&out);
+        assert!(
+            warnings.contains("a.rpy:1:") && warnings.contains("a.rpy:9:"),
+            "{warnings}"
+        );
+    }
+    let out = run(dir, &["run", "demo"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    assert_eq!(stdout_text(&out), "Привет\nПока\nBonjour\n");
 }

@@ -46,8 +46,11 @@ pub fn run(source: &Path, output: Option<&Path>) -> Result<Imported, String> {
 /// in path order, and writes one merged `.fbl` script.
 fn run_project(dir: &Path, output: Option<&Path>) -> Result<Imported, String> {
     let files = collect_scripts(dir)?;
-    if files.is_empty() {
-        return Err(format!("no .rpy scripts found in {}", dir.display()));
+    if files.iter().all(|file| file.translations_only) {
+        return Err(format!(
+            "no .rpy scripts found outside tl/ in {}",
+            dir.display()
+        ));
     }
     let imported = match import_project(&files) {
         Ok(imported) => imported,
@@ -73,9 +76,8 @@ fn write_output(
 }
 
 /// Every `.rpy` script under `dir` in path order: `dir/game` when `dir` is
-/// a Ren'Py project root, `dir` itself otherwise. Translation scripts
-/// (`tl/…`) are skipped: they repeat the labels of the scripts they
-/// translate.
+/// a Ren'Py project root, `dir` itself otherwise. Mark translation files
+/// relative to this root so parent directory names cannot change their role.
 fn collect_scripts(dir: &Path) -> Result<Vec<ProjectFile>, String> {
     let game = dir.join("game");
     let root: &Path = if game.is_dir() { &game } else { dir };
@@ -87,6 +89,9 @@ fn collect_scripts(dir: &Path) -> Result<Vec<ProjectFile>, String> {
         let source = fs::read_to_string(&path)
             .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
         files.push(ProjectFile {
+            translations_only: path
+                .strip_prefix(root)
+                .is_ok_and(|relative| relative.iter().any(|component| component == "tl")),
             name: path.display().to_string(),
             source,
         });
@@ -94,8 +99,7 @@ fn collect_scripts(dir: &Path) -> Result<Vec<ProjectFile>, String> {
     Ok(files)
 }
 
-/// Collects the `.rpy` paths under `dir`, recursing into subdirectories
-/// except translation directories (`tl`).
+/// Collects scripts, including translation directories.
 fn collect_rpy(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries =
         fs::read_dir(dir).map_err(|err| format!("cannot read {}: {err}", dir.display()))?;
@@ -103,9 +107,6 @@ fn collect_rpy(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let entry = entry.map_err(|err| format!("cannot read {}: {err}", dir.display()))?;
         let path = entry.path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|name| name == "tl") {
-                continue;
-            }
             collect_rpy(&path, out)?;
         } else if path.extension().is_some_and(|ext| ext == "rpy") {
             out.push(path);

@@ -5,7 +5,7 @@
 //! can hoist every script's definitions to the top of the merged script
 //! before concatenating the statements.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::condition;
 use crate::Diagnostic;
@@ -80,8 +80,17 @@ fn format_tables(tables: &[(String, Vec<(String, String)>)]) -> Vec<String> {
     let mut out = Vec::new();
     for (lang, entries) in tables {
         out.push(format!("table {lang}:"));
+        // Preserve first appearance but use the last translation, even
+        // when a key repeats within the very first block of a catalog.
+        let mut keys = Vec::new();
+        let mut values = HashMap::new();
         for (old, new) in entries {
-            out.push(format!("    {old} = {new}"));
+            if values.insert(old, new).is_none() {
+                keys.push(old);
+            }
+        }
+        for old in keys {
+            out.push(format!("    {old} = {}", values[old]));
         }
     }
     out
