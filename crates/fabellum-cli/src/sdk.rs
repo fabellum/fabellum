@@ -4,11 +4,19 @@
 //! Install the embedded sources locally, preserving mtimes for warm builds.
 use std::{
     fs,
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, Write},
     path::Path,
 };
 
 const FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/sdk.rs"));
+
+// Only compatible SDK sources can share Cargo's path dependency artifacts.
+pub(super) fn cache_key() -> String {
+    let mut hash = DefaultHasher::new();
+    FILES.hash(&mut hash);
+    format!("sdk-{:016x}", hash.finish())
+}
 
 pub(super) fn install(build: &Path, graphics: bool) -> io::Result<()> {
     let root = build.join("sdk");

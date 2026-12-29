@@ -67,6 +67,16 @@ pub fn transpile(source: &str, flavor: Flavor) -> Result<String, BuildError> {
 /// crates build optimized while the story crate stays fast to rebuild.
 #[must_use]
 pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: bool) -> String {
+    manifest_with_version(package, runtime, video, graphics, "0.1.0")
+}
+
+fn manifest_with_version(
+    package: &str,
+    runtime: &Path,
+    video: &Path,
+    graphics: bool,
+    version: &str,
+) -> String {
     let runtime = runtime.display().to_string();
     let video = video.display().to_string();
     let backend = if graphics {
@@ -88,7 +98,7 @@ pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: boo
     format!(
         "[package]\n\
          name = \"{package}\"\n\
-         version = \"0.1.0\"\n\
+         version = \"{version}\"\n\
          edition = \"2024\"\n\
          \n\
          [dependencies]\n\
@@ -98,6 +108,27 @@ pub fn cargo_manifest(package: &str, runtime: &Path, video: &Path, graphics: boo
          \n\
          [workspace]\nexclude = [\"sdk\"]\n"
     )
+}
+
+// Cargo can consider same-name root crates fresh across different directories
+// when both main.rs files predate the first compilation. Give each project
+// a stable version in shared builds while retaining the game name for saves.
+fn configure_cache(cargo: &mut Command, dir: &Path) -> Result<String, BuildError> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    if let Some(cache) = std::env::var_os("FBL_BUILD_CACHE") {
+        let cache = Path::new(&cache);
+        if !cache.is_absolute() {
+            return Err(error("FBL_BUILD_CACHE must be absolute"));
+        }
+        cargo.env("CARGO_BUILD_BUILD_DIR", cache.join(crate::sdk::cache_key()));
+    } else if std::env::var_os("CARGO_BUILD_BUILD_DIR").is_none() {
+        return Ok("0.1.0".into());
+    }
+    let mut hash = DefaultHasher::new();
+    dir.canonicalize()
+        .map_err(|e| error(format!("cannot resolve build directory: {e}")))?
+        .hash(&mut hash);
+    Ok(format!("0.1.0-fbl{:016x}", hash.finish()))
 }
 
 /// Transpiles `game_dir`/story.fbl and compiles it with cargo.
@@ -132,21 +163,23 @@ pub fn build(game_dir: &Path, release: bool, backend: Backend) -> Result<(), Bui
         .map_err(|err| error(format!("cannot create {}: {err}", src.display())))?;
     crate::sdk::install(&generated_dir, graphics)
         .map_err(|e| error(format!("cannot install embedded SDK: {e}")))?;
+    let mut cargo = Command::new("cargo");
+    let version = configure_cache(&mut cargo, &generated_dir)?;
     let manifest = generated_dir.join("Cargo.toml");
     std::fs::write(
         &manifest,
-        cargo_manifest(
+        manifest_with_version(
             &package,
             Path::new("sdk/crates/fabellum-runtime"),
             Path::new("sdk/crates/fabellum-video"),
             graphics,
+            &version,
         ),
     )
     .map_err(|err| error(format!("cannot write {}: {err}", manifest.display())))?;
     let main = src.join("main.rs");
     std::fs::write(&main, generated)
         .map_err(|err| error(format!("cannot write {}: {err}", main.display())))?;
-    let mut cargo = Command::new("cargo");
     cargo.arg("build");
     if release {
         cargo.arg("--release");
@@ -156,12 +189,6 @@ pub fn build(game_dir: &Path, release: bool, backend: Backend) -> Result<(), Bui
     // inherited CARGO_TARGET_DIR cannot move the binary away from where
     // `project::binary` looks for it.
     cargo.arg("--target-dir").arg("target");
-    if let Some(cache) = std::env::var_os("FBL_BUILD_CACHE") {
-        if !Path::new(&cache).is_absolute() {
-            return Err(error("FBL_BUILD_CACHE must be absolute"));
-        }
-        cargo.env("CARGO_BUILD_BUILD_DIR", cache);
-    }
     cargo.current_dir(&generated_dir);
     let status = cargo
         .status()

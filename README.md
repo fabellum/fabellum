@@ -47,6 +47,9 @@ To share intermediate Cargo artifacts across trusted projects, set
 `export FBL_BUILD_CACHE="$HOME/.cache/fabellum"`. This uses Cargo's
 `build.build-dir` support. Each project keeps its own executable under
 `.fabellum/build/target` even when games have the same name.
+The CLI separates cache entries by SDK contents and assigns each shared
+build a project-specific Cargo version. Moving a project triggers a fresh
+game build and preserves its save identity.
 
 ## Your first scene
 

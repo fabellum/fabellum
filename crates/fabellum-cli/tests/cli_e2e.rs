@@ -1314,6 +1314,7 @@ fn copied_cli_builds_self_contained_projects_with_isolated_same_name_binaries() 
     let cli = root.join(format!("copy{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(env!("CARGO_BIN_EXE_fabellum"), &cli).unwrap();
     let cache = root.join("shared");
+    let mut builds = Vec::new();
     for name in ["first", "second"] {
         let project = root.join(name).join("demo");
         std::fs::create_dir_all(&project).unwrap();
@@ -1322,13 +1323,16 @@ fn copied_cli_builds_self_contained_projects_with_isolated_same_name_binaries() 
             format!("label start:\n    narrator \"{name}\"\n"),
         )
         .unwrap();
-        let out = Command::new(&cli)
+        let mut command = Command::new(&cli);
+        command
             .current_dir(&project)
             .env("FBL_BUILD_CACHE", &cache)
             .env("CARGO_TARGET_DIR", root.join("wrong"))
-            .arg("build")
-            .output()
-            .unwrap();
+            .arg("build");
+        builds.push((project, std::thread::spawn(move || command.output())));
+    }
+    for (project, build_task) in builds {
+        let out = build_task.join().unwrap().unwrap();
         assert!(out.status.success(), "{}", stderr_text(&out));
         let build = project.join(".fabellum/build");
         let manifest = std::fs::read_to_string(build.join("Cargo.toml")).unwrap();

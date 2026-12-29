@@ -58,7 +58,7 @@ separately so routine tests stay bounded.
 
 ## CLI relocation and save operations
 
-The relocation test copies the CLI, builds two games named `demo` against
+The relocation test copies the CLI, builds two games named `demo` concurrently against
 one intermediate build directory and launches both local executables.
 The SDK ships with the CLI, so rebuild the CLI after changing runtime or
 video sources. The slot listing test waits for a signal from the story
