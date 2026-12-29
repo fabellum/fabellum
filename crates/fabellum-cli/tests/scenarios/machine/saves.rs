@@ -189,7 +189,7 @@ label start:
     run_ui(&story, include_str!("condmenu.rs.txt"), 1);
 }
 
-fn run_ui(story: &Story, source: &str, index: usize) {
+pub(in crate::scenarios) fn run_ui(story: &Story, source: &str, index: usize) {
     let project = story.0.path().join("demo/.fabellum/build");
     fs::create_dir(project.join("tests")).unwrap();
     fs::write(project.join("tests/ui.rs"), source).unwrap();

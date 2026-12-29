@@ -38,12 +38,15 @@ fn count() -> usize {
 fn gui_e2e() {
     let expected = count();
     assert!(expected > 0);
+    run_virtual(&cases(), expected, "");
+}
+
+fn run_virtual(binary: &Command, expected: usize, selection: &str) {
     let work = Scratch::new("xvfb");
     let cache = work.path().join("build");
     std::fs::create_dir(&cache).unwrap();
     let audio = work.path().join("alsa.conf");
     std::fs::write(&audio, "pcm.!default { type null }\n").unwrap();
-    let binary = cases();
     let run = Command::new("timeout")
         .args([
             "--kill-after=15s",
@@ -55,6 +58,7 @@ fn gui_e2e() {
         ])
         .arg(binary.get_program())
         .args(binary.get_args())
+        .env("FBL_ACCEPTANCE_CASE", selection)
         .env("FBL_E2E_CACHE", cache)
         .env("FBL_E2E_GRAPHICS", "1")
         .env("LIBGL_ALWAYS_SOFTWARE", "1")
@@ -70,4 +74,32 @@ fn gui_e2e() {
         run.status
     );
     assert!(stdout.contains(&format!("test result: ok. {expected} passed;")));
+}
+
+// A strict run checks pending cases without changing the CI catalogue.
+// The regular child excludes graphics::runner:: so it cannot recurse.
+pub(crate) fn strict(name: &str) {
+    if cfg!(target_os = "linux") {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--ignored", "--exact", "graphics::runner::pending_pixels"]);
+        run_virtual(&cmd, 1, name);
+    } else {
+        eprintln!("Pixels require Linux and Xvfb");
+    }
+}
+
+#[test]
+#[ignore = "internal child of the strict Xvfb runner"]
+fn pending_pixels() {
+    use crate::scenarios::roadmap::{CASES, matrix};
+    let name = std::env::var("FBL_ACCEPTANCE_CASE").unwrap();
+    if name == "interactions" {
+        super::imported::render_batch(&matrix::combined());
+    } else {
+        let case = CASES
+            .into_iter()
+            .find(|c| format!("{c:?}") == name)
+            .unwrap();
+        super::imported::render_case(case);
+    }
 }

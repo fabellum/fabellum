@@ -4,23 +4,13 @@
 //! A pending example must report every known loss. When implementing one,
 //! clear its gaps and run the same contract in CI, including Xvfb on Linux.
 
+pub(crate) mod matrix;
 use super::{Story, stdout_text};
 use fabellum_compiler::codegen::Flavor;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Case {
-    Control,
-    Composite,
-    Tags,
-    Depth,
-    Transforms,
-    Screens,
-    Atl,
-}
-
+mod catalog;
 use Case::{Atl, Composite, Control, Depth, Screens, Tags, Transforms};
-
-pub(crate) const CASES: [Case; 7] = [Control, Composite, Tags, Depth, Transforms, Screens, Atl];
+pub(crate) use catalog::{CASES, Case};
 
 impl Case {
     fn source(self) -> &'static str {
@@ -46,6 +36,7 @@ impl Case {
     }
 
     fn verify(self) {
+        matrix::verify(self);
         let script = self.script();
         fabellum_cli::build::transpile(&script, Flavor::Graphics).unwrap();
         let story = Story::build(&format!("accept-{self:?}"), &script);
@@ -90,37 +81,6 @@ impl Case {
 }
 
 impl Case {
-    // Change the entry to &[] to promote the entire case, including pixels.
-    pub(crate) fn gaps(self) -> &'static [(usize, &'static str)] {
-        match self {
-            Control => &[],
-            Composite => &[(1, "Composite"), (2, "Composite")],
-            Tags => &[(5, "`show`"), (6, "`show`"), (8, "`show`")],
-            Depth => &[(6, "`zorder`"), (10, "`zorder`")],
-            Transforms => &[
-                (2, "`transform`"),
-                (4, "`transform`"),
-                (8, "`show`"),
-                (10, "`show`"),
-            ],
-            Screens => &[
-                (1, "`screen`"),
-                (3, "`screen`"),
-                (9, "`show screen`"),
-                (11, "`hide screen`"),
-                (13, "`call screen`"),
-                (16, "`call screen`"),
-                (1, "`_return`"),
-            ],
-            Atl => &[
-                (3, "`subpixel`"),
-                (5, "`linear`"),
-                (6, "`ease`"),
-                (7, "`repeat`"),
-            ],
-        }
-    }
-
     fn check(self) {
         if self.gaps().is_empty() {
             self.verify();
@@ -153,9 +113,17 @@ macro_rules! contract {
             }
 
             #[test]
+            #[ignore = "diagnostics for malformed Ren'Py inputs"]
+            fn invalid_input() {
+                super::matrix::reject(super::$case);
+            }
+
+            #[test]
             #[ignore = "strict Ren'Py acceptance, including pending features"]
             fn acceptance() {
                 super::$case.verify();
+                #[cfg(feature = "e2e")]
+                crate::graphics::runner::strict(stringify!($case));
             }
         }
     };

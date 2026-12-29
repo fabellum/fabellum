@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
+#[path = "scenarios/roadmap/catalog.rs"]
+mod catalog;
+#[path = "scaling/imported.rs"]
+mod imported;
 use fabellum_compiler::codegen::Flavor;
+use imported::imported_game;
 use std::{
     collections::HashMap,
     fmt::Write as _,
@@ -220,6 +225,7 @@ fn suite(large: bool) {
         format!("    menu:\n{}{end}", choice.repeat(menus.max(256))),
         1,
     );
+    imported_game(&game, &binary, size, large);
     fs::remove_dir_all(root).unwrap();
 }
 

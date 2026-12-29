@@ -4,6 +4,7 @@
 //! Shared inputs for GPU tests and display-free compilation.
 
 use super::{Scratch, layers, overlay_story, stderr_text};
+use crate::scenarios::roadmap::{CASES, matrix};
 use fabellum_compiler::codegen::Flavor;
 
 macro_rules! stories {
@@ -221,4 +222,15 @@ fn graphics_stories_compile_without_display() {
     check("machine", layers::MACHINE);
     check("restore", layers::RESTORE);
     check("timer", layers::TIMER);
+    for case in CASES {
+        if case.gaps().is_empty() {
+            check(&format!("{case:?}"), &case.script());
+            for batch in matrix::batches(case) {
+                check(batch.name, &batch.script());
+            }
+        }
+    }
+    if matrix::mixed_ready() {
+        check("interactions", &matrix::combined().script());
+    }
 }

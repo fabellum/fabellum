@@ -294,7 +294,7 @@ fn machine_runs_examples_and_long_cross_page_traces() {
 
 mod control;
 mod effects;
-mod saves;
+pub(super) mod saves;
 
 #[test]
 fn machine_queries_are_boolean_values() {

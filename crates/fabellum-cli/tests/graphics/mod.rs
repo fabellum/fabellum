@@ -756,4 +756,4 @@ fn preview_follows_the_generation_published_in_the_slot() {
 }
 
 #[cfg(feature = "e2e")]
-mod runner;
+pub(crate) mod runner;

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
 use super::{Command, Frame, build, graphics_project, stderr_text, write_png};
-use crate::scenarios::roadmap::{CASES, Case};
+use crate::scenarios::roadmap::{CASES, Case, matrix};
 
 const RED: [u8; 3] = [220, 40, 30];
 const GREEN: [u8; 3] = [20, 200, 80];
@@ -13,8 +13,18 @@ const BLUE: [u8; 3] = [80, 120, 200];
 fn imported_stories_render_as_authored() {
     for case in CASES {
         if case.gaps().is_empty() {
-            render(case);
+            render_case(case);
         }
+    }
+    if matrix::mixed_ready() {
+        render_batch(&matrix::combined());
+    }
+}
+
+pub(super) fn render_case(case: Case) {
+    render(case);
+    for batch in matrix::batches(case) {
+        render_batch(&batch);
     }
 }
 
@@ -24,10 +34,7 @@ fn render(case: Case) {
     let game = project.path().join("demo");
     let frames = game.join("frames");
     std::fs::create_dir(&frames).unwrap();
-    write_png(&game.join("assets/scenes/studio.png"), 16, 16, BLUE);
-    write_png(&game.join("red.png"), 180, 380, RED);
-    write_png(&game.join("green.png"), 180, 380, GREEN);
-    write_png(&game.join("badge.png"), 60, 100, GREEN);
+    assets(&game);
     std::fs::write(game.join("story.fbl"), case.script()).unwrap();
     let output = Command::new(build(project.path()))
         .current_dir(game)
@@ -90,5 +97,54 @@ fn render(case: Case) {
                 }
             }
         }
+    }
+}
+
+fn assets(game: &std::path::Path) {
+    write_png(&game.join("assets/scenes/studio.png"), 16, 16, BLUE);
+    write_png(&game.join("red.png"), 180, 380, RED);
+    write_png(&game.join("green.png"), 180, 380, GREEN);
+    write_png(&game.join("badge.png"), 60, 100, GREEN);
+}
+
+pub(super) fn render_batch(batch: &matrix::Batch) {
+    let project = graphics_project(batch.name);
+    let game = project.path().join("demo");
+    assets(&game);
+    std::fs::write(game.join("story.fbl"), batch.script()).unwrap();
+    let binary = build(project.path());
+    for event in ["saved", "loaded"] {
+        let dir = game.join(event);
+        std::fs::create_dir(&dir).unwrap();
+        let mut cmd = Command::new(&binary);
+        if event == "saved" {
+            cmd.env("FBL_SMOKE_SAVE_AT", "matrix");
+        }
+        let out = cmd
+            .current_dir(&game)
+            .env("FBL_AUTOCLOSE", "1")
+            .env("FBL_SMOKE_FRAMES", &dir)
+            .output()
+            .unwrap();
+        let log = stderr_text(&out);
+        assert!(
+            out.status.success() && log.contains(&format!("fabellum: {event} matrix")),
+            "{log}"
+        );
+        let mut n = 0;
+        for row in &batch.rows {
+            for pixels in &row.frames {
+                n += 1;
+                eprintln!("{} after {event}, frame {n}", row.name);
+                let frame = Frame::read(&dir.join(format!("{n}.png")));
+                for &(x, y, color) in pixels {
+                    frame.expect_color(x, y, color);
+                }
+            }
+        }
+        assert!(
+            !dir.join(format!("{}.png", n + 1)).exists(),
+            "unexpected wait after {n}"
+        );
     }
 }

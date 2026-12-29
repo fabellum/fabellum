@@ -151,3 +151,13 @@ Large builds fail on missing samples or when the sampled process tree exceeds
 1 GiB or a single compiler exceeds 768 MiB. The first Linux run peaked at
 563,620 KiB and 373,464 KiB respectively across the five builds. The 3 GiB
 container limit includes page cache and remains a separate safety measure.
+
+## Ren'Py acceptance tests
+
+The [acceptance contract](renpy-acceptance.md) describes the cases, the
+expected output and how to enable a feature in the regular test suite.
+To drive an implementation from failing tests, start with one group.
+
+```sh
+cargo test --locked -p fabellum-cli --test cli_e2e --features e2e roadmap::composite:: -- --ignored --test-threads=1
+```
