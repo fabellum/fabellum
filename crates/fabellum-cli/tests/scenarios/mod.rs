@@ -4,6 +4,7 @@
 //! One compiled game per scenario, fresh process per playthrough.
 
 mod machine;
+pub(super) mod roadmap;
 use super::{Scratch, run, stderr_text, stdout_text};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
