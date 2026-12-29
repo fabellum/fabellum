@@ -117,3 +117,84 @@ label start:
     assert!(stderr_text(&failure).contains("AchievementWrite"));
     assert!(!stdout_text(&failure).contains("Back"));
 }
+
+#[test]
+fn imported_menu_and_audio_keep_conditions_and_paths() {
+    let source = r#"default flag = True
+default theme = "day"
+label start:
+    play music theme + ".ogg" loop fadein 1
+    play ambient "amb/" + theme fadeout 2
+    play sound "hits/" + theme
+    menu:
+        "Never" if False:
+            "wrong"
+        "First" if flag==True:
+            "first"
+        "Other" if (not flag):
+            "other"
+    $ flag = False
+    menu:
+        "Never" if flag == True:
+            "wrong"
+        "Last" if (not flag):
+            "last"
+"#;
+    let mapped = fabellum_import::import(source).unwrap();
+    let story = Story::build("audio-import", &mapped.script);
+    let output = stdout_text(&story.play("1\n1\n"));
+    assert!(
+        output.contains("[music: day.ogg]\n[ambient: amb/day]\n[sound: hits/day]"),
+        "{output}"
+    );
+    assert!(
+        output.contains("1. First") && output.contains("1. Last"),
+        "{output}"
+    );
+    assert!(
+        !output.contains("Never") && !output.contains("Other"),
+        "{output}"
+    );
+    assert!(
+        output.contains("first") && output.ends_with("last\n"),
+        "{output}"
+    );
+}
+
+#[test]
+fn imported_paths_survive_a_restart_after_the_source_variable_changes() {
+    let source = r#"default theme = "day"
+label start:
+    play music theme + ".ogg" loop
+    play ambient "amb/" + theme
+    play sound "hits/" + theme
+    $ theme = "night"
+"#;
+    let mapped = fabellum_import::import(source).unwrap();
+    // Insert native save/load hooks around the imported scene.
+    let mut script = mapped.script.replace(
+        "label start:",
+        "label start:\n    if has_save(\"A\"):\n        load \"A\"",
+    );
+    script.push_str("    save \"A\"\n    narrator \"end\"\n");
+    let story = Story::build("audio-import-save", &script);
+    assert!(stdout_text(&story.play("")).contains("[sound: hits/day]"));
+    assert_eq!(
+        stdout_text(&story.play("")),
+        "[music: day.ogg]\n[ambient: amb/day]\nend\n"
+    );
+}
+
+#[test]
+fn conditional_menu_queries_span_multiple_groups() {
+    let hidden = "        \"hidden\" if false:\n            pass\n".repeat(128);
+    let source = format!(
+        "label start:\n    save \"A\"\n    menu:\n        \"missing\" if has_save(\"B\"):\n            pass\n{hidden}        \"present\" if has_save(\"A\"):\n            narrator \"selected\"\n"
+    );
+    let story = Story::build("wide-choices", &source);
+    let trace = stdout_text(&story.play("1\n"));
+    assert!(
+        trace.contains("1. present") && trace.ends_with("selected\n"),
+        "{trace}"
+    );
+}

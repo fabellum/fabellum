@@ -207,6 +207,19 @@ fn suite(large: bool) {
     }
     writeln!(chain, "label l{}:\n    narrator \"done\"", labels - 1).unwrap();
     check("labels", chain, 1);
+    let menus = if large { 2048 } else { 64 };
+    let choice = "        \"hidden\" if false:\n            pass\n";
+    let end = "    narrator \"done\"\n";
+    check(
+        "menus",
+        format!("    menu:\n{choice}").repeat(menus) + end,
+        1,
+    );
+    check(
+        "wide-menu",
+        format!("    menu:\n{}{end}", choice.repeat(menus.max(256))),
+        1,
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -66,3 +66,37 @@ fn a_python_expression_audio_name_still_warns() {
         result.warnings
     );
 }
+
+#[test]
+fn unsupported_paths_never_play_a_fragment() {
+    for expr in [
+        "tracks[\"day\"]",
+        "pick(\"day\")",
+        "\"a\" if flag else \"b\"",
+        "theme +",
+        "theme + 1",
+    ] {
+        let result = import(&format!("label start:\n    play music {expr}\n")).unwrap();
+        assert_eq!(result.script, "label start:\n    pass\n", "{expr}");
+        assert_eq!(result.warnings[0].line, 2);
+    }
+}
+
+#[test]
+fn grouped_paths_keep_spaces_escapes_and_fades() {
+    let result = import(
+        r#"label start:
+    $ theme = "a"
+    play music ("my  files/" + theme + ".ogg") loop fadein 1
+"#,
+    )
+    .unwrap();
+    assert!(
+        result
+            .script
+            .contains(r#"music ("my  files/" + theme + ".ogg") fadein 1"#),
+        "{}",
+        result.script
+    );
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+}

@@ -520,3 +520,19 @@ fn rejects_invalid_null_operations_before_rustc() {
         assert!(!err.message.contains("unsupported FSM"), "{err}");
     }
 }
+
+#[test]
+fn conditional_menu_code_is_bounded_for_long_and_wide_stories() {
+    let choice = "        \"x\" if false:\n            pass\n";
+    for body in [
+        format!("    menu:\n{choice}").repeat(300),
+        format!("    menu:\n{}", choice.repeat(300)),
+        format!("    menu:\n{}", choice.repeat(10)).repeat(40),
+    ] {
+        let rust = compile(&format!("label start:\n{body}")).unwrap();
+        for function in rust.split("fn ").skip(1) {
+            assert!(function.matches("avail.push(").count() <= 128);
+            assert!(function.matches("Action::Menu(").count() <= 128);
+        }
+    }
+}

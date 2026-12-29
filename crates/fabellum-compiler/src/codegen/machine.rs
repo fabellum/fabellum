@@ -6,11 +6,13 @@
 //! group of positions. Position zero ends the playthrough.
 
 use super::{CodegenError, Flavor, error, expr::option_literal, expr::rust_string, labels, ty};
-use crate::ast::{AssignOp, Expr, FileRef, Param, Program, Statement};
+use crate::ast::{AssignOp, Expr, Param, Program, Statement};
 use std::collections::HashMap;
+mod audio;
 mod durable;
 mod emit;
 mod flow;
+mod menu;
 mod source;
 mod value;
 pub use source::{compile, compile_for};
@@ -105,7 +107,7 @@ impl<'a> Graph<'a> {
                 .iter()
                 .rev()
                 .take(4096)
-                .take_while(|s| presentation_groupable(s))
+                .take_while(|s| audio::presentation_groupable(s))
                 .count();
             if count > 0 {
                 next = self.push(Edge::Present(&body[end - count..end], next));
@@ -249,78 +251,11 @@ impl<'a> Graph<'a> {
         Ok(self.push(edge))
     }
 
-    /// Lowers a runtime-computed audio name into an edge. A literal path
-    /// never arrives here: it joins the static presentation group instead.
-    fn audio(&mut self, stmt: &'a Statement, next: usize) -> Result<Edge<'a>, CodegenError> {
-        let (channel, file) = match stmt {
-            Statement::Music { track, .. } => (AudioChannel::Music, track.as_ref()),
-            Statement::Ambient { track, .. } => (AudioChannel::Ambient, track.as_ref()),
-            Statement::Sound { path } => (AudioChannel::Sound, Some(path)),
-            _ => return Err(error("unsupported statement")),
-        };
-        let Some(FileRef::Computed(expr)) = file else {
-            return Err(error("a static audio path belongs to the cue table"));
-        };
-        let (fadein, fadeout) = match stmt {
-            Statement::Music {
-                fadein, fadeout, ..
-            }
-            | Statement::Ambient {
-                fadein, fadeout, ..
-            } => (*fadein, *fadeout),
-            _ => (None, None),
-        };
-        Ok(Edge::Audio {
-            code: self.string_code(expr)?,
-            channel,
-            fadein,
-            fadeout,
-            next,
-        })
-    }
-
     fn target(&self, name: &str) -> Result<usize, CodegenError> {
         self.labels
             .get(name)
             .copied()
             .ok_or_else(|| error(format!("missing FSM label {name}")))
-    }
-
-    /// A statement joins a static presentation group when its data is fixed
-    /// at compile time. A computed audio name is excluded: it needs a
-    /// runtime edge, not a cue-table slot.
-    fn string_code(&self, expr: &Expr) -> Result<String, CodegenError> {
-        self.value(expr)?.into_type(ty::RustType::Str)
-    }
-}
-
-/// Whether a statement can share one static presentation group (spec §4.11).
-/// Audio joins only when its path is a literal; a computed name lowers to its
-/// own runtime edge instead.
-fn presentation_groupable(stmt: &Statement) -> bool {
-    if matches!(
-        stmt,
-        Statement::Narrator { .. }
-            | Statement::Say { .. }
-            | Statement::Scene { .. }
-            | Statement::Show { .. }
-            | Statement::Pause { .. }
-            | Statement::Hide { .. }
-            | Statement::StopSound { .. }
-            | Statement::Voice { .. }
-            | Statement::Window { .. }
-            | Statement::Language { .. }
-            | Statement::PreloadScene { .. }
-            | Statement::PreloadCharacter { .. }
-    ) {
-        return true;
-    }
-    match stmt {
-        Statement::Music { track, .. } | Statement::Ambient { track, .. } => {
-            matches!(track, None | Some(FileRef::Literal(_)))
-        }
-        Statement::Sound { path } => matches!(path, FileRef::Literal(_)),
-        _ => false,
     }
 }
 

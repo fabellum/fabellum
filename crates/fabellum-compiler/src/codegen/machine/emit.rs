@@ -4,14 +4,19 @@
 //! Emit synchronous native control flow. Static slices contain only
 //! presentation requests and cannot alter variables or branch.
 
+use super::audio::{fade, static_track, track_literal};
 use super::{
     AudioChannel, CodegenError, Edge, GROUP, Graph, Statement, error, option_literal, rust_string,
 };
-use crate::ast::FileRef;
 use std::fmt::Write as _;
 
 impl Graph<'_> {
-    fn arm(&self, edge: &Edge<'_>) -> Result<String, CodegenError> {
+    fn arm(
+        &self,
+        edge: &Edge<'_>,
+        id: usize,
+        helpers: &mut String,
+    ) -> Result<String, CodegenError> {
         Ok(match edge {
             Edge::Wait(..) | Edge::Present(..) => "self.present()".into(),
             Edge::Audio {
@@ -53,35 +58,8 @@ impl Graph<'_> {
                 "let Event::Choice(i) = event else {{ return Err(StoryError::UnexpectedEvent) }}; self.pc=*{targets:?}.get(i).ok_or(StoryError::UnexpectedEvent)?; Ok(None)"
             ),
             Edge::CondMenu {
-                conditions,
-                prompts,
-                caption,
-                skip,
-                select,
-            } => {
-                // Conditions run once, in declaration order; a query
-                // condition may suspend the transition mid-evaluation and
-                // resume over the accumulated answers.
-                let checks = conditions
-                    .iter()
-                    .enumerate()
-                    .map(|(i, condition)| match condition {
-                        // Like the branch edge, drop the grouping pair so a
-                        // query condition reads `if match ...` without a
-                        // redundant-parens warning.
-                        Some(code) => format!(
-                            "if {} {{ avail.push({i}); }}",
-                            super::value::standalone(code)
-                        ),
-                        None => format!("avail.push({i});"),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                format!(
-                    "{{ let mut avail:Vec<usize>=Vec::new(); {checks} if avail.is_empty() {{ self.pc={skip}; Ok(None) }} else {{ let all=&[{}]; let mut shown:Vec<&'static str>=Vec::new(); for i in avail.iter() {{ shown.push(all[*i]); }} self.menu_avail=avail; self.site=(self.pc,self.offset); self.pc={select}; Ok(Some(Action::Menu({caption},shown))) }} }}",
-                    prompts.join(",")
-                )
-            }
+                conditions, skip, ..
+            } => super::menu::display(id, conditions, *skip, helpers),
             Edge::CondSelect(targets) => format!(
                 "let Event::Choice(i) = event else {{ return Err(StoryError::UnexpectedEvent) }}; let i=*self.menu_avail.get(i).ok_or(StoryError::UnexpectedEvent)?; self.pc=*{targets:?}.get(i).ok_or(StoryError::UnexpectedEvent)?; Ok(None)"
             ),
@@ -157,6 +135,7 @@ impl Graph<'_> {
             }\n",
             );
         }
+        let mut helpers = String::new();
         let mut dispatch = String::new();
         for (page, chunk) in self.edges.chunks(GROUP).enumerate() {
             writeln!(dispatch, "{page} => self.page{page}(event)?,").unwrap();
@@ -167,7 +146,7 @@ impl Graph<'_> {
                     "{} => {{ let _site=\"story.fbl:{}\"; {} }}",
                     page * GROUP + offset + 1,
                     self.positions[page * GROUP + offset],
-                    self.arm(edge)
+                    self.arm(edge, page * GROUP + offset + 1, &mut helpers)
                         .map_err(|e| super::source::at(e, self.positions[page * GROUP + offset]))?
                 )
                 .unwrap();
@@ -175,6 +154,7 @@ impl Graph<'_> {
             out.push_str("_ => Err(StoryError::InvalidPosition),\n} }\n");
         }
         out.push_str("}\n");
+        out.push_str(&helpers);
         self.emit_durable(&mut out, setup)?;
         if dispatch.is_empty() {
             dispatch.push_str("0 => { let _ = event; None::<Action> },");
@@ -322,31 +302,5 @@ fn entry_point(flavor: super::Flavor) -> (&'static str, &'static str, &'static s
             "Game::with_renderer(fabellum_video::Gpu::new())",
             r#"if let Err(err)=play.await {eprintln!("Story error: {err:?}");std::process::exit(1);}"#,
         ),
-    }
-}
-
-fn fade(duration: Option<f64>) -> String {
-    duration.map_or_else(
-        || "None".to_owned(),
-        |seconds| format!("Some({}f32)", super::super::expr::rust_float(seconds)),
-    )
-}
-
-/// A loop channel's static track for the cue table: `None` stops the
-/// channel, a literal path becomes a `Track::Static`. A computed name has no
-/// static cue (it lowers to a runtime edge instead).
-fn track_literal(track: Option<&FileRef>) -> Result<String, CodegenError> {
-    match track {
-        None => Ok("None".to_owned()),
-        Some(FileRef::Literal(path)) => Ok(format!("Some(Track::Static({}))", rust_string(path))),
-        Some(FileRef::Computed(_)) => Err(error("a computed audio name is not a static cue")),
-    }
-}
-
-/// A one-shot sound's static path for the cue table.
-fn static_track(path: &FileRef) -> Result<String, CodegenError> {
-    match path {
-        FileRef::Literal(path) => Ok(format!("Track::Static({})", rust_string(path))),
-        FileRef::Computed(_) => Err(error("a computed sound is not a static cue")),
     }
 }

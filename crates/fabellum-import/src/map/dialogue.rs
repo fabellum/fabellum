@@ -97,26 +97,22 @@ impl Mapper {
             }
         } else {
             let after = normalize_strings(after);
-            let (word, rest) = split_first_word(&after);
-            if word == "if" && rest.ends_with(':') {
-                // `after` is already normalized above; the condition is
-                // extracted from it as-is (spec §4.5).
-                let condition = rest.strip_suffix(':').unwrap_or(rest).trim();
-                if condition.is_empty() {
-                    self.warn(
-                        line,
-                        "choice condition dropped; the choice is always available",
-                    );
-                    self.emit(line, &format!("{string}:"));
-                } else if condition::is_fabellum(condition) {
-                    self.emit(line, &format!("{string} if {condition}:"));
-                    self.note_reads(condition);
+            let (word, _) = split_first_word(&after);
+            if let Some(raw) = after
+                .strip_prefix("if")
+                .filter(|s| s.starts_with('(') || s.starts_with(char::is_whitespace) || *s == ":")
+                .and_then(|s| s.strip_suffix(':'))
+            {
+                let raw = raw.trim();
+                if let Some(expr) = condition::choice(raw, &self.kinds) {
+                    self.emit(line, &format!("{string} if {expr}:"));
+                    self.note_reads(&expr);
                 } else {
                     self.warn(
                         line,
-                        "choice condition dropped; the condition is not a Fabellum expression",
+                        "choice hidden because its condition is not a Fabellum expression",
                     );
-                    self.emit(line, &format!("{string}:"));
+                    self.emit(line, &format!("{string} if false:"));
                 }
             } else if word == "with" {
                 self.warn(line, "`with` dropped from narration");
@@ -296,7 +292,7 @@ label start:
     }
 
     #[test]
-    fn a_non_fabellum_menu_choice_condition_is_dropped() {
+    fn unsupported_menu_condition_keeps_the_choice_hidden() {
         let result = import(
             r#"label start:
     menu:
@@ -307,7 +303,7 @@ label start:
         .unwrap();
         assert_eq!(
             result.script,
-            "label start:\n    menu:\n        \"go\":\n            pass\n"
+            "label start:\n    menu:\n        \"go\" if false:\n            pass\n"
         );
         assert!(
             result

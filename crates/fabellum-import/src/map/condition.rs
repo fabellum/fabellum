@@ -53,6 +53,18 @@ enum Token<'a> {
     Word,
 }
 
+/// Normalize Python booleans only outside strings. Permit unknown globals
+/// here so the mapper can hoist their declarations after validation.
+pub(super) fn choice(raw: &str, kinds: &HashMap<String, ReadKind>) -> Option<String> {
+    let names = reads(raw, kinds)
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| !PYTHON_WORDS.contains(&name.as_str()))
+        .collect();
+    let expr = crate::text::map_expression(raw, &names)?;
+    (!expr.is_empty()).then_some(expr)
+}
+
 /// Returns true when `condition` is a Fabellum Script expression. Member
 /// access (`a.b`), calls (`f(x)`), subscripts (`a[i]`), and Python-only
 /// words are rejected; characters inside string literals are ignored.
@@ -152,7 +164,7 @@ fn tokenize(condition: &str) -> Vec<Token<'_>> {
     let mut tokens = Vec::new();
     let mut rest = condition;
     while let Some(first) = rest.chars().next() {
-        if first.is_whitespace() {
+        if first.is_whitespace() || matches!(first, '(' | ')') {
             rest = &rest[first.len_utf8()..];
         } else if first == '"' || first == '\'' {
             let Some(end) = string_span(rest) else {

@@ -127,15 +127,18 @@ without measuring wall-clock playback duration.
 ## Scaling
 
 Run `cargo test -p fabellum-cli --features e2e --test scaling -- --nocapture`
-for five small builds and the sampler tests. The mixed scene builds dependencies and runs again with edited dialogue.
-Dialogue, pauses and label chains reuse them. Each generated game runs with
+for seven small builds and the sampler tests. The mixed scene builds dependencies and runs again with edited dialogue.
+Dialogue, pauses, label chains, 64 conditional menus and one menu with
+256 conditional choices reuse them. Each generated game runs with
 closed input. The test checks its output and reports generation time, build
 time and Rust and binary sizes.
 
 Even if the workspace test fails, CI runs the ignored `large_games` test separately in the test job. See
 `.github/workflows/ci.yml` for the Docker invocation. A cgroup v2 limit of
 at most 3 GiB is mandatory. The ten-minute timeout includes dependency builds.
-The suite covers 800 mixed groups, 65,536 lines, 800 pauses and 10,000 labels.
+The suite covers 800 mixed groups, 65,536 lines, 800 pauses, 10,000 labels,
+2,048 consecutive conditional menus and one menu with 2,048 choices.
+The menu cases hide every choice and must reach the final line without input.
 The container peak includes page cache and earlier builds. Linux samples
 the CLI and its descendants every 50 ms. RSS values are unavailable on macOS.
 

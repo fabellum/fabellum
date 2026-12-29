@@ -830,6 +830,17 @@ to float for that expression only. If a later `$ ratio = 0.75` introduces
 the name, it maps to `let ratio = 0.75` (float) at that point. Earlier
 reads see the initial float value `0.0` until the assignment runs.
 
+Choice conditions recognize `True`, `False` and grouped expressions.
+If a condition cannot be translated, the importer warns at the source line
+and keeps the choice hidden with `if false`. Review these warnings before
+publishing the story.
+
+For audio paths, the importer accepts string literals, variables, parentheses
+and concatenation with `+`. Music and ambient already loop, so an explicit
+`loop` needs no extra command. A lookup or conditional path that cannot be
+translated skips the entire playback command with a warning. A quoted key
+inside a lookup is never used as the file name.
+
 The importer joins adjacent `extend` lines to the preceding speech or narration
 at the same indentation. This produces a single line with one advance. A detached
 `extend` is skipped with a warning. In dialogue, menu strings and translations,

@@ -22,64 +22,30 @@ impl Mapper {
             );
             return;
         }
-        let Some((string, start, end)) = find_string_span(tail) else {
-            self.play_dynamic(line, kind, tail);
-            return;
-        };
-        let before: Vec<&str> = tail[..start].split_whitespace().skip(1).collect();
-        let after: Vec<&str> = tail[end..].split_whitespace().collect();
-        let fades = if kind == "sound" {
-            if !after.is_empty() {
-                self.warn(line, "extra `play` details dropped");
-            }
-            String::new()
-        } else {
-            self.fades(line, &after, true)
-        };
-        if !before.is_empty() {
-            self.warn(line, "extra `play` details dropped");
-        }
-        self.emit(line, &format!("{kind} {}{fades}", normalize_string(string)));
-    }
-
-    /// Maps a Ren'Py audio name that is not a string literal — a variable
-    /// or expression, typically set in a `python:` block the import skips —
-    /// onto a Fabellum computed name (spec §4.11). The names it reads
-    /// become phantom `let` declarations when nothing introduces them, the
-    /// same way an undeclared condition read does.
-    fn play_dynamic(&mut self, line: &Line, kind: &str, tail: &str) {
-        let words: Vec<&str> = tail.split_whitespace().skip(1).collect();
-        let split = words
-            .iter()
-            .position(|word| matches!(*word, "fadein" | "fadeout"))
-            .unwrap_or(words.len());
-        let expr = words[..split].join(" ");
-        let after = &words[split..];
-        if expr.is_empty() || !is_ident_start(&expr) || !condition::is_fabellum(&expr) {
+        let Some((path, names, options)) = audio_path(tail[kind.len()..].trim_start()) else {
             self.warn(
                 line,
-                "`play` skipped; only literal file paths and Fabellum expressions map",
+                "play skipped, expected a string path or Fabellum expression",
             );
             return;
-        }
-        let found = condition::reads(&expr, &self.kinds);
-        for (name, _) in &found {
+        };
+        for name in names {
             self.remember_kind(name, condition::ReadKind::Str);
+            self.reads.push((name.to_owned(), condition::ReadKind::Str));
         }
-        self.reads.extend(
-            found
-                .into_iter()
-                .map(|(name, _)| (name, condition::ReadKind::Str)),
-        );
         let fades = if kind == "sound" {
-            if !after.is_empty() {
+            if !options.is_empty() {
                 self.warn(line, "extra `play` details dropped");
             }
             String::new()
         } else {
-            self.fades(line, after, true)
+            let words = options
+                .split_whitespace()
+                .filter(|w| *w != "loop")
+                .collect::<Vec<_>>();
+            self.fades(line, &words, true)
         };
-        self.emit(line, &format!("{kind} {expr}{fades}"));
+        self.emit(line, &format!("{kind} {path}{fades}"));
     }
 
     fn fades(&mut self, line: &Line, mut words: &[&str], playing: bool) -> String {
@@ -187,5 +153,71 @@ impl Mapper {
             _ => self.warn(line, "extra `pause` details dropped"),
         }
         self.emit(line, &format!("pause {word}"));
+    }
+}
+
+/// Parse the full path before recording any reads. A quote inside a lookup
+/// or a conditional expression must never become a standalone file name.
+fn audio_path(mut rest: &str) -> Option<(String, Vec<&str>, &str)> {
+    let mut path = String::new();
+    let mut names = Vec::new();
+    let mut depth = 0;
+    loop {
+        while let Some(tail) = rest.strip_prefix('(') {
+            depth += 1;
+            path.push('(');
+            rest = tail.trim_start();
+        }
+        if rest.starts_with(['"', '\'']) {
+            let (literal, _, end) = find_string_span(rest)?;
+            path.push_str(&normalize_string(literal));
+            rest = &rest[end..];
+        } else if is_ident_start(rest) {
+            let end = rest
+                .find(|c: char| !c.is_alphanumeric() && c != '_')
+                .unwrap_or(rest.len());
+            let name = &rest[..end];
+            if matches!(
+                name,
+                "True" | "False" | "None" | "stop" | "if" | "else" | "not" | "and" | "or"
+            ) {
+                return None;
+            }
+            path.push_str(name);
+            names.push(name);
+            rest = &rest[end..];
+        } else {
+            return None;
+        }
+        rest = rest.trim_start();
+        while let Some(tail) = rest.strip_prefix(')') {
+            if depth == 0 {
+                return None;
+            }
+            depth -= 1;
+            path.push(')');
+            rest = tail.trim_start();
+        }
+        if let Some(tail) = rest.strip_prefix('+') {
+            path.push_str(" + ");
+            rest = tail.trim_start();
+            continue;
+        }
+        let option = rest.split_whitespace().next();
+        return (depth == 0
+            && matches!(
+                option,
+                None | Some(
+                    "fadein"
+                        | "fadeout"
+                        | "loop"
+                        | "noloop"
+                        | "volume"
+                        | "if_changed"
+                        | "synchro"
+                        | "relative"
+                )
+            ))
+        .then_some((path, names, rest));
     }
 }

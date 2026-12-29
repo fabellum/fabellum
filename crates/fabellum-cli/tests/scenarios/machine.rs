@@ -170,6 +170,19 @@ include!("../src/main.rs");
 use fabellum_runtime::machine::Session;
 
 #[test]
+fn invalid_menu_snapshots_are_rejected() {
+    use fabellum_runtime::machine::Story as _;
+    let mut story = Story::default();
+    story.transition(Event::Start).unwrap();
+    story.transition(Event::Answer(true)).unwrap();
+    let site = story.site();
+    for invalid in [vec![1,1], vec![1,0], vec![], vec![2]] {
+        story.menu_avail = invalid;
+        assert!(story.state_cue(site).is_none());
+    }
+}
+
+#[test]
 fn a_false_query_filters_the_choice_and_maps_indices() {
     use fabellum_runtime::machine::{Action,Event};
     let mut game = Session::new(Story::default());
