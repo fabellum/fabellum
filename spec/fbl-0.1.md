@@ -790,6 +790,13 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `translate <lang> strings:` | `table <lang>:`      | `old`/`new` pairs become table entries; tables hoisted to the top (§4.14) |
 | `language <name>`     | `language "<name>"`        | activates a table; dynamic expressions skipped with a warning (§4.14) |
 
+A fractional comparison such as `if ratio > 0.5:` does not declare `ratio`
+as a float. If no declaration or assignment introduces the name, the importer
+warns and supplies `let ratio = 0` (int). The comparison promotes the value
+to float for that expression only. If a later `$ ratio = 0.75` introduces
+the name, it maps to `let ratio = 0.75` (float) at that point. Earlier
+reads see the initial float value `0.0` until the assignment runs.
+
 The importer joins adjacent `extend` lines to the preceding speech or narration
 at the same indentation. This produces a single line with one advance. A detached
 `extend` is skipped with a warning. In dialogue, menu strings and translations,

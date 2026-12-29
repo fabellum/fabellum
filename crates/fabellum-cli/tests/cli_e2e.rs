@@ -1096,6 +1096,30 @@ fn a_translated_story_runs_in_the_terminal() {
 }
 
 #[test]
+fn an_imported_fractional_comparison_uses_zero_until_assignment() {
+    let scratch = Scratch::new("import-ratio");
+    let dir = scratch.path();
+    std::fs::write(
+        dir.join("story.rpy"),
+        r#"label start:
+    if missing > 0.5:
+        "wrong"
+    if ratio == 0.0:
+        "zero"
+    $ ratio = 0.75
+    if ratio > 0.5:
+        "fraction"
+"#,
+    )
+    .unwrap();
+    let imported = run(dir, &["import", "story.rpy"]);
+    assert!(imported.status.success(), "{}", stderr_text(&imported));
+    let out = run(dir, &["run"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    assert_eq!(stdout_text(&out), "zero\nfraction\n");
+}
+
+#[test]
 fn a_float_story_builds_and_runs() {
     let scratch = Scratch::new("float-story");
     assert!(run(scratch.path(), &["new", "demo"]).status.success());

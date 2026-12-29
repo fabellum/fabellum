@@ -197,6 +197,22 @@ label start:
     }
 
     #[test]
+    fn fractional_threshold_does_not_override_a_later_float_declaration() {
+        let condition = "label start:\n    if ratio > 0.5:\n        pass\n";
+        let missing = imported(condition);
+        assert_eq!(missing.script, format!("let ratio = 0\n{condition}"));
+        assert_eq!(missing.warnings.len(), 1);
+        assert!(missing.warnings[0].message.contains("ratio"));
+
+        let assigned = imported(&format!("{condition}    $ ratio = 0.75\n"));
+        assert_eq!(
+            assigned.script,
+            format!("{condition}    let ratio = 0.75\n")
+        );
+        assert!(assigned.warnings.is_empty(), "{:?}", assigned.warnings);
+    }
+
+    #[test]
     fn a_numeric_condition_variable_is_declared_as_zero() {
         let result = imported("label start:\n    if score > 1:\n        narrator \"x\"\n");
         assert!(
