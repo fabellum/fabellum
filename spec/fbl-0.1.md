@@ -37,7 +37,7 @@ scene study  # trailing comment
 
 Fabellum Script is **indentation-based**, like Ren'Py and Python. A block is introduced by a
 header line ending in `:` and consists of the indented lines that follow. Indentation must be
-consistent; **4 spaces** per level is the convention (tabs are accepted but discouraged).
+consistent. LF, CRLF and CR each count as one line break. **4 spaces** per level is the convention (tabs are accepted but discouraged).
 
 ```fbl
 label start:
@@ -52,7 +52,7 @@ character names, and variable names follow this rule.
 
 ### 2.4 Literals
 
-- **Strings:** `"double"` or `'single'` quotes. Escape with `\` (`\n`, `\"`, `\\`).
+- **Strings:** `"double"` or `'single'` quotes. Supported escapes include `\n`, `\r`, `\t`, `\a`, `\b`, `\f`, `\v`, `\"`, `\'` and `\\`.
 - **Integers:** `0`, `42`, `-7`, `1_000` (underscores allowed as digit separators).
 - **Floats:** `3.14`, `-0.5`, `1.0e3`.
 - **Booleans:** `true`, `false`.
@@ -766,6 +766,13 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `pause` / `pause 2.5` | `pause` / `pause 2.5`      | identical; `hard` dropped with a warning |
 | `translate <lang> strings:` | `table <lang>:`      | `old`/`new` pairs become table entries; tables hoisted to the top (§4.14) |
 | `language <name>`     | `language "<name>"`        | activates a table; dynamic expressions skipped with a warning (§4.14) |
+
+The importer joins adjacent `extend` lines to the preceding speech or narration
+at the same indentation. This produces a single line with one advance. A detached
+`extend` is skipped with a warning. In dialogue, menu strings and translations,
+`[[` and `{{` produce literal brackets, and `\N{SPACE}` produces a space.
+Unsupported Unicode names, text tags and interpolation are preserved literally
+with warnings.
 
 During project import, scripts under `tl/` contribute only top-level translation
 blocks with `old`/`new` pairs. Other statements produce warnings and cannot

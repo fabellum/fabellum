@@ -12,7 +12,8 @@ use super::find_string_span;
 /// A peekable cursor over a string's characters, with byte offsets.
 type Chars<'a> = Peekable<CharIndices<'a>>;
 
-/// True when `ch` names one of the escapes the Fabellum lexer decodes:
+/// Escapes shared by text and asset paths. Dialogue-only controls are
+/// decoded separately so paths such as art\bg.png keep their backslash.
 /// `\n`, `\t`, `\r`, `\"`, `\'`, `\\`.
 fn is_fbl_escape(ch: char) -> bool {
     matches!(ch, 'n' | 't' | 'r' | '"' | '\'' | '\\')
@@ -58,7 +59,11 @@ pub(crate) fn normalize_string(literal: &str) -> String {
         }
         chars.next();
         if ch != '\\' {
-            out.push(ch);
+            if ch.is_control() {
+                push_decoded(&mut out, ch);
+            } else {
+                out.push(ch);
+            }
             continue;
         }
         match chars.next() {
@@ -157,6 +162,10 @@ fn push_unknown(out: &mut String, esc: char) {
 /// quotes, backslash, and newline/tab/carriage-return get their escape form.
 fn push_decoded(out: &mut String, ch: char) {
     match ch {
+        '\u{7}' => out.push_str("\\a"),
+        '\u{8}' => out.push_str("\\b"),
+        '\u{b}' => out.push_str("\\v"),
+        '\u{c}' => out.push_str("\\f"),
         '"' => out.push_str("\\\""),
         '\'' => out.push_str("\\'"),
         '\\' => out.push_str("\\\\"),

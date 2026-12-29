@@ -819,7 +819,12 @@ label start:
             result.script,
             "label start:\n    narrator \"Hi {b}there{/b}.\"\n"
         );
-        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.line == 2 && w.message.contains("markup"))
+        );
     }
 
     #[test]

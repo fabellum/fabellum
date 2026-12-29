@@ -9,7 +9,7 @@
 //! are skipped with a warning; `language <name>` becomes `language "<name>"`.
 
 use crate::scan::Line;
-use crate::text::{find_string_span, is_definition_name, normalize_string, split_first_word};
+use crate::text::{find_string_span, is_definition_name, split_first_word};
 
 use super::{Mapped, Mapper};
 
@@ -213,8 +213,6 @@ impl Mapper {
             );
             return None;
         }
-        // Ren'Py escapes Fabellum cannot lex raw are rewritten (see
-        // [`normalize_string`]).
-        Some(normalize_string(string))
+        Some(self.text_literal(line, string))
     }
 }

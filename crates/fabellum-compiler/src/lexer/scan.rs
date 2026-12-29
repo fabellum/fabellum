@@ -80,7 +80,11 @@ impl<'a> Scan<'a> {
 
     /// Consumes the next character, keeping line/column positions up to date.
     fn next_char(&mut self) -> Option<char> {
-        let ch = self.chars.next()?;
+        let mut ch = self.chars.next()?;
+        if ch == '\r' {
+            self.chars.next_if_eq(&'\n');
+            ch = '\n';
+        }
         if ch == '\n' {
             self.line += 1;
             self.col = 0;
@@ -144,9 +148,7 @@ impl<'a> Scan<'a> {
         }
         if c == '\n' || c == '\r' {
             self.next_char();
-            if c == '\n' {
-                self.line_indent = 0;
-            }
+            self.line_indent = 0;
             return Ok(true);
         }
         if c == '#' {
@@ -165,10 +167,10 @@ impl<'a> Scan<'a> {
     /// Returns [`LexError`] on unexpected characters or malformed literals.
     fn scan_token(&mut self, c: char) -> Result<(), LexError> {
         match c {
-            ' ' | '\t' | '\r' => {
+            ' ' | '\t' => {
                 self.next_char();
             }
-            '\n' => {
+            '\n' | '\r' => {
                 self.next_char();
                 self.tokens.push(Token::Newline);
                 self.at_line_start = true;

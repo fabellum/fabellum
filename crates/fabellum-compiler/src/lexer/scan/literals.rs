@@ -22,7 +22,7 @@ impl Scan<'_> {
     }
 
     /// Consumes a quoted string literal, including both quotes, and pushes `Str`.
-    /// Decodes the escapes `\n`, `\t`, `\r`, `\"`, `\'`, `\\`.
+    /// Decodes \a, \b, \v, \f and the escapes `\n`, `\t`, `\r`, `\"`, `\'`, `\\`.
     ///
     /// # Errors
     ///
@@ -47,6 +47,10 @@ impl Scan<'_> {
                 return Err(Self::error_at(start, "unterminated string literal"));
             };
             match escaped {
+                'a' => text.push('\u{7}'),
+                'b' => text.push('\u{8}'),
+                'v' => text.push('\u{b}'),
+                'f' => text.push('\u{c}'),
                 'n' => text.push('\n'),
                 't' => text.push('\t'),
                 'r' => text.push('\r'),
@@ -147,7 +151,7 @@ impl Scan<'_> {
     /// Skips a `#` comment up to, but not including, the newline or end of input.
     pub(super) fn skip_comment(&mut self) {
         while let Some(&ch) = self.chars.peek() {
-            if ch == '\n' {
+            if matches!(ch, '\n' | '\r') {
                 break;
             }
             self.next_char();

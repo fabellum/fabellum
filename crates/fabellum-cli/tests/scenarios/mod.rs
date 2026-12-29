@@ -484,3 +484,49 @@ fn an_unfinished_expression_cannot_overwrite_a_story_with_its_prefix() {
         }
     }
 }
+
+#[test]
+fn carriage_return_story_plays_and_reports_the_original_line() {
+    let story = Story::build(
+        "cr-story",
+        "label start:\r    # comment\r    narrator \"first\"\r    narrator \"second\"\r\n    let n = 1\r    n /= 0\r",
+    );
+    let result = story.play_raw("");
+    assert_eq!(stdout_text(&result), "first\nsecond\n");
+    assert!(!result.status.success());
+    assert!(
+        stderr_text(&result).contains("story.fbl:6"),
+        "{}",
+        stderr_text(&result)
+    );
+}
+
+#[test]
+fn imported_continuations_keep_the_speaker_and_decode_text() {
+    let dir = Scratch::new("extend");
+    std::fs::write(
+        dir.path().join("story.rpy"),
+        r#"label start:
+    mei "Hi"
+    extend ' "friend"'
+    extend "!"
+    "Привет"
+    extend "\N{SPACE}мир"
+    "{b}[name]{/b}\b\f\v"
+"#,
+    )
+    .unwrap();
+    let imported = run(dir.path(), &["import", "story.rpy"]);
+    assert!(imported.status.success(), "{}", stderr_text(&imported));
+    let out = run(dir.path(), &["run"]);
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    assert_eq!(
+        stdout_text(&out),
+        "mei: Hi \"friend\"!\nПривет мир\n{b}[name]{/b}\u{8}\u{c}\u{b}\n"
+    );
+    let notes = stderr_text(&imported);
+    assert!(
+        notes.contains("line 7:") && notes.contains("markup") && notes.contains("interpolation"),
+        "{notes}"
+    );
+}

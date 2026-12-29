@@ -535,3 +535,21 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn mixed_newlines_preserve_indentation_comments_and_locations() {
+    let source =
+        "# intro\rlabel start:\r\n  \r    narrator \"one\\r\" # comment\r    narrator \"two\"\n";
+    let canonical = source.replace("\r\n", "\n").replace('\r', "\n");
+    assert_eq!(located(source).unwrap(), located(&canonical).unwrap());
+    let error = tokenize(&format!("{source}    ?")).unwrap_err();
+    assert_eq!((error.line, error.column), (6, 5));
+}
+
+#[test]
+fn decodes_control_escapes_inside_string_literals() {
+    assert_eq!(
+        tokenize(r#""\a\b\f\v\\b""#).unwrap(),
+        [Token::Str("\u{7}\u{8}\u{c}\u{b}\\b".into()), Token::Eof]
+    );
+}

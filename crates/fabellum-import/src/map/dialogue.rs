@@ -6,11 +6,13 @@
 
 use crate::scan::Line;
 use crate::text::{
-    find_string_span, is_definition_name, is_ident_start, normalize_string, normalize_strings,
-    quote_open, split_first_word,
+    find_string_span, is_definition_name, is_ident_start, normalize_strings, quote_open,
+    split_first_word,
 };
 
 use super::Mapper;
+
+mod content;
 
 impl Mapper {
     pub(super) fn other(&mut self, line: &Line) {
@@ -36,8 +38,8 @@ impl Mapper {
         };
         // Ren'Py escapes that Fabellum cannot lex raw (`\%` and friends) are
         // rewritten to their Fabellum form before the string is emitted.
-        let string = normalize_string(string);
-        let after = normalize_strings(line.text[end..].trim());
+        let string = self.text_literal(line, string);
+        let after = line.text[end..].trim();
         if after.is_empty() {
             // A bare string deeper than the innermost menu's child level
             // sits inside a choice body: there it is narration, not the
@@ -48,7 +50,7 @@ impl Mapper {
                 .is_some_and(|menu| menu.child_indent.is_some_and(|child| line.indent > child))
             {
                 self.clear_last_display();
-                self.emit(line, &format!("narrator {string}"));
+                self.speech(line, "narrator", &string);
                 return;
             }
             if let Some(menu) = self.menus.last_mut() {
@@ -65,7 +67,7 @@ impl Mapper {
                 return;
             }
             self.clear_last_display();
-            self.emit(line, &format!("narrator {string}"));
+            self.speech(line, "narrator", &string);
         } else if after == ":" {
             self.emit(line, &format!("{string}:"));
         } else if after.starts_with('"') || after.starts_with('\'') {
@@ -77,7 +79,15 @@ impl Mapper {
             let speaker = &string[1..string.len() - 1]; // Remove quotes
             if is_definition_name(speaker) {
                 self.clear_last_display();
-                self.emit(line, &format!("{speaker} {after}"));
+                if let Some((literal, _, end)) = find_string_span(after) {
+                    let text = self.text_literal(line, literal);
+                    if !after[end..].trim().is_empty() {
+                        self.warn(line, "trailing content dropped from dialogue");
+                    }
+                    self.speech(line, speaker, &text);
+                } else {
+                    self.error(line, "unterminated quoted dialogue");
+                }
             } else {
                 self.warn(
                     line,
@@ -85,6 +95,7 @@ impl Mapper {
                 );
             }
         } else {
+            let after = normalize_strings(after);
             let (word, rest) = split_first_word(&after);
             if word == "if" && rest.ends_with(':') {
                 self.warn(
@@ -95,7 +106,7 @@ impl Mapper {
             } else if word == "with" {
                 self.warn(line, "`with` dropped from narration");
                 self.clear_last_display();
-                self.emit(line, &format!("narrator {string}"));
+                self.speech(line, "narrator", &string);
             } else {
                 self.error(line, &format!("unsupported `{after}` after a string"));
             }
@@ -116,9 +127,7 @@ impl Mapper {
         // token's length) keeps multi-line continuations such as
         // `yes_action=ShowMenu('save')` — whose first token runs past the
         // opening quote — from panicking on an inverted byte range.
-        // Ren'Py escapes that Fabellum cannot lex raw are rewritten before
-        // the string is emitted (see [`normalize_string`]).
-        let string = normalize_string(string);
+        let string = self.text_literal(line, string);
         let before = &line.text[..start];
         let mut words = before.split_whitespace();
         let Some(character) = words.next() else {
@@ -137,6 +146,13 @@ impl Mapper {
             extras.remove(0);
         }
         let tail = line.text[end..].trim();
+        if character == "extend" {
+            if !extras.is_empty() || !tail.is_empty() {
+                self.warn(line, "extend attributes dropped");
+            }
+            self.extend_speech(line, &string);
+            return;
+        }
         if let Some(expr) = extras.first() {
             // The attribute becomes the sprite expression in `show`. Fabellum
             // Script can only lex plain identifier names, so a digit-leading
@@ -161,6 +177,104 @@ impl Mapper {
             self.warn(line, "`with` dropped from dialogue");
         }
         self.clear_last_display();
-        self.emit(line, &format!("{character} {string}"));
+        self.speech(line, character, &string);
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::import;
+
+    #[test]
+    fn extend_only_joins_an_adjacent_line_in_the_same_block() {
+        let result = import(
+            r#"label start:
+    extend "orphan"
+    "a"
+    pause
+    extend "after pause"
+    if 1 == 1:
+        "branch"
+    extend "outside"
+    "mei" 'say'
+    extend " it's"
+    extend ' done'
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            result.script,
+            "label start:\n    narrator \"a\"\n    pause\n    if 1 == 1:\n        narrator \"branch\"\n    mei 'say it\\'s done'\n"
+        );
+        assert_eq!(
+            result
+                .warnings
+                .iter()
+                .filter(|w| w.message.contains("extend"))
+                .map(|w| w.line)
+                .collect::<Vec<_>>(),
+            [2, 5, 8]
+        );
+    }
+
+    #[test]
+    fn literal_markers_and_backslashes_do_not_raise_warnings() {
+        let result = import(
+            r#"label start:
+    "escaped [[name] {{b} \\b \\N plain"
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            result.script,
+            r#"label start:
+    narrator "escaped [name] {b} \\b \\N plain"
+"#
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn unsupported_names_and_markup_are_visible_in_diagnostics() {
+        let result = import(
+            r#"translate ru strings:
+    old "hi"
+    new "[who] {b}hi{/b}"
+label start:
+    menu:
+        "\N{UNKNOWN NAME}":
+            pass
+"#,
+        )
+        .unwrap();
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.line == 3 && w.message.contains("interpolation"))
+        );
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.line == 6 && w.message.contains("Unicode"))
+        );
+        assert!(result.script.contains(r"\\N{UNKNOWN NAME}"));
+    }
+}
+
+#[test]
+fn imported_control_characters_remain_readable_in_source() {
+    let source = r#"image bg room = "art\bg.png"
+label start:
+    "a\a\b\f\v"
+"#;
+    let result = crate::import(source).unwrap();
+    assert_eq!(
+        result.script,
+        r#"image room = "art\\bg.png"
+label start:
+    narrator "a\a\b\f\v"
+"#
+    );
 }

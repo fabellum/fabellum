@@ -26,6 +26,8 @@ mod config;
 pub(super) struct Mapper {
     pub(super) screens: std::rc::Rc<super::Screens>,
     pub(super) out: Vec<String>,
+    /// Indentation of the immediately preceding extendable dialogue line.
+    pub(super) speech_indent: Option<usize>,
     pub(super) warnings: Vec<Diagnostic>,
     pub(super) errors: Vec<Diagnostic>,
     /// Indentation of a config block whose body is being skipped.
@@ -145,6 +147,9 @@ impl Mapper {
     pub(super) fn line(&mut self, line: &Line) {
         if self.continue_statement(line) {
             return;
+        }
+        if split_first_word(&line.text).0 != "extend" {
+            self.speech_indent = None;
         }
         // Lines indented deeper than an open `transform` header are its
         // properties; the first shallower line ends the block.
