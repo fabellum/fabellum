@@ -106,7 +106,11 @@ impl TextureBook {
         }
     }
 
-    fn upload(&mut self, path: &str, image: &Image) -> Rc<Texture2D> {
+    fn upload(&mut self, path: &str, image: &Image, preloaded: bool) -> Rc<Texture2D> {
+        if self.verbose {
+            let action = if preloaded { "preloaded" } else { "loaded" };
+            eprintln!("fabellum: {action} {path}");
+        }
         self.book.insert(
             path.to_owned(),
             Texture2D::from_image(image),
@@ -160,16 +164,9 @@ impl TextureBook {
                 break;
             };
             let path = &request.candidates[0];
-            // A foreground request may have finished while this was queued.
-            if self.book.get(path).is_some() {
-                continue;
-            }
             match request.future.as_mut().poll(&mut cx) {
                 Poll::Ready(Ok(image)) => {
-                    if self.verbose {
-                        eprintln!("fabellum: preloaded {path}");
-                    }
-                    self.upload(path, &image);
+                    self.upload(path, &image, true);
                 }
                 Poll::Ready(Err(_)) => {
                     self.book.failed(path, Instant::now());
@@ -200,11 +197,20 @@ impl TextureBook {
                 continue;
             }
             attempted = true;
-            if let Ok(image) = load_image(path).await {
-                if self.verbose {
-                    eprintln!("fabellum: loaded {path}");
-                }
-                let texture = self.upload(path, &image);
+            // A scene or sprite may be needed before the next frame.
+            // Resume its exact request, leaving unrelated preloads queued.
+            let queued = self
+                .pending
+                .iter()
+                .position(|p| &p.candidates[0] == path)
+                .and_then(|index| self.pending.remove(index));
+            let preloaded = queued.is_some();
+            let result = match queued {
+                Some(request) => request.future.await,
+                None => load_image(path).await,
+            };
+            if let Ok(image) = result {
+                let texture = self.upload(path, &image, preloaded);
                 self.book.trim();
                 return Some(texture);
             }
@@ -333,5 +339,36 @@ fn background_work_is_spread_over_frames() {
     for expected in [4, 8, 12] {
         book.frame(std::iter::empty());
         assert_eq!(count.get(), expected);
+    }
+}
+
+#[test]
+fn immediate_scene_reuses_the_queued_request_before_or_after_its_first_poll() {
+    for started in [false, true] {
+        let mut book = TextureBook::new(false);
+        let scene = scene_candidates("street", None);
+        let sprite = character_candidates("mei", Some("happy"));
+        let polls = Rc::new(std::cell::Cell::new(0));
+        let observed = polls.clone();
+        book.preload(&scene);
+        book.pending[0].future = Box::pin(std::future::poll_fn(move |cx| {
+            observed.set(observed.get() + 1);
+            if observed.get() == 1 {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            } else {
+                Poll::Ready(Err(Error::UnknownError("missing scene")))
+            }
+        }));
+        if started {
+            book.poll_pending();
+        }
+        book.preload(&sprite);
+        // The fake scene fails without requiring a graphics context. A fresh
+        // macroquad request would need a window and skip the queued future.
+        assert!(fabellum_runtime::block_on(book.load(&scene)).is_none());
+        assert_eq!(polls.get(), 2);
+        assert_eq!(book.pending.len(), 1);
+        assert_eq!(book.pending[0].candidates, sprite);
     }
 }

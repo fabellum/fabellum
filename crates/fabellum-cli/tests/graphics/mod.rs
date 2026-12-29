@@ -207,16 +207,30 @@ fn a_graphics_game_preloads_assets_in_the_background() {
         32,
         [200, 120, 120],
     );
-    let play = play(dir);
-    let played = stderr_text(&play);
-    assert!(
-        played.contains("preloaded assets/scenes/street.png"),
-        "the preloaded backdrop was not picked up: {played}"
-    );
-    assert!(
-        played.contains("preloaded assets/characters/mei_happy.png"),
-        "the preloaded sprite was not picked up: {played}"
-    );
+    let frames = dir.join("frames");
+    std::fs::create_dir(&frames).unwrap();
+    let output = Command::new(build(dir))
+        .current_dir(dir.join("demo"))
+        .env("FBL_AUTOCLOSE", "1")
+        .env("FBL_SMOKE_FRAMES", &frames)
+        .output()
+        .unwrap();
+    let played = stderr_text(&output);
+    assert!(output.status.success(), "{played}");
+    for path in [
+        "assets/scenes/street.png",
+        "assets/characters/mei_happy.png",
+    ] {
+        let messages: Vec<_> = played.lines().filter(|line| line.ends_with(path)).collect();
+        assert_eq!(
+            messages,
+            [format!("fabellum: preloaded {path}")],
+            "{played}"
+        );
+    }
+    let first = Frame::read(&frames.join("1.png"));
+    first.expect_color(120, 300, [30, 34, 66]);
+    first.expect_color(480, 300, [200, 120, 120]);
 }
 
 #[test]
