@@ -31,9 +31,16 @@ fn main() -> io::Result<()> {
         "crates/fabellum-video/assets/fonts/LICENSE".into(),
         "crates/fabellum-video/assets/fonts/DejaVuSans.ttf".into(),
     ];
-    for name in ["fabellum-runtime", "fabellum-video"] {
-        files.push(format!("crates/{name}/Cargo.toml"));
-        let src = format!("../../crates/{name}/src");
+    files.push("vendor/quad-snd/LICENSE".into());
+    files.push("vendor/quad-snd/README.md".into());
+    files.push("vendor/quad-snd/build.rs".into());
+    for name in [
+        "crates/fabellum-runtime",
+        "crates/fabellum-video",
+        "vendor/quad-snd",
+    ] {
+        files.push(format!("{name}/Cargo.toml"));
+        let src = format!("../../{name}/src");
         println!("cargo:rerun-if-changed={src}");
         collect(Path::new(&src), &mut files)?;
     }

@@ -22,7 +22,9 @@ pub(super) fn install(build: &Path, graphics: bool) -> io::Result<()> {
     let root = build.join("sdk");
     directory(&root)?;
     for &(relative, data) in FILES {
-        if !graphics && relative.starts_with("crates/fabellum-video/") {
+        if !graphics
+            && (relative.starts_with("crates/fabellum-video/") || relative.starts_with("vendor/"))
+        {
             continue;
         }
         let mut path = root.clone();
@@ -66,6 +68,8 @@ fn directory(path: &Path) -> io::Result<()> {
 fn bundle_includes_both_crates_and_font_license() {
     for file in [
         "crates/fabellum-runtime/src/lib.rs",
+        "vendor/quad-snd/src/mixer.rs",
+        "vendor/quad-snd/LICENSE",
         "crates/fabellum-video/src/lib.rs",
         "crates/fabellum-video/assets/fonts/LICENSE",
         "crates/fabellum-video/assets/fonts/DejaVuSans.ttf",

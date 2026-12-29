@@ -79,6 +79,12 @@ impl Stamp {
     }
 }
 
+// Macroquad narrows decoded dimensions to u16 but retains the full RGBA buffer.
+fn valid_rgba(image: &Image) -> bool {
+    let pixels = usize::from(image.width) * usize::from(image.height);
+    pixels != 0 && pixels.checked_mul(4) == Some(image.bytes.len())
+}
+
 const BUDGET: usize = 256 * 1024 * 1024;
 
 pub(crate) struct TextureBook {
@@ -165,10 +171,10 @@ impl TextureBook {
             };
             let path = &request.candidates[0];
             match request.future.as_mut().poll(&mut cx) {
-                Poll::Ready(Ok(image)) => {
+                Poll::Ready(Ok(image)) if valid_rgba(&image) => {
                     self.upload(path, &image, true);
                 }
-                Poll::Ready(Err(_)) => {
+                Poll::Ready(_) => {
                     self.book.failed(path, Instant::now());
                     if request.candidates.len() > 1 {
                         self.queue(&request.candidates[1..]);
@@ -209,7 +215,7 @@ impl TextureBook {
                 Some(request) => request.future.await,
                 None => load_image(path).await,
             };
-            if let Ok(image) = result {
+            if let Some(image) = result.ok().filter(valid_rgba) {
                 let texture = self.upload(path, &image, preloaded);
                 self.book.trim();
                 return Some(texture);
@@ -370,5 +376,33 @@ fn immediate_scene_reuses_the_queued_request_before_or_after_its_first_poll() {
         assert_eq!(polls.get(), 2);
         assert_eq!(book.pending.len(), 1);
         assert_eq!(book.pending[0].candidates, sprite);
+    }
+}
+
+#[test]
+fn rejects_png_dimensions_truncated_by_the_decoder_before_gpu_upload() {
+    for (width, height) in [(65_536, 1), (1, 65_536), (65_537, 1)] {
+        let mut bytes = Vec::new();
+        {
+            let encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&vec![0; usize::try_from(width * height).unwrap()])
+                .unwrap();
+        }
+        for background in [true, false] {
+            let mut book = TextureBook::new(false);
+            let paths = [String::from("preview.png")];
+            book.preload(&paths);
+            let decoded = Image::from_file_with_format(&bytes, None);
+            book.pending[0].future = Box::pin(std::future::ready(decoded));
+            if background {
+                book.poll_pending();
+            } else {
+                assert!(fabellum_runtime::block_on(book.load(&paths)).is_none());
+            }
+            assert!(book.cached(&paths[0]).is_none());
+        }
     }
 }

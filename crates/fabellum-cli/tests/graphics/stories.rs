@@ -20,7 +20,8 @@ stories! {
     narrator "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
 "#;
 
-    EVICTION = r#"image cg_damaged = "assets/damaged.png"
+    EVICTION = r#"image cg_wide = "assets/wide.png"
+image cg_damaged = "assets/damaged.png"
 label start:
     scene studio
     pause

@@ -267,8 +267,13 @@ fn a_scene_reloads_after_eviction_and_a_corrupt_gallery_tile_is_skipped() {
     let game = project.path().join("demo");
     assets(&game);
     write_png(&game.join("assets/scenes/beach.png"), 16, 16, REAR);
+    write_png(&game.join("assets/wide.png"), 65_536, 1, REAR);
     std::fs::write(game.join("assets/damaged.png"), b"broken").unwrap();
-    std::fs::write(game.join("achievements.json"), r#"["cg_damaged"]"#).unwrap();
+    std::fs::write(
+        game.join("achievements.json"),
+        r#"["cg_damaged","cg_wide"]"#,
+    )
+    .unwrap();
     std::fs::write(game.join("story.fbl"), super::stories::EVICTION).unwrap();
     let frames = game.join("frames");
     std::fs::create_dir(&frames).unwrap();
@@ -289,6 +294,11 @@ fn a_scene_reloads_after_eviction_and_a_corrupt_gallery_tile_is_skipped() {
     assert_eq!(
         log.matches("could not load asset assets/damaged.png")
             .count(),
+        1,
+        "{log}"
+    );
+    assert_eq!(
+        log.matches("could not load asset assets/wide.png").count(),
         1,
         "{log}"
     );
