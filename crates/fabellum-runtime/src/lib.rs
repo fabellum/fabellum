@@ -8,6 +8,7 @@
 
 pub use serde;
 pub mod achievements;
+mod atomic;
 pub mod exec;
 pub mod game;
 pub mod journal;

@@ -171,10 +171,12 @@ async fn perform<R: Renderer>(game: &mut Game<R>, action: Action) -> Result<Even
         Action::Overlay => game.overlay().await,
         Action::MainMenu(on) => game.set_main_menu(on),
         Action::Gallery => game.gallery().await,
-        Action::Unlock(name) => crate::achievements::try_unlock(&name)
+        Action::Unlock(name) => game
+            .achievements
+            .unlock(&name)
             .map_err(|e| StoryError::AchievementWrite(name, e.kind()))?,
         Action::IsUnlocked(name) => {
-            return Ok(Event::Answer(crate::achievements::is_unlocked(&name)));
+            return Ok(Event::Answer(game.achievements.is_unlocked(&name)));
         }
         Action::HasSave(_) | Action::Load(_) | Action::Save(_) | Action::Finished => {
             return Err(StoryError::UnexpectedEvent);

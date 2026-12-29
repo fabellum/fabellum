@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 /// Presentation and input adapter shared by terminal and graphics games.
 pub struct Game<R> {
+    pub(crate) achievements: crate::achievements::Store,
     images: Vec<(String, String)>,
     transforms: Vec<Transform>,
     tables: HashMap<String, HashMap<String, String>>,
@@ -48,6 +49,7 @@ impl<R: Renderer> Game<R> {
     #[must_use]
     pub fn with_renderer(renderer: R) -> Self {
         Self {
+            achievements: crate::achievements::Store::default(),
             images: Vec::new(),
             transforms: Vec::new(),
             tables: HashMap::new(),
@@ -119,14 +121,14 @@ impl<R: Renderer> Game<R> {
     /// The gallery entries: every `cg_` image definition in registration
     /// order, its title the name without the prefix, its lock state from the
     /// achievement store.
-    fn gallery_items(&self) -> Vec<GalleryItem> {
+    fn gallery_items(&mut self) -> Vec<GalleryItem> {
         self.images
             .iter()
             .filter(|(name, _)| name.starts_with("cg_"))
             .map(|(name, path)| GalleryItem {
                 title: gallery_title(name),
                 path: path.clone(),
-                unlocked: crate::achievements::is_unlocked(name),
+                unlocked: self.achievements.is_unlocked(name),
             })
             .collect()
     }

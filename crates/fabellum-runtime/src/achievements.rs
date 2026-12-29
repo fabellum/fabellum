@@ -6,14 +6,14 @@
 //! [`unlock`] records a name in `achievements.json` under the game's working
 //! directory — a JSON array of strings, deduplicated — and announces the
 //! first unlock on stderr; [`is_unlocked`] gates content on the store.
-//! Transpiled code reaches them through the prelude as
-//! `$ unlock("gallery_art")` and `if is_unlocked("gallery_art"):`. The
-//! built-in `gallery` statement (spec §4.12b) lists the game's `cg_` image
+//! The machine driver and gallery share a per-game cache. Standalone
+//! helpers read the latest disk state. The gallery lists the game's `cg_` image
 //! definitions gated on this store.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -25,68 +25,138 @@ const STORE: &str = "achievements.json";
 /// Failures (unwritable store, full disk) warn on stderr and leave the story
 /// running.
 pub fn unlock(name: &str) {
-    if let Err(error) = try_unlock(name) {
+    if let Err(error) = Store::default().unlock(name) {
         eprintln!("fabellum: cannot record {name} ({error})");
     }
 }
 
-pub(crate) fn try_unlock(name: &str) -> io::Result<()> {
-    if record(Path::new(STORE), name)? {
-        eprintln!("fabellum: unlocked {name}");
+/// Each game owns its cache independently of saves and rollback.
+pub(crate) struct Store {
+    path: PathBuf,
+    names: Option<HashSet<String>>,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        Self {
+            path: STORE.into(),
+            names: None,
+        }
     }
-    Ok(())
+}
+
+impl Store {
+    pub(crate) fn is_unlocked(&mut self, name: &str) -> bool {
+        if let Some(names) = &self.names {
+            return names.contains(name);
+        }
+        let Ok(items) = read(&self.path) else {
+            return false;
+        };
+        let names: HashSet<_> = items.into_iter().collect();
+        let found = names.contains(name);
+        self.names = Some(names);
+        found
+    }
+
+    pub(crate) fn unlock(&mut self, name: &str) -> io::Result<()> {
+        // Refresh on writes so another session's earlier additions survive.
+        let (added, items) = record(&self.path, name)?;
+        self.names = Some(items.into_iter().collect());
+        if added {
+            eprintln!("fabellum: unlocked {name}");
+        }
+        Ok(())
+    }
 }
 
 /// Whether achievement `name` is in the store; a missing or corrupt store
 /// holds nothing.
 #[must_use]
 pub fn is_unlocked(name: &str) -> bool {
-    is_recorded(Path::new(STORE), name)
+    Store::default().is_unlocked(name)
 }
 
 /// Appends `name` to the store at `path` unless it is already there,
 /// reporting whether the name is new. A corrupt store is rewritten from
 /// scratch.
-fn record(path: &Path, name: &str) -> io::Result<bool> {
-    let mut stored = read(path);
+fn record(path: &Path, name: &str) -> io::Result<(bool, Vec<String>)> {
+    let mut stored = read(path)?;
     if stored.iter().any(|item| item == name) {
-        return Ok(false);
+        return Ok((false, stored));
     }
     stored.push(name.to_string());
-    let text = serde_json::to_string(&stored).map_err(io::Error::other)?;
-    fs::write(path, text)?;
-    Ok(true)
+    let bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
+    crate::atomic::replace(path, crate::atomic::generation()?, &bytes)?;
+    Ok((true, stored))
 }
 
-/// Whether `name` appears in the store at `path`.
-fn is_recorded(path: &Path, name: &str) -> bool {
-    read(path).iter().any(|item| item == name)
-}
-
-/// Reads the store at `path`: a JSON array of names, or nothing when the
-/// file is missing or corrupt.
-fn read(path: &Path) -> Vec<String> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Vec::new();
+fn read(path: &Path) -> io::Result<Vec<String>> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else {
-        return Vec::new();
+    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(Vec::new());
     };
-    items
+    Ok(items
         .iter()
         .filter_map(|item| item.as_str().map(str::to_string))
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_recorded, record};
+    use super::Store;
     use std::fs;
     use std::path::{Path, PathBuf};
 
+    fn store(path: &Path) -> Store {
+        Store {
+            path: path.into(),
+            names: None,
+        }
+    }
+
+    #[test]
+    fn queries_share_a_session_and_unlock_refreshes_it() {
+        let path = scratch("session");
+        let mut game = store(&path);
+        game.unlock("first").unwrap();
+        store(&path).unlock("second").unwrap();
+        assert!(!game.is_unlocked("second"));
+        game.unlock("third").unwrap();
+        assert!(game.is_unlocked("second"));
+        assert!(game.is_unlocked("third"));
+        assert_eq!(stored_names(&path), ["first", "second", "third"]);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn failed_unlock_preserves_the_cached_names_and_can_be_retried() {
+        let path = scratch("failure");
+        let mut game = store(&path);
+        game.unlock("first").unwrap();
+        let backup = path.with_extension("bak");
+        fs::rename(&path, &backup).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(game.unlock("second").is_err());
+        assert!(game.is_unlocked("first"));
+        assert!(!game.is_unlocked("second"));
+        fs::remove_dir(&path).unwrap();
+        fs::rename(backup, &path).unwrap();
+        game.unlock("second").unwrap();
+        assert_eq!(stored_names(&path), ["first", "second"]);
+        fs::remove_file(path).unwrap();
+    }
+
     /// A fresh store path; leftovers from earlier runs are removed.
     fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("fbl-achievements-{name}.json"));
+        let path = std::env::temp_dir().join(format!(
+            "fbl-achievements-{}-{name}.json",
+            std::process::id()
+        ));
         let _ = fs::remove_file(&path);
         path
     }
@@ -99,18 +169,18 @@ mod tests {
     #[test]
     fn recording_a_new_name_creates_the_store() {
         let path = scratch("new");
-        assert!(record(&path, "first_visit").expect("writable store"));
+        store(&path).unlock("first_visit").unwrap();
         assert_eq!(stored_names(&path), ["first_visit"]);
-        assert!(is_recorded(&path, "first_visit"));
-        assert!(!is_recorded(&path, "other"));
+        assert!(store(&path).is_unlocked("first_visit"));
+        assert!(!store(&path).is_unlocked("other"));
         let _ = fs::remove_file(&path);
     }
 
     #[test]
     fn recording_twice_stores_the_name_once() {
         let path = scratch("dup");
-        assert!(record(&path, "art").expect("writable store"));
-        assert!(!record(&path, "art").expect("writable store"));
+        store(&path).unlock("art").unwrap();
+        store(&path).unlock("art").unwrap();
         assert_eq!(stored_names(&path), ["art"]);
         let _ = fs::remove_file(&path);
     }
@@ -119,7 +189,7 @@ mod tests {
     fn recording_appends_and_keeps_order() {
         let path = scratch("order");
         for name in ["prologue", "art", "ending"] {
-            assert!(record(&path, name).expect("writable store"));
+            store(&path).unlock(name).unwrap();
         }
         assert_eq!(stored_names(&path), ["prologue", "art", "ending"]);
         let _ = fs::remove_file(&path);
@@ -128,7 +198,7 @@ mod tests {
     #[test]
     fn a_missing_store_holds_nothing_and_is_not_created() {
         let path = scratch("missing");
-        assert!(!is_recorded(&path, "anything"));
+        assert!(!store(&path).is_unlocked("anything"));
         assert!(!path.exists());
     }
 
@@ -136,8 +206,8 @@ mod tests {
     fn a_corrupt_store_reads_empty_and_is_rewritten_on_record() {
         let path = scratch("corrupt");
         fs::write(&path, "{ not json").expect("write junk");
-        assert!(!is_recorded(&path, "x"));
-        assert!(record(&path, "x").expect("writable store"));
+        assert!(!store(&path).is_unlocked("x"));
+        store(&path).unlock("x").unwrap();
         assert_eq!(stored_names(&path), ["x"]);
         let _ = fs::remove_file(&path);
     }

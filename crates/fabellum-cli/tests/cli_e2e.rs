@@ -1164,6 +1164,10 @@ fn achievements_persist_across_runs() {
          narrator \"never\"\n",
     )
     .expect("write story");
+    let store = scratch.path().join("demo/achievements.json");
+    let previous = scratch.path().join("previous.json");
+    std::fs::write(&store, r#"["prior"]"#).unwrap();
+    std::fs::hard_link(&store, &previous).unwrap();
     let out = run(scratch.path(), &["run", "demo"]);
     assert!(out.status.success(), "{}", stderr_text(&out));
     let played = stdout_text(&out);
@@ -1172,7 +1176,11 @@ fn achievements_persist_across_runs() {
     assert!(!played.contains("never"), "{played}");
     let notes = stderr_text(&out);
     assert!(notes.contains("fabellum: unlocked first_visit"), "{notes}");
-    assert!(scratch.path().join("demo/achievements.json").is_file());
+    assert_eq!(std::fs::read_to_string(previous).unwrap(), r#"["prior"]"#);
+    assert_eq!(
+        std::fs::read_to_string(store).unwrap(),
+        r#"["prior","first_visit"]"#
+    );
     // Second run: the store persists — the gate still opens, but the
     // achievement is announced only once.
     let again = run(scratch.path(), &["run", "demo"]);

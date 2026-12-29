@@ -4,9 +4,8 @@
 //! JSON is the commit point. Each thumbnail has an immutable generation,
 //! so a reader can never see a previous checkpoint with the next picture.
 
-use std::io::Write;
+use crate::atomic::{generation, put, replace};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 pub(super) const ROOT: &str = "saves/fsm";
@@ -28,28 +27,12 @@ pub(super) fn image(path: &Path, id: u64) -> PathBuf {
     path.with_extension(format!("{id:x}.png"))
 }
 
-fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = fs::File::create_new(path)?;
-    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        let _ = fs::remove_file(path);
-        return Err(err);
-    }
-    Ok(())
-}
-
 pub(super) fn commit(
     path: &Path,
     png: Option<&[u8]>,
     encode: impl FnOnce(Option<u64>) -> io::Result<Vec<u8>>,
 ) -> io::Result<()> {
-    let id = u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_nanos(),
-    )
-    .map_err(io::Error::other)?;
-    let temp = path.with_extension(format!("{id:x}.tmp"));
+    let id = generation()?;
     let preview = image(path, id);
     if let Some(bytes) = png {
         put(&preview, bytes)?;
@@ -58,12 +41,7 @@ pub(super) fn commit(
         if data.len() as u64 > LIMIT {
             return Err(io::Error::other("save too large"));
         }
-        put(&temp, &data)?;
-        let result = fs::rename(&temp, path);
-        if result.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        result
+        replace(path, id, &data)
     });
     if result.is_err() && png.is_some() {
         let _ = fs::remove_file(preview);
