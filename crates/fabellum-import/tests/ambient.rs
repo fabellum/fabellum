@@ -42,11 +42,20 @@ fn play_ambient_fadeout_crossfades_onto_the_new_track() {
 }
 
 #[test]
-fn play_ambient_with_a_dynamic_name_warns_and_maps_nothing() {
+fn play_ambient_with_a_variable_name_maps_as_a_computed_name() {
     let result = import("label start:\n    play ambient crowd_bg\n").expect("import");
-    assert_eq!(result.script, "label start:\n    pass\n");
-    assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
-    assert!(result.warnings[0].message.contains("dynamic"));
+    assert_eq!(
+        result.script,
+        "let crowd_bg = \"\"\nlabel start:\n    ambient crowd_bg\n"
+    );
+    assert!(
+        result
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("never introduced")),
+        "{:?}",
+        result.warnings
+    );
 }
 
 #[test]

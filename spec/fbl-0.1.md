@@ -800,6 +800,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `menu:` + choices     | `menu:` + choices          | identical structure                     |
 | `play music "song"`   | `music "song"`             | looping background music                |
 | `play ambient "rain" fadein 2` | `ambient "rain" fadein 2` | both looping channels support fades |
+| `play music theme`      | `music theme`              | a non-literal name is computed (§4.11); a name nothing introduces is declared as a phantom `let theme = ""` |
 | `stop music`          | `music stop`               | stops the music                         |
 | `play sound "click"`  | `sound "click"`            | one-shot sound effect                   |
 | `stop sound fadeout 1` | `sound stop fadeout 1` | stop all effects, optionally fading out |

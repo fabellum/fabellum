@@ -2253,16 +2253,19 @@ label start:
     }
 
     #[test]
-    fn a_dynamic_play_is_skipped_with_a_warning() {
+    fn a_dynamic_play_maps_as_a_computed_name() {
         let result = imported(
             "label start:\n    play music t6 fadeout 1\n    play sound click\n    \"done\"\n",
         );
-        assert_eq!(result.script, "label start:\n    narrator \"done\"\n");
+        assert_eq!(
+            result.script,
+            "let click = \"\"\nlet t6 = \"\"\nlabel start:\n    music t6 fadeout 1\n    sound click\n    narrator \"done\"\n"
+        );
         assert_eq!(
             result
                 .warnings
                 .iter()
-                .filter(|w| w.message.contains("play"))
+                .filter(|w| w.message.contains("never introduced"))
                 .count(),
             2,
             "{:?}",

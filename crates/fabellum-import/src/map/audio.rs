@@ -4,9 +4,9 @@
 //! Audio and timing statements: `play`, `voice`, `stop`, and `pause`.
 
 use crate::scan::Line;
-use crate::text::{find_string_span, is_fbl_number, normalize_string};
+use crate::text::{find_string_span, is_fbl_number, is_ident_start, normalize_string};
 
-use super::Mapper;
+use super::{Mapper, condition};
 
 impl Mapper {
     pub(super) fn play(&mut self, line: &Line, tail: &str) {
@@ -23,10 +23,7 @@ impl Mapper {
             return;
         }
         let Some((string, start, end)) = find_string_span(tail) else {
-            self.warn(
-                line,
-                "`play` skipped; only literal file paths map, dynamic audio names do not",
-            );
+            self.play_dynamic(line, kind, tail);
             return;
         };
         let before: Vec<&str> = tail[..start].split_whitespace().skip(1).collect();
@@ -43,6 +40,46 @@ impl Mapper {
             self.warn(line, "extra `play` details dropped");
         }
         self.emit(line, &format!("{kind} {}{fades}", normalize_string(string)));
+    }
+
+    /// Maps a Ren'Py audio name that is not a string literal — a variable
+    /// or expression, typically set in a `python:` block the import skips —
+    /// onto a Fabellum computed name (spec §4.11). The names it reads
+    /// become phantom `let` declarations when nothing introduces them, the
+    /// same way an undeclared condition read does.
+    fn play_dynamic(&mut self, line: &Line, kind: &str, tail: &str) {
+        let words: Vec<&str> = tail.split_whitespace().skip(1).collect();
+        let split = words
+            .iter()
+            .position(|word| matches!(*word, "fadein" | "fadeout"))
+            .unwrap_or(words.len());
+        let expr = words[..split].join(" ");
+        let after = &words[split..];
+        if expr.is_empty() || !is_ident_start(&expr) || !condition::is_fabellum(&expr) {
+            self.warn(
+                line,
+                "`play` skipped; only literal file paths and Fabellum expressions map",
+            );
+            return;
+        }
+        let found = condition::reads(&expr, &self.kinds);
+        for (name, _) in &found {
+            self.remember_kind(name, condition::ReadKind::Str);
+        }
+        self.reads.extend(
+            found
+                .into_iter()
+                .map(|(name, _)| (name, condition::ReadKind::Str)),
+        );
+        let fades = if kind == "sound" {
+            if !after.is_empty() {
+                self.warn(line, "extra `play` details dropped");
+            }
+            String::new()
+        } else {
+            self.fades(line, after, true)
+        };
+        self.emit(line, &format!("{kind} {expr}{fades}"));
     }
 
     fn fades(&mut self, line: &Line, mut words: &[&str], playing: bool) -> String {
