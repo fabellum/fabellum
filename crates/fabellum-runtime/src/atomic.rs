@@ -27,6 +27,24 @@ pub(crate) fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Persist the directory entry, including relative files in the game root.
+#[cfg(unix)]
+pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::File::open(dir)?.sync_all()
+}
+
+// std offers no portable directory flush. Keep file sync and atomic rename.
+#[cfg(not(unix))]
+pub(crate) fn sync_parent(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Only publish here. Callers must sync the parent after success, outside
+/// any error handler that removes files referenced by the new document.
 pub(crate) fn replace(path: &Path, id: u64, data: &[u8]) -> io::Result<()> {
     let temp = path.with_extension(format!("{id:x}.tmp"));
     put(&temp, data)?;

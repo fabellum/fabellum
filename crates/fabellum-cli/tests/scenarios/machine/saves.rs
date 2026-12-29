@@ -56,6 +56,10 @@ fn native_slots_validate_before_load_and_resume_nested_calls() {
     let bytes = fs::read(&file).unwrap();
     let valid: Value = serde_json::from_slice(&bytes).unwrap();
     assert!(dir.join("61.json").exists());
+    // Simulate interruption before the next rename. Only the published
+    // slot may appear in the overlay or supply a thumbnail on restart.
+    fs::write(dir.join("41.dead.tmp"), b"{").unwrap();
+    fs::write(dir.join("41.dead.png"), b"unpublished").unwrap();
     for _ in 0..2 {
         let out = stdout_text(&story.play("2\n"));
         assert!(
@@ -77,6 +81,7 @@ fn native_slots_validate_before_load_and_resume_nested_calls() {
         list.contains("Load slot A") && list.contains("Load slot a"),
         "{list}"
     );
+    assert_eq!(list.matches("Load slot A").count(), 1);
     for (field, bad) in [
         ("/story/stack", json!([])),
         ("/version", json!(0)),

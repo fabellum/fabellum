@@ -165,7 +165,12 @@ pub(super) fn write<S: Durable>(
         Some(Action::Pause(left)) => Wait::Pause(left),
         _ => return Err(io::Error::other("not at a save boundary")),
     };
-    fs::create_dir_all(files::ROOT)?;
+    let root = Path::new(files::ROOT);
+    fs::create_dir_all(root)?;
+    // Include both saves/ and fsm/, even on a retry after a failed sync.
+    for dir in root.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        crate::atomic::sync_parent(dir)?;
+    }
     let path = files::path(slot);
     let old = read::<S>(&path).and_then(|s| s.image());
     files::commit(&path, png, |thumbnail| {

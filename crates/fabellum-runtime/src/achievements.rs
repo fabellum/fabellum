@@ -83,11 +83,14 @@ pub fn is_unlocked(name: &str) -> bool {
 fn record(path: &Path, name: &str) -> io::Result<(bool, Vec<String>)> {
     let mut stored = read(path)?;
     if stored.iter().any(|item| item == name) {
+        // A previous rename may have succeeded before its flush failed.
+        crate::atomic::sync_parent(path)?;
         return Ok((false, stored));
     }
     stored.push(name.to_string());
     let bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
     crate::atomic::replace(path, crate::atomic::generation()?, &bytes)?;
+    crate::atomic::sync_parent(path)?;
     Ok((true, stored))
 }
 

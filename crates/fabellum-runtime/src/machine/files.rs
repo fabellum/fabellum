@@ -32,25 +32,93 @@ pub(super) fn commit(
     png: Option<&[u8]>,
     encode: impl FnOnce(Option<u64>) -> io::Result<Vec<u8>>,
 ) -> io::Result<()> {
+    commit_with(path, png, encode, crate::atomic::sync_parent)
+}
+
+fn commit_with(
+    path: &Path,
+    png: Option<&[u8]>,
+    encode: impl FnOnce(Option<u64>) -> io::Result<Vec<u8>>,
+    mut flush: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let id = generation()?;
-    let preview = image(path, id);
+    let data = encode(png.map(|_| id))?;
+    if data.len() as u64 > LIMIT {
+        return Err(io::Error::other("save too large"));
+    }
     if let Some(bytes) = png {
+        let preview = image(path, id);
         put(&preview, bytes)?;
-    }
-    let result = encode(png.map(|_| id)).and_then(|data| {
-        if data.len() as u64 > LIMIT {
-            return Err(io::Error::other("save too large"));
+        if let Err(error) = flush(&preview).and_then(|()| replace(path, id, &data)) {
+            let _ = fs::remove_file(preview);
+            return Err(error);
         }
-        replace(path, id, &data)
-    });
-    if result.is_err() && png.is_some() {
-        let _ = fs::remove_file(preview);
+    } else {
+        replace(path, id, &data)?;
     }
-    result
+    // Even on flush failure the published JSON may already be visible.
+    // Keep both generations until we know which one survived.
+    flush(path)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    // A crash discards directory changes since the last successful sync.
+    // Model both possible outcomes of an interrupted final flush.
+    #[test]
+    fn crash_recovery_keeps_a_matching_preview_at_each_boundary() {
+        for stop in 1..=3 {
+            let dir = std::env::temp_dir().join(format!("fbl-crash-{}-{stop}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            let slot = dir.join("41.json");
+            let encode = |id: Option<u64>| Ok(id.unwrap().to_le_bytes().to_vec());
+            commit(&slot, Some(b"old"), encode).unwrap();
+            let pair = || {
+                let id = u64::from_le_bytes(fs::read(&slot).unwrap().try_into().unwrap());
+                (id, fs::read(image(&slot, id)).unwrap())
+            };
+            let old = pair();
+            let mut durable = old.clone();
+            let mut step = 0;
+            let result = commit_with(&slot, Some(b"new"), encode, |entry| {
+                step += 1;
+                if step == 1 {
+                    assert_eq!(pair(), old);
+                    assert_eq!(fs::read(entry).unwrap(), b"new");
+                } else {
+                    assert_eq!(entry, slot);
+                    assert_eq!(pair().1, b"new");
+                }
+                if step == stop {
+                    return Err(io::Error::other("interrupted sync"));
+                }
+                durable = pair();
+                Ok(())
+            });
+            assert_eq!(result.is_ok(), stop == 3);
+            assert_eq!(durable.1, if stop == 3 { b"new" } else { b"old" });
+            assert_eq!(pair().1, if stop == 1 { b"old" } else { b"new" });
+            assert_eq!(fs::read(image(&slot, old.0)).unwrap(), b"old");
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn slot_without_preview_reports_a_failed_directory_sync() {
+        let dir = std::env::temp_dir().join(format!("fbl-no-png-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let slot = dir.join("41.json");
+        let result = commit_with(
+            &slot,
+            None,
+            |_| Ok(b"new".to_vec()),
+            |_| Err(io::Error::other("interrupted sync")),
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read(slot).unwrap(), b"new");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn atomic_slot_keeps_the_old_pair_on_an_interrupted_write() {
         let dir = std::env::temp_dir().join(format!("fbl-fsm-{}", std::process::id()));
