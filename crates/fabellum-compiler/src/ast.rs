@@ -92,6 +92,8 @@ pub enum Statement {
     },
     /// `sound "path"` plays a one-shot sound effect.
     Sound { path: String },
+    /// Stops all active sound effects independently of voice and loops.
+    StopSound { fadeout: Option<f64> },
     /// `voice "path"` plays a one-shot voice line, typically synchronized with dialogue.
     Voice { path: String },
     /// `narrator "text"`.

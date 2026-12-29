@@ -85,6 +85,7 @@ impl<'a> Graph<'a> {
                             | Statement::Music { .. }
                             | Statement::Ambient { .. }
                             | Statement::Sound { .. }
+                            | Statement::StopSound { .. }
                             | Statement::Voice { .. }
                             | Statement::Window { .. }
                             | Statement::Language { .. }

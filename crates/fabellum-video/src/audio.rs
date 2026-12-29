@@ -14,6 +14,12 @@ use std::{collections::HashMap, io::Cursor, time::Duration};
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone, Copy)]
+pub(crate) enum OneShot {
+    Effect,
+    Voice,
+}
+
 fn decode(bytes: Vec<u8>) -> Option<StaticSoundData> {
     StaticSoundData::from_cursor(Cursor::new(bytes))
         .ok()
@@ -55,6 +61,7 @@ fn loop_clip(clip: &StaticSoundData, seconds: Option<f32>) -> StaticSoundData {
 /// silent stories can run on systems without an audio output.
 pub(crate) struct SoundBook {
     clips: HashMap<String, StaticSoundData>,
+    effects: Vec<StaticSoundHandle>,
     manager: std::cell::OnceCell<Option<AudioManager<DefaultBackend>>>,
     verbose: bool,
 }
@@ -63,6 +70,7 @@ impl SoundBook {
     pub(crate) fn new(verbose: bool) -> Self {
         Self {
             clips: HashMap::new(),
+            effects: Vec::new(),
             manager: std::cell::OnceCell::new(),
             verbose,
         }
@@ -97,12 +105,29 @@ impl SoundBook {
         Some(data)
     }
 
-    pub(crate) async fn play_once(&mut self, path: &str) {
+    pub(crate) async fn play_once(&mut self, path: &str, kind: OneShot) {
         if let Some(data) = self.clip(path).await
             && let Some(manager) = self.output()
-            && let Err(err) = manager.play(data)
         {
-            eprintln!("fabellum: could not play {path}: {err}");
+            match manager.play(data) {
+                Ok(handle) => self.register(kind, handle),
+                Err(err) => eprintln!("fabellum: could not play {path}: {err}"),
+            }
+        }
+    }
+
+    fn register(&mut self, kind: OneShot, handle: StaticSoundHandle) {
+        if matches!(kind, OneShot::Effect) {
+            self.effects
+                .retain(|sound| sound.state() != kira::sound::PlaybackState::Stopped);
+            self.effects.push(handle);
+        }
+    }
+
+    pub(crate) fn stop_effects(&mut self, seconds: Option<f32>) {
+        let tween = fade(seconds);
+        for mut effect in self.effects.drain(..) {
+            effect.stop(tween);
         }
     }
 

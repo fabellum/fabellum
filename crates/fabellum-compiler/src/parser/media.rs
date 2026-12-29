@@ -312,6 +312,11 @@ impl Parser<'_> {
     /// `sound "path"` plays a one-shot sound effect.
     pub(super) fn parse_sound(&mut self) -> Result<Statement, ParseError> {
         self.bump();
+        if matches!(self.peek(), Some(Token::Ident(word)) if word == "stop") {
+            self.bump();
+            let (_, fadeout) = self.parse_fades(false)?;
+            return Ok(Statement::StopSound { fadeout });
+        }
         let path = self.expect_str()?;
         self.end_statement()?;
         Ok(Statement::Sound { path })

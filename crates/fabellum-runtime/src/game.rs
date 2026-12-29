@@ -229,6 +229,11 @@ impl<R: Renderer> Game<R> {
         self.renderer.stop_ambient(fadeout).await;
     }
 
+    /// Stops active effects, optionally fading them out over the given seconds.
+    pub async fn stop_sound(&mut self, fadeout: Option<f32>) {
+        self.renderer.stop_sound(fadeout).await;
+    }
+
     /// Plays a one-shot sound effect at `path`.
     pub async fn play_sound(&mut self, path: &str) {
         self.renderer.play_sound(path).await;

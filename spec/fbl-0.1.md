@@ -485,6 +485,10 @@ the saved path continues uninterrupted. A silent channel in the save stops
 the corresponding loop. One-shot effects and voice lines are not replayed.
 
 `sound "path"` plays a one-shot sound effect at `path`.
+`sound stop` stops all current effects. With `sound stop fadeout N` those
+effects fade out over N seconds while the story continues. Both forms leave
+voice, music, ambient audio and subsequently started effects alone. Stopping
+an empty channel has no effect. Loading and rollback do not repeat the stop.
 
 `voice "path"` plays a one-shot voice line at `path` — typically a recording of a character
 speaking, synchronized with the dialogue on screen.
@@ -766,6 +770,7 @@ constructions so that `.rpy` → `.fbl` is mostly mechanical:
 | `play ambient "rain" fadein 2` | `ambient "rain" fadein 2` | both looping channels support fades |
 | `stop music`          | `music stop`               | stops the music                         |
 | `play sound "click"`  | `sound "click"`            | one-shot sound effect                   |
+| `stop sound fadeout 1` | `sound stop fadeout 1` | stop all effects, optionally fading out |
 | `voice "hello"`       | `voice "hello"`            | one-shot voice line                     |
 | `$ trust += 1`        | `trust += 1` / `$ trust += 1` | `$` kept as sugar                    |
 | `default x = 0`       | `let x = 0`                | top-level initialization (§4.9)       |

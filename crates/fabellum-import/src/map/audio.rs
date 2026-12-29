@@ -107,15 +107,15 @@ impl Mapper {
     pub(super) fn stop(&mut self, line: &Line, tail: &str) {
         let mut words = tail.split_whitespace();
         match words.next() {
-            Some(channel) if channel == "music" || channel == "ambient" => {
+            Some(channel @ ("music" | "ambient" | "sound")) => {
                 let fadeout = self.fades(line, &words.collect::<Vec<_>>(), false);
                 self.emit(line, &format!("{channel} stop{fadeout}"));
             }
             Some(other) => self.warn(
                 line,
-                &format!("`stop {other}` skipped; Fabellum sounds are one-shots"),
+                &format!("`stop {other}` skipped, expected music, ambient or sound"),
             ),
-            None => self.warn(line, "`stop` skipped; Fabellum sounds are one-shots"),
+            None => self.warn(line, "`stop` skipped, expected music, ambient or sound"),
         }
     }
 

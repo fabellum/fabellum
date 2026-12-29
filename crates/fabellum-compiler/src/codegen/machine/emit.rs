@@ -193,12 +193,6 @@ pub(super) fn action(
             } else {
                 "Ambient"
             };
-            let fade = |duration: Option<f64>| {
-                duration.map_or_else(
-                    || "None".to_owned(),
-                    |seconds| format!("Some({}f32)", super::super::expr::rust_float(seconds)),
-                )
-            };
             format!(
                 "{channel}({},fabellum_runtime::render::Fades{{fadein:{},fadeout:{}}})",
                 option_literal(track.as_deref()),
@@ -206,6 +200,7 @@ pub(super) fn action(
                 fade(*fadeout)
             )
         }
+        Statement::StopSound { fadeout } => format!("StopSound({})", fade(*fadeout)),
         Statement::Sound { path } => format!("Sound({})", rust_string(path)),
         Statement::Voice { path } => format!("Voice({})", rust_string(path)),
         Statement::Hide { character, with } => format!(
@@ -246,4 +241,11 @@ fn entry_point(flavor: super::Flavor) -> (&'static str, &'static str, &'static s
             r#"if let Err(err)=play.await {eprintln!("Story error: {err:?}");std::process::exit(1);}"#,
         ),
     }
+}
+
+fn fade(duration: Option<f64>) -> String {
+    duration.map_or_else(
+        || "None".to_owned(),
+        |seconds| format!("Some({}f32)", super::super::expr::rust_float(seconds)),
+    )
 }

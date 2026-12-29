@@ -163,3 +163,41 @@ fn fadein_ramps_a_loop_to_normal_gain_without_delaying_playback() {
         assert!((levels[11] - 0.4).abs() < 0.001, "{levels:?}");
     }
 }
+
+#[test]
+fn stop_targets_only_current_effects_even_when_voice_uses_the_same_clip() {
+    use super::{OneShot, SoundBook};
+
+    let data = decode(wav(&vec![16384; 4096])).unwrap();
+    let info = MockInfoBuilder::default().build();
+    for seconds in [None, Some(0.01)] {
+        let mut book = SoundBook::new(false);
+        book.stop_effects(None);
+        let mut start = |kind| {
+            let (sound, handle) = data.clone().into_sound().unwrap();
+            book.register(kind, handle);
+            sound
+        };
+        let mut effects = [start(OneShot::Effect), start(OneShot::Effect)];
+        let mut voice = start(OneShot::Voice);
+        book.stop_effects(seconds);
+        let (mut next, handle) = data.clone().into_sound().unwrap();
+        book.register(OneShot::Effect, handle);
+        let mut buffer = [Frame::ZERO; 64];
+        for sound in &mut effects {
+            for block in 0..10 {
+                sound.on_start_processing();
+                sound.process(&mut buffer, 1.0 / 44_100.0, &info);
+                if block == 0 && seconds.is_some() {
+                    assert!(buffer[0].left > 0.1);
+                }
+            }
+            assert!(buffer.iter().all(|f| f.left.abs() < 0.000_001));
+        }
+        for sound in [&mut voice, &mut next] {
+            sound.on_start_processing();
+            sound.process(&mut buffer, 1.0 / 44_100.0, &info);
+            assert!(buffer.iter().all(|f| f.left > 0.4));
+        }
+    }
+}

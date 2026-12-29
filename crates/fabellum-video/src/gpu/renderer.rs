@@ -5,6 +5,7 @@
 
 use super::Gpu;
 use crate::assets::{character_candidates, scene_candidates};
+use crate::audio::OneShot;
 use crate::backdrop::scene_color;
 use fabellum_runtime::journal::JournalEntry;
 use fabellum_runtime::render::{GalleryItem, Renderer, Style, Transform};
@@ -186,12 +187,16 @@ impl Renderer for Gpu {
         self.ambient.stop(fadeout);
     }
 
+    async fn stop_sound(&mut self, fadeout: Option<f32>) {
+        self.sounds.stop_effects(fadeout);
+    }
+
     async fn play_sound(&mut self, path: &str) {
-        self.sounds.play_once(path).await;
+        self.sounds.play_once(path, OneShot::Effect).await;
     }
 
     async fn play_voice(&mut self, path: &str) {
-        self.sounds.play_once(path).await;
+        self.sounds.play_once(path, OneShot::Voice).await;
     }
 
     async fn set_style(&mut self, style: &Style) {

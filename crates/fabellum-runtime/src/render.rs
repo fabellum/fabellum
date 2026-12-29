@@ -238,6 +238,10 @@ pub trait Renderer {
     fn stop_ambient(&mut self, _fadeout: Option<f32>) -> impl Future<Output = ()> {
         std::future::ready(())
     }
+    /// Stops active sound effects without interrupting voice or loops.
+    fn stop_sound(&mut self, _fadeout: Option<f32>) -> impl Future<Output = ()> {
+        std::future::ready(())
+    }
     /// Plays a one-shot sound effect at `path`; renderers without audio
     /// ignore it (default no-op).
     fn play_sound(&mut self, _path: &str) -> impl Future<Output = ()> {

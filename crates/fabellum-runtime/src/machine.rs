@@ -39,6 +39,7 @@ pub enum Action {
     Music(Option<&'static str>, crate::render::Fades),
     Ambient(Option<&'static str>, crate::render::Fades),
     Sound(&'static str),
+    StopSound(Option<f32>),
     Voice(&'static str),
     Language(&'static str),
     Style(Box<Style>),
@@ -181,6 +182,7 @@ impl<S: Story> Session<S> {
                     | Action::Music(..)
                     | Action::Ambient(..)
                     | Action::Sound(_)
+                    | Action::StopSound(_)
                     | Action::Voice(_)
                     | Action::Hide(..)
                     | Action::Window(_)

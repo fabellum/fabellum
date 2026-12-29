@@ -42,6 +42,9 @@ fn machine_plays_audio_channels_in_order() {
     ambient "rain.ogg"
     sound "bell.wav"
     voice "voice.ogg"
+    sound stop fadeout 0.25
+    sound "next.wav"
+    sound stop
     pause 0
     music stop fadeout 1
     ambient stop fadeout 2.5
@@ -51,7 +54,7 @@ fn machine_plays_audio_channels_in_order() {
     std::fs::write(dir.path().join("story.fbl"), source).unwrap();
     let result = run(dir.path(), &["run"]);
     assert!(result.status.success(), "{}", stderr_text(&result));
-    assert!(stdout_text(&result).ends_with("[music: intro.ogg]\n[ambient: rain.ogg]\n[sound: bell.wav]\n[voice: voice.ogg]\n[music: stop]\n[ambient: stop]\nEnd\n"));
+    assert!(stdout_text(&result).ends_with("[music: intro.ogg]\n[ambient: rain.ogg]\n[sound: bell.wav]\n[voice: voice.ogg]\n[sound: stop]\n[sound: next.wav]\n[sound: stop]\n[music: stop]\n[ambient: stop]\nEnd\n"));
 }
 
 #[test]

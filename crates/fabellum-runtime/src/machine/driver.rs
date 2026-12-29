@@ -220,6 +220,7 @@ async fn perform<R: Renderer>(game: &mut Game<R>, action: Action) -> Result<Even
             Some(name) => game.play_ambient(name, fade).await,
             None => game.stop_ambient(fade.fadeout).await,
         },
+        Action::StopSound(fadeout) => game.stop_sound(fadeout).await,
         Action::Sound(path) => {
             game.play_sound(path).await;
         }

@@ -84,6 +84,7 @@ label start:
     sound "assets/audio/empty.wav"
     sound "assets/audio/click.wav"
     voice "assets/audio/voice.wav"
+    sound stop fadeout 0.1
     music "assets/audio/long.wav" fadein 0.2
     music stop fadeout 0.1
     ambient stop

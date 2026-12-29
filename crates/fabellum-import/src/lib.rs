@@ -1759,12 +1759,15 @@ label start:
     }
 
     #[test]
-    fn audio_extras_and_stop_sound_are_skipped() {
+    fn stop_sound_survives_unsupported_audio_extras() {
         let result = imported(
-            "label start:\n    play music \"a.ogg\" volume 1\n    stop sound\n    queue music \"b.ogg\"\n",
+            "label start:\n    play music \"a.ogg\" volume 1\n    stop sound fadeout 0.5\n    stop sound\n    queue music \"b.ogg\"\n",
         );
-        assert_eq!(result.script, "label start:\n    music \"a.ogg\"\n");
-        assert_eq!(result.warnings.len(), 3, "{:?}", result.warnings);
+        assert_eq!(
+            result.script,
+            "label start:\n    music \"a.ogg\"\n    sound stop fadeout 0.5\n    sound stop\n"
+        );
+        assert_eq!(result.warnings.len(), 2, "{:?}", result.warnings);
     }
 
     #[test]
