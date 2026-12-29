@@ -219,6 +219,8 @@ pub enum Type {
     Bool,
     /// `string`
     Str,
+    /// The singleton type `null`.
+    Null,
 }
 
 /// Assignment operators: `=`, `+=`, `-=`, `*=`, `/=`, `%=`.

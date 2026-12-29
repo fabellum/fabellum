@@ -249,3 +249,33 @@ label checkpoint:
         stdout_text(&loaded).contains("[music: theme.ogg]\n[scene: office]\n[show mei (annoyed)]")
     );
 }
+
+#[test]
+fn null_survives_a_restart_inside_a_call() {
+    let story = Story::build(
+        "null-save",
+        r#"let empty = null
+label start:
+    let x = null
+    x = null
+    if has_save("A"):
+        load "A"
+    call check(x)
+    if x == null and empty != false:
+        narrator "returned"
+label check(arg):
+    narrator "before"
+    save "A"
+    if arg and not (not null) and arg == empty and 0 != null and null != "":
+        narrator "present"
+    return
+"#,
+    );
+    let first = stdout_text(&story.play(""));
+    assert_eq!(first, "before\npresent\nreturned\n");
+    let bytes = fs::read(story.0.path().join("demo/saves/fsm/41.json")).unwrap();
+    let save: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(save.pointer("/story/v0"), Some(&Value::Null));
+    let again = stdout_text(&story.play(""));
+    assert_eq!(again, "present\nreturned\n");
+}

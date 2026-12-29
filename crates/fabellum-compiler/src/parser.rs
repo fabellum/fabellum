@@ -297,6 +297,10 @@ impl Parser<'_> {
     }
 
     fn parse_type(&mut self) -> Result<Type, ParseError> {
+        if matches!(self.peek(), Some(Token::Null)) {
+            self.bump();
+            return Ok(Type::Null);
+        }
         match self.expect_ident()?.as_str() {
             "int" => Ok(Type::Int),
             "float" => Ok(Type::Float),

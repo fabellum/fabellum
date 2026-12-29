@@ -177,3 +177,21 @@ fn diagnostics_keep_physical_lines_across_generated_pages() {
         );
     }
 }
+
+#[test]
+fn null_comparisons_evaluate_operands_but_logical_operators_short_circuit() {
+    let story = Story::build(
+        "null-evaluation",
+        r#"label start:
+    let x: null = null
+    if x or (1 / 0 == null):
+        narrator "skipped"
+    if null != has_save("missing") and null != (1 / 0):
+        narrator "unreachable"
+"#,
+    );
+    let result = story.play_raw("");
+    assert!(!result.status.success());
+    assert_eq!(stdout_text(&result), "skipped\n");
+    assert!(stderr_text(&result).contains("DivisionByZero"));
+}

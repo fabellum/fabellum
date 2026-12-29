@@ -275,7 +275,7 @@ fn check_expr(expr: &Expr, vars: &HashSet<String>) -> Result<(), AnalyzeError> {
 }
 
 /// If an annotated `let` is initialized with a literal of an incompatible
-/// kind, describe the mismatch. `null` and non-literal initializers are not
+/// kind, describe the mismatch. Non-literal initializers are not
 /// statically checked (spec §5: `int` promotes to `float`).
 fn type_mismatch(ty: Option<Type>, value: &Expr) -> Option<String> {
     let ty = ty?;
@@ -284,6 +284,7 @@ fn type_mismatch(ty: Option<Type>, value: &Expr) -> Option<String> {
         Expr::Float(_) => "float",
         Expr::Bool(_) => "bool",
         Expr::Str(_) => "string",
+        Expr::Null => "null",
         _ => return None,
     };
     let expected = type_name(ty);
@@ -299,6 +300,7 @@ fn type_name(ty: Type) -> &'static str {
         Type::Float => "float",
         Type::Bool => "bool",
         Type::Str => "string",
+        Type::Null => "null",
     }
 }
 

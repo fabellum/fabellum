@@ -420,6 +420,7 @@ The runtime rejects calls beyond 1,024 active frames.
 ```fbl
 let trust = 0              # inferred: int
 let name: string = "mei"   # annotated
+let missing: null = null   # equivalent to let missing = null
 ```
 
 Assignment and compound assignment mutate an existing variable (no `let`):
@@ -697,9 +698,13 @@ comparisons, then `and`/`&&`, then `or`/`||`. Parentheses override.
 **Types:** `int`, `float`, `bool`, `string`, `null`. An `int`/`float` mix promotes to `float`.
 `string + string` concatenates; `+` on mismatched types is a compile-time error.
 
-**Truthiness** (Ren'Py parity): in boolean positions — `if`/`elif` conditions, `while`
+The type `null` has exactly one value, `null`. It compares equal only to itself.
+Equality and inequality with any other type are valid. Ordering and arithmetic
+with `null` are errors. A variable initialized with `null` keeps that type.
+
+**Truthiness**: in boolean positions — `if`/`elif` conditions, `while`
 conditions, and the operands of `and`, `or`, and `not` — any value is accepted. `false`, `0`,
-`0.0`, and `""` are falsy; everything else is truthy. A `string` is tested for non-emptiness
+`0.0`, and `""` are falsy; everything else, including `null`, is truthy. A `string` is tested for non-emptiness
 and a number for non-zero, so `if text:` tests that `text` is not empty and `not text` its
 negation. An expression whose type cannot be inferred passes through unchanged and the Rust
 compiler judges it.

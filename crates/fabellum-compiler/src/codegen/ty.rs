@@ -14,11 +14,13 @@ pub(super) enum RustType {
     Float,
     Bool,
     Str,
+    Null,
 }
 
 impl RustType {
     pub(super) fn name(self) -> &'static str {
         match self {
+            RustType::Null => "()",
             RustType::Int => "i64",
             RustType::Float => "f64",
             RustType::Bool => "bool",
@@ -30,6 +32,7 @@ impl RustType {
     /// dispatch arm, which has no arguments to pass (spec §4.1 divergence).
     pub(super) fn zero(self) -> &'static str {
         match self {
+            RustType::Null => "()",
             RustType::Int => "0",
             RustType::Float => "0.0",
             RustType::Bool => "false",
@@ -38,9 +41,10 @@ impl RustType {
     }
 
     /// The `.fbl` type name used in diagnostics (spec §5 vocabulary:
-    /// int, float, bool, string).
+    /// int, float, bool, string, null).
     pub(super) fn fbl_name(self) -> &'static str {
         match self {
+            RustType::Null => "null",
             RustType::Int => "int",
             RustType::Float => "float",
             RustType::Bool => "bool",
@@ -199,6 +203,7 @@ fn infer_block(
 
 fn rust_type(ty: Type) -> RustType {
     match ty {
+        Type::Null => RustType::Null,
         Type::Int => RustType::Int,
         Type::Float => RustType::Float,
         Type::Bool => RustType::Bool,
@@ -251,6 +256,7 @@ pub(super) fn infer_expr(expr: &Expr, vars: &[(String, RustType)]) -> Option<Rus
         Expr::Call { name, .. } if matches!(name.as_str(), "has_save" | "is_unlocked") => {
             Some(RustType::Bool)
         }
-        Expr::Call { .. } | Expr::Null => None,
+        Expr::Null => Some(RustType::Null),
+        Expr::Call { .. } => None,
     }
 }

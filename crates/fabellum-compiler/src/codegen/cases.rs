@@ -468,7 +468,21 @@ fn rejects_unknown_transform() {
 }
 
 #[test]
-fn rejects_uninferable_variable() {
-    let error = compile("label start:\n    let x = null\n").unwrap_err();
-    assert!(error.message.contains("cannot infer"), "{error}");
+fn accepts_null_initializers_and_parameters() {
+    compile("label start:\n    let x = null\n    let y: null = x\n    call check()\nlabel check(arg = null):\n    pass\n").unwrap();
+}
+
+#[test]
+fn rejects_invalid_null_operations_before_rustc() {
+    for statement in [
+        "let x: int = null",
+        "let x: null = 1",
+        "let x = null < null",
+        "let x = null + null",
+        "let x = -null",
+        "let x = null\n    x = 1",
+    ] {
+        let err = compile(&format!("label start:\n    {statement}\n")).unwrap_err();
+        assert!(!err.message.contains("unsupported FSM"), "{err}");
+    }
 }

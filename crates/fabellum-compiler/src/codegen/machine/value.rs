@@ -16,6 +16,9 @@ pub(super) struct Value {
 // Binary expressions and numeric casts are grouped for nesting. Remove
 // exactly their outer pair at assignment and branch boundaries.
 pub(super) fn standalone(s: &str) -> &str {
+    if s == "()" {
+        return s;
+    }
     s.strip_prefix('(')
         .and_then(|inner| inner.strip_suffix(')'))
         .unwrap_or(s)
@@ -25,6 +28,7 @@ impl Value {
     pub fn boolean(&self) -> String {
         let v = &self.code;
         match self.kind {
+            Kind::Null => "true".into(),
             Kind::Bool => v.clone(),
             Kind::Str => format!("!({v}).is_empty()"),
             Kind::Int => format!("({v}) != 0"),
@@ -51,6 +55,20 @@ impl Value {
             let symbol = if op == BinOp::And { "&&" } else { "||" };
             return Ok(Self {
                 code: format!("(({}) {symbol} ({}))", self.boolean(), rhs.boolean()),
+                kind: Kind::Bool,
+            });
+        }
+        if self.kind == Kind::Null || rhs.kind == Kind::Null {
+            let same = self.kind == rhs.kind;
+            let result = match op {
+                BinOp::Eq => same,
+                BinOp::NotEq => !same,
+                _ => return Err(error("null supports only equality and logical operations")),
+            };
+            // Evaluate both operands even when the types determine equality.
+            // A query can suspend the transition and arithmetic can fail.
+            return Ok(Self {
+                code: format!("{{ let _ = ({}, {}); {result} }}", self.code, rhs.code),
                 kind: Kind::Bool,
             });
         }
@@ -173,7 +191,8 @@ impl Graph<'_> {
                     Kind::Bool,
                 )
             }
-            Expr::Null | Expr::Call { .. } => return Err(error("unsupported FSM expression")),
+            Expr::Null => ("()".into(), Kind::Null),
+            Expr::Call { .. } => return Err(error("unsupported FSM expression")),
         };
         Ok(Value { code, kind })
     }
