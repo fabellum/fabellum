@@ -133,6 +133,7 @@ label start:
     overlay
     score += 1
     music "first"
+    ambient "rain"
     sound "once"
     narrator "before"
     narrator "hello"
@@ -142,6 +143,7 @@ label start:
         "B":
             pause 10
             music "second"
+            ambient "wind"
             if score == 1:
                 narrator "done"
 "#,
@@ -244,15 +246,18 @@ label start:
 }
 
 #[test]
-fn loading_restores_music_before_the_scene() {
+fn loading_restores_both_loops_before_the_scene() {
     let source = r#"label start:
     menu:
         "New":
             music "theme.ogg"
+            ambient "rain.ogg"
+            sound "bell.wav"
             scene office
             show mei annoyed
             jump checkpoint
         "Load":
+            ambient "wind.ogg"
             load "auto"
 label checkpoint:
     save "auto"
@@ -261,9 +266,10 @@ label checkpoint:
     let story = Story::build("music-on-load", source);
     story.play("1\n");
     let loaded = story.play("2\n");
-    assert!(
-        stdout_text(&loaded).contains("[music: theme.ogg]\n[scene: office]\n[show mei (annoyed)]")
-    );
+    assert!(!stdout_text(&loaded).contains("bell.wav"));
+    assert!(stdout_text(&loaded).contains(
+        "[music: theme.ogg]\n[ambient: rain.ogg]\n[scene: office]\n[show mei (annoyed)]"
+    ));
 }
 
 #[test]
@@ -294,4 +300,34 @@ label check(arg):
     assert_eq!(save.pointer("/story/v0"), Some(&Value::Null));
     let again = stdout_text(&story.play(""));
     assert_eq!(again, "present\nreturned\n");
+}
+
+#[test]
+fn loading_matches_ambient_by_path_and_stops_it_for_a_silent_slot() {
+    let story = Story::build(
+        "ambient-load",
+        r#"label start:
+    menu:
+        "New":
+            save "silent"
+            ambient "rain.ogg"
+            save "wet"
+            narrator "end"
+        "Same":
+            ambient "rain.ogg"
+            load "wet"
+        "Silent":
+            ambient "wind.ogg"
+            load "silent"
+"#,
+    );
+    story.play("1\n");
+    let same = stdout_text(&story.play("2\n"));
+    assert_eq!(same.matches("[ambient: rain.ogg]").count(), 1, "{same}");
+    assert!(same.ends_with("end\n"));
+    let silent = stdout_text(&story.play("3\n"));
+    assert!(
+        silent.ends_with("[ambient: wind.ogg]\n[ambient: stop]\n[ambient: rain.ogg]\nend\n"),
+        "{silent}"
+    );
 }

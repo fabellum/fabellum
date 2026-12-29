@@ -35,6 +35,13 @@ fn actor<S: Durable>(site: Site) -> Option<&'static str> {
 }
 
 impl View {
+    fn ambient_track<S: Durable>(&self) -> Option<&'static str> {
+        match self.ambient.and_then(cue::<S>) {
+            Some(Action::Ambient(name, _)) => name,
+            _ => None,
+        }
+    }
+
     pub fn keep_music(&mut self, current: &Self) {
         self.music = current.music;
     }
@@ -110,6 +117,13 @@ impl View {
             _ => None,
         };
         game.restore_music(music).await;
+        let ambient = self.ambient_track::<S>();
+        if ambient != previous.ambient_track::<S>() {
+            match ambient {
+                Some(name) => game.play_ambient(name, None).await,
+                None => game.stop_ambient(None).await,
+            }
+        }
         game.clear_stage();
         if let Some(Action::Scene(image, variant, _)) = self.scene.and_then(cue::<S>) {
             let mut scene = game.scene(image);
@@ -146,12 +160,5 @@ impl View {
             game.restore_dialogue(language(lang), speaker, text);
         }
         game.restore_language(language(self.language));
-        if previous.ambient != self.ambient {
-            if let Some(Action::Ambient(Some(name), _)) = self.ambient.and_then(cue::<S>) {
-                game.play_ambient(name, None).await;
-            } else {
-                game.stop_ambient(None).await;
-            }
-        }
     }
 }

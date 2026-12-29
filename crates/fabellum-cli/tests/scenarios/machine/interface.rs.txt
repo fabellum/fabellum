@@ -81,6 +81,12 @@ impl Renderer for Ui {
             self.log(name);
         }
     }
+    async fn play_ambient(&mut self, name: &str, fade: Option<f32>) {
+        if self.rewind {
+            assert_eq!(fade, None);
+            self.log(name);
+        }
+    }
     async fn play_sound(&mut self, path: &str) {
         self.log(path);
     }
@@ -202,13 +208,16 @@ fn rewind_changes_choice_without_replaying_sound_or_restarting_music() {
         *trace.borrow(),
         [
             "first",
+            "rain",
             "once",
             "before",
             "hello",
             "choice",
             "pause 10",
             "second",
+            "wind",
             "done",
+            "rain",
             "paint hello",
             "choice",
             "wrong"

@@ -476,6 +476,9 @@ repeating the track that is already playing does nothing. `music stop` stops the
 `fadeout N` on replacement and stop. The outgoing track fades over N seconds
 while the story continues. Replacing a track starts its successor immediately.
 Stopping one channel leaves the other playing even if both use the same file.
+Loading restores both loops before showing the scene. A channel already playing
+the saved path continues uninterrupted. A silent channel in the save stops
+the corresponding loop. One-shot effects and voice lines are not replayed.
 
 `sound "path"` plays a one-shot sound effect at `path`.
 
@@ -684,7 +687,8 @@ both limits fit, always retaining the latest wait. Loading resets the window.
 
 Choosing an entry restores its state and presentation, discards the future
 branch and waits for input again. A restored menu accepts a new choice.
-The current music keeps playing and unlocked achievements remain unlocked.
+The current music keeps playing. Ambient sound returns to the selected entry's
+track or silence before the scene is redrawn. Achievements remain unlocked.
 
 ## 5. Expressions
 
