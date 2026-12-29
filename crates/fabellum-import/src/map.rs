@@ -16,6 +16,7 @@
 
 mod audio;
 mod backfill;
+mod composite;
 mod condition;
 mod continuation;
 mod declarations;

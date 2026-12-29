@@ -3,6 +3,10 @@
 
 //! Abstract syntax tree for Fabellum Script (spec `fbl-0.1`).
 
+mod image;
+
+pub use image::{CompositeDef, CompositeLayer, CompositeLayerImage, ImageValue};
+
 /// A parsed `.fbl` program: top-level statements.
 pub type Program = Vec<Statement>;
 
@@ -61,9 +65,9 @@ pub enum Statement {
         name: String,
         expression: Option<String>,
     },
-    /// `image name [words...] = "path"` — an image definition registered at
+    /// `image name [words...] = value` — an image definition registered at
     /// startup; only valid at the top level.
-    Image { name: String, path: String },
+    Image { name: String, value: ImageValue },
     /// `transform name:` with an indented body of `property value` lines —
     /// a reusable sprite placement; only valid at the top level.
     Transform {

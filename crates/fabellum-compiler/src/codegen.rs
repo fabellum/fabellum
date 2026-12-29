@@ -10,7 +10,7 @@ mod labels;
 pub mod machine;
 mod ty;
 
-use crate::ast::{Program, Statement, StyleValue};
+use crate::ast::{CompositeDef, CompositeLayerImage, ImageValue, Program, Statement, StyleValue};
 pub use machine::{generate, generate_with};
 use std::fmt::{self, Write};
 
@@ -46,17 +46,91 @@ pub enum Flavor {
 
 fn image_table(program: &Program) -> Option<String> {
     let mut pairs = String::new();
+    let mut composites = String::new();
     for stmt in program {
-        if let Statement::Image { name, path } = stmt {
-            let _ = writeln!(
-                pairs,
-                "({}, {}),",
-                expr::rust_string(name),
-                expr::rust_string(path)
-            );
+        if let Statement::Image { name, value } = stmt {
+            match value {
+                ImageValue::Path(path) => {
+                    let _ = writeln!(
+                        pairs,
+                        "({}, {}),",
+                        expr::rust_string(name),
+                        expr::rust_string(path)
+                    );
+                }
+                ImageValue::Composite(composite) => {
+                    let _ = writeln!(
+                        composites,
+                        "    game.define_composite({}, {});",
+                        expr::rust_string(name),
+                        composite_literal(composite)
+                    );
+                }
+            }
         }
     }
-    (!pairs.is_empty()).then(|| format!("    game.define_images(&[\n{pairs}]);"))
+    let mut setup = String::new();
+    if !pairs.is_empty() {
+        let _ = write!(setup, "    game.define_images(&[\n{pairs}]);");
+    }
+    if !composites.is_empty() {
+        if !setup.is_empty() {
+            setup.push('\n');
+        }
+        setup.push_str(&composites);
+    }
+    (!setup.is_empty()).then_some(setup)
+}
+
+/// Emits the runtime literal for a composite definition (spec §4.3a):
+/// the canvas size, then one `Layer` per entry, bottom first.
+fn composite_literal(composite: &CompositeDef) -> String {
+    let layers = composite
+        .layers
+        .iter()
+        .map(|layer| {
+            format!(
+                "Layer {{ x: {}, y: {}, image: {} }}",
+                layer.x,
+                layer.y,
+                layer_image_literal(&layer.image)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "Composite {{ width: {}, height: {}, layers: vec![{layers}] }}",
+        composite.width, composite.height
+    )
+}
+
+/// Emits the runtime literal for one composite layer image (spec §4.3a):
+/// nested canvases become `LayerImage::Composite(Box::new(..))`.
+fn layer_image_literal(image: &CompositeLayerImage) -> String {
+    match image {
+        CompositeLayerImage::Path(path) => {
+            format!("LayerImage::Path({}.to_string())", expr::rust_string(path))
+        }
+        CompositeLayerImage::Faded { path, alpha } => format!(
+            "LayerImage::Faded {{ path: {}.to_string(), alpha: {} }}",
+            expr::rust_string(path),
+            float_lit(*alpha)
+        ),
+        CompositeLayerImage::Scaled {
+            path,
+            width,
+            height,
+        } => format!(
+            "LayerImage::Scaled {{ path: {}.to_string(), width: {width}, height: {height} }}",
+            expr::rust_string(path)
+        ),
+        CompositeLayerImage::Nested(nested) => {
+            format!(
+                "LayerImage::Composite(Box::new({}))",
+                composite_literal(nested)
+            )
+        }
+    }
 }
 
 fn registration(stmt: &Statement) -> Option<String> {

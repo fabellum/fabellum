@@ -8,7 +8,7 @@ use crate::assets::{character_candidates, scene_candidates};
 use crate::audio::OneShot;
 use crate::backdrop::scene_color;
 use fabellum_runtime::journal::JournalEntry;
-use fabellum_runtime::render::{GalleryItem, Renderer, ShowCue, Style};
+use fabellum_runtime::render::{Composite, GalleryItem, Renderer, ShowCue, Style};
 use std::future::Future;
 
 impl Renderer for Gpu {
@@ -88,10 +88,17 @@ impl Renderer for Gpu {
             zorder,
             ..
         } = cue;
+        let texture = self
+            .textures
+            .load(&character_candidates(character, expression))
+            .await;
         self.place_sprite(
             character,
             tag,
-            &character_candidates(character, expression),
+            super::SpriteArt {
+                texture,
+                canvas: None,
+            },
             expression,
             transform,
             zorder,
@@ -104,6 +111,19 @@ impl Renderer for Gpu {
             .await;
     }
 
+    /// Rasterizes the composite canvas offscreen once, then shows it as the
+    /// backdrop (spec §4.3a).
+    async fn scene_composite(
+        &mut self,
+        name: &str,
+        composite: &Composite,
+        transition: Option<&str>,
+    ) {
+        let texture = super::composite::rasterize(composite, &mut self.textures).await;
+        self.commit_scene(scene_color(name), texture, transition)
+            .await;
+    }
+
     async fn show_defined(&mut self, cue: ShowCue<'_>, path: &str) {
         let ShowCue {
             character,
@@ -113,10 +133,38 @@ impl Renderer for Gpu {
             zorder,
             ..
         } = cue;
+        let texture = self.textures.load(&[path.to_string()]).await;
         self.place_sprite(
             character,
             tag,
-            &[path.to_string()],
+            super::SpriteArt {
+                texture,
+                canvas: None,
+            },
+            expression,
+            transform,
+            zorder,
+        )
+        .await;
+    }
+
+    /// Rasterizes the composite canvas offscreen once, then shows the
+    /// resulting texture at the canvas' natural size (spec §4.3a).
+    async fn show_composite(&mut self, cue: ShowCue<'_>, composite: &Composite) {
+        let ShowCue {
+            character,
+            tag,
+            expression,
+            transform,
+            zorder,
+            ..
+        } = cue;
+        let texture = super::composite::rasterize(composite, &mut self.textures).await;
+        let canvas = super::composite::canvas(composite);
+        self.place_sprite(
+            character,
+            tag,
+            super::SpriteArt { texture, canvas },
             expression,
             transform,
             zorder,

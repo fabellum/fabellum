@@ -10,13 +10,15 @@ mod native;
 mod stage;
 
 use crate::journal::{Journal, JournalEntry};
-use crate::render::{GalleryItem, Renderer, Style, TerminalRenderer, Transform};
+use crate::render::{
+    Composite, GalleryItem, ImageDef, LayerImage, Renderer, Style, TerminalRenderer, Transform,
+};
 use std::collections::HashMap;
 
 /// Presentation and input adapter shared by terminal and graphics games.
 pub struct Game<R> {
     pub(crate) achievements: crate::achievements::Store,
-    images: HashMap<String, (u64, String)>,
+    images: HashMap<String, (u64, ImageDef)>,
     image_order: u64,
     transforms: HashMap<String, Transform>,
     tables: HashMap<String, HashMap<String, String>>,
@@ -132,9 +134,9 @@ impl<R: Renderer> Game<R> {
         gallery.sort_unstable_by_key(|(_, (order, _))| *order);
         gallery
             .into_iter()
-            .map(|(name, (_, path))| GalleryItem {
+            .map(|(name, (_, def))| GalleryItem {
                 title: gallery_title(name),
-                path: path.clone(),
+                path: gallery_path(def),
                 unlocked: self.achievements.is_unlocked(name),
             })
             .collect()
@@ -287,6 +289,34 @@ fn gallery_title(name: &str) -> String {
     name.strip_prefix("cg_").unwrap_or(name).replace('_', " ")
 }
 
+/// The asset path a gallery tile stands in for: a definition's own path, or
+/// for a composite canvas, the path its first layer draws.
+fn gallery_path(def: &ImageDef) -> String {
+    match def {
+        ImageDef::Path(path) => path.clone(),
+        ImageDef::Composite(composite) => composite_first_path(composite),
+    }
+}
+
+/// The path the first layer of `composite` draws, recursing into nested
+/// canvases; an empty canvas has no asset to stand in for.
+fn composite_first_path(composite: &Composite) -> String {
+    match composite.layers.first() {
+        Some(layer) => layer_path(&layer.image),
+        None => String::new(),
+    }
+}
+
+/// The asset path a layer image draws, recursing into nested canvases.
+fn layer_path(image: &LayerImage) -> String {
+    match image {
+        LayerImage::Path(path)
+        | LayerImage::Faded { path, .. }
+        | LayerImage::Scaled { path, .. } => path.clone(),
+        LayerImage::Composite(nested) => composite_first_path(nested),
+    }
+}
+
 /// Builder returned by [`Game::scene`]; `.play().await` commits the scene.
 pub struct SceneCall<'a, R> {
     game: &'a mut Game<R>,
@@ -325,7 +355,9 @@ mod tests {
     use super::Game;
     use crate::exec::block_on;
     use crate::journal::JournalEntry;
-    use crate::render::{GalleryItem, Renderer, ShowCue, Style, Transform};
+    use crate::render::{
+        Composite, GalleryItem, Layer, LayerImage, Renderer, ShowCue, Style, Transform,
+    };
     use std::cell::{Cell, RefCell};
     use std::future::Future;
     use std::rc::Rc;
@@ -343,6 +375,7 @@ mod tests {
             transition: Option<String>,
         },
         SceneDefined(String, String, Option<String>),
+        SceneComposite(String, Composite, Option<String>),
         Show(String, Option<String>, Option<String>, Option<String>),
         ShowDefined(
             String,
@@ -351,6 +384,7 @@ mod tests {
             Option<String>,
             Option<String>,
         ),
+        ShowComposite(String, Composite),
         Hide(String, Option<String>),
         PreloadScene(String, Option<String>, Option<String>),
         PreloadCharacter(String, Option<String>, Option<String>),
@@ -440,6 +474,25 @@ mod tests {
                 expression.map(str::to_string),
                 transform.map(|transform| transform.name.clone()),
                 transition.map(str::to_string),
+            ));
+        }
+        async fn scene_composite(
+            &mut self,
+            name: &str,
+            composite: &Composite,
+            transition: Option<&str>,
+        ) {
+            self.events.borrow_mut().push(Event::SceneComposite(
+                name.to_string(),
+                composite.clone(),
+                transition.map(str::to_string),
+            ));
+        }
+        async fn show_composite(&mut self, cue: ShowCue<'_>, composite: &Composite) {
+            let ShowCue { character, .. } = cue;
+            self.events.borrow_mut().push(Event::ShowComposite(
+                character.to_string(),
+                composite.clone(),
             ));
         }
         async fn hide(&mut self, character: &str, transition: Option<&str>) {
@@ -812,6 +865,33 @@ mod tests {
                 "art/street.png".to_string(),
                 None,
             )]
+        );
+    }
+
+    #[test]
+    fn composite_definitions_drive_the_stage_as_composites() {
+        let (mut game, events) = record(&[]);
+        let badge = Composite {
+            width: 180,
+            height: 380,
+            layers: vec![Layer {
+                x: 0,
+                y: 0,
+                image: LayerImage::Path("red.png".to_string()),
+            }],
+        };
+        game.define_composite("badge idle", badge.clone());
+        block_on(async {
+            game.show("badge", None, Some("idle"), None, None, None)
+                .await;
+            game.scene("badge").at("idle").play().await;
+        });
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                Event::ShowComposite("badge".to_string(), badge.clone()),
+                Event::SceneComposite("badge".to_string(), badge, None),
+            ]
         );
     }
 

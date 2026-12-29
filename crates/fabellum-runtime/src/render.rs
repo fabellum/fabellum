@@ -3,8 +3,10 @@
 
 //! Rendering seam: how story text reaches the player.
 
+mod image;
 mod terminal;
 
+pub use image::{Composite, ImageDef, Layer, LayerImage};
 pub use terminal::TerminalRenderer;
 
 use crate::journal::JournalEntry;
@@ -167,6 +169,28 @@ pub trait Renderer {
     /// `character`; `path` overrides the conventional asset lookup. The
     /// default ignores the path and shows the character conventionally.
     fn show_defined(&mut self, cue: ShowCue<'_>, _path: &str) -> impl Future<Output = ()> {
+        self.show(cue)
+    }
+    /// Shows the scene registered under `name` by
+    /// `image NAME = Composite(...)`: a canvas of layered images drawn as a
+    /// single backdrop. The default falls back to the conventional scene.
+    fn scene_composite(
+        &mut self,
+        name: &str,
+        _composite: &Composite,
+        transition: Option<&str>,
+    ) -> impl Future<Output = ()> {
+        self.scene(name, None, transition)
+    }
+    /// Shows the sprite registered under `name` by
+    /// `image NAME = Composite(...)` for `character`: a canvas of layered
+    /// images drawn as a single sprite. The default falls back to the
+    /// conventional show.
+    fn show_composite(
+        &mut self,
+        cue: ShowCue<'_>,
+        _composite: &Composite,
+    ) -> impl Future<Output = ()> {
         self.show(cue)
     }
     /// Takes `character` off stage, optionally through `transition`.

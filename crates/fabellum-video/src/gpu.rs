@@ -17,6 +17,7 @@ use crate::font::FONT_BYTES;
 use crate::overlay::Overlay;
 use crate::transition::{Transition, TransitionState, play_transition, resolve_transition};
 
+mod composite;
 mod draw;
 mod gallery;
 mod renderer;
@@ -37,7 +38,18 @@ struct Sprite {
     label: String,
     transform: Option<Transform>,
     texture: Option<std::rc::Rc<Texture2D>>,
+    /// A composite definition's canvas size (spec §4.3a): the sprite draws
+    /// at this natural size instead of the default sprite box.
+    canvas: Option<(u32, u32)>,
     zorder: i32,
+}
+
+/// Resolved sprite art: the texture to draw (`None` draws the placeholder
+/// box) and the canvas size a composite definition draws at (spec §4.3a);
+/// plain sprites pass `None` and use the default sprite box.
+struct SpriteArt {
+    texture: Option<std::rc::Rc<Texture2D>>,
+    canvas: Option<(u32, u32)>,
 }
 
 /// The [`Renderer`](fabellum_runtime::render::Renderer) backend generated graphics games run on.
@@ -131,8 +143,19 @@ impl Gpu {
     /// Makes the first loadable of `paths` the backdrop, falling back to
     /// `color`, and plays `transition` from the previous backdrop.
     async fn set_scene(&mut self, color: Color, paths: &[String], transition: Option<&str>) {
+        let texture = self.textures.load(paths).await;
+        self.commit_scene(color, texture, transition).await;
+    }
+
+    /// Swaps the backdrop to the already-loaded `texture` and clears the
+    /// stage the way a scene change does (spec §4.3a).
+    async fn commit_scene(
+        &mut self,
+        color: Color,
+        texture: Option<std::rc::Rc<Texture2D>>,
+        transition: Option<&str>,
+    ) {
         self.bg = color;
-        let next = self.textures.load(paths).await;
         self.clear_sprites();
         self.menu.clear();
         self.hover = None;
@@ -142,12 +165,12 @@ impl Gpu {
         self.speaker.clear();
         let kind = resolve_transition(transition, self.smoke.autoclose());
         if kind == Transition::None {
-            self.scene_texture = next;
+            self.scene_texture = texture;
             self.pump(2).await;
         } else {
             let from = self.scene_texture.take();
-            self.scene_texture.clone_from(&next);
-            self.transition = Some(TransitionState::new(from, next, kind, TRANSITION_FRAMES));
+            self.scene_texture.clone_from(&texture);
+            self.transition = Some(TransitionState::new(from, texture, kind, TRANSITION_FRAMES));
             play_transition(&mut self.transition).await;
             self.frames = 0;
         }
@@ -162,17 +185,16 @@ impl Gpu {
         self.paint_order.clear();
     }
 
-    /// Puts `character` on stage with the first loadable of `paths`.
+    /// Puts `character` on stage with `art` (spec §4.3a).
     async fn place_sprite(
         &mut self,
         character: &str,
         tag: Option<&str>,
-        paths: &[String],
+        art: SpriteArt,
         expression: Option<&str>,
         transform: Option<&Transform>,
         zorder: Option<i32>,
     ) {
-        let texture = self.textures.load(paths).await;
         upsert_sprite(
             &mut self.sprites,
             Sprite {
@@ -180,7 +202,8 @@ impl Gpu {
                 tag: tag.unwrap_or(character).to_string(),
                 label: sprite_label(character, expression),
                 transform: transform.cloned(),
-                texture,
+                texture: art.texture,
+                canvas: art.canvas,
                 zorder: zorder.unwrap_or_default(),
             },
         );
@@ -243,6 +266,7 @@ mod tests {
                 ..Transform::default()
             }),
             texture: None,
+            canvas: None,
             zorder: 0,
         }
     }

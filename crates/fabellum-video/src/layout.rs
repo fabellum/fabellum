@@ -46,26 +46,32 @@ pub(crate) struct Placement {
 /// the left/top edge lands at `pos * screen - anchor * sprite`, where the
 /// anchor (`xanchor`/`yanchor`, a fraction of the sprite) defaults to 0.5.
 /// An explicit `xpos`/`ypos` overrides the matching `xalign`/`yalign`.
+///
+/// `natural_width`/`natural_height` are the sprite's unzoomed size: the
+/// default sprite box for plain sprites, a composite canvas' own size for
+/// composite definitions (spec §4.3a).
 #[must_use]
 pub(crate) fn placement(
     row_x: f32,
     screen_width: f32,
     screen_height: f32,
     transform: Option<&Transform>,
+    natural_width: f32,
+    natural_height: f32,
 ) -> Placement {
     let transform = transform.cloned().unwrap_or_default();
     let zoom = transform.zoom.unwrap_or(1.0);
-    let width = SPRITE_WIDTH * zoom;
-    let height = SPRITE_HEIGHT * zoom;
+    let width = natural_width * zoom;
+    let height = natural_height * zoom;
     // Alignment uses the zoomed footprint, so an edge alignment stays on the
     // screen edge even while zoomed. Without one, the sprite keeps its slot:
     // centered in the slot horizontally, on the sprite row vertically.
-    let row_y = screen_height - TEXTBOX_HEIGHT - SPRITE_HEIGHT - 20.0;
+    let row_y = screen_height - TEXTBOX_HEIGHT - natural_height - 20.0;
     let x = match transform.xpos {
         Some(xpos) => xpos * screen_width - transform.xanchor.unwrap_or(0.5) * width,
         None => transform
             .xalign
-            .map_or(row_x + (SPRITE_WIDTH - width) / 2.0, |f| {
+            .map_or(row_x + (natural_width - width) / 2.0, |f| {
                 f * (screen_width - width)
             }),
     };
@@ -73,7 +79,7 @@ pub(crate) fn placement(
         Some(ypos) => ypos * screen_height - transform.yanchor.unwrap_or(0.5) * height,
         None => transform
             .yalign
-            .map_or(row_y + (SPRITE_HEIGHT - height) / 2.0, |f| {
+            .map_or(row_y + (natural_height - height) / 2.0, |f| {
                 f * (screen_height - height)
             }),
     };
@@ -140,7 +146,7 @@ mod tests {
 
     #[test]
     fn a_sprite_without_a_transform_keeps_its_row_slot() {
-        let placed = placement(140.0, 800.0, 600.0, None);
+        let placed = placement(140.0, 800.0, 600.0, None, SPRITE_WIDTH, SPRITE_HEIGHT);
         assert_eq!(placed.x, 140.0);
         // 600 − 150 − 380 − 20 = 50: just above the text box.
         assert_eq!(placed.y, 50.0);
@@ -151,27 +157,83 @@ mod tests {
     }
 
     #[test]
+    fn a_composite_canvas_replaces_the_default_sprite_box() {
+        // A 200×400 canvas keeps its slot, measured from its own edges
+        // (spec §4.3a): the row bottom is 20px above the text box.
+        let placed = placement(140.0, 800.0, 600.0, None, 200.0, 400.0);
+        assert_eq!(placed.width, 200.0);
+        assert_eq!(placed.height, 400.0);
+        assert_eq!(placed.x, 140.0);
+        // 600 − 150 − 400 − 20 = 30.
+        assert_eq!(placed.y, 30.0);
+    }
+
+    #[test]
     fn align_positions_are_fractions_of_the_free_space() {
         let left = Transform {
             xalign: Some(0.0),
             ..Transform::default()
         };
-        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&left)).x, 0.0);
+        assert_eq!(
+            placement(
+                ROW_1,
+                800.0,
+                600.0,
+                Some(&left),
+                SPRITE_WIDTH,
+                SPRITE_HEIGHT
+            )
+            .x,
+            0.0
+        );
         let right = Transform {
             xalign: Some(1.0),
             ..Transform::default()
         };
-        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&right)).x, 620.0);
+        assert_eq!(
+            placement(
+                ROW_1,
+                800.0,
+                600.0,
+                Some(&right),
+                SPRITE_WIDTH,
+                SPRITE_HEIGHT
+            )
+            .x,
+            620.0
+        );
         let center = Transform {
             xalign: Some(0.5),
             ..Transform::default()
         };
-        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&center)).x, 310.0);
+        assert_eq!(
+            placement(
+                ROW_1,
+                800.0,
+                600.0,
+                Some(&center),
+                SPRITE_WIDTH,
+                SPRITE_HEIGHT
+            )
+            .x,
+            310.0
+        );
         let bottom = Transform {
             yalign: Some(1.0),
             ..Transform::default()
         };
-        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&bottom)).y, 220.0);
+        assert_eq!(
+            placement(
+                ROW_1,
+                800.0,
+                600.0,
+                Some(&bottom),
+                SPRITE_WIDTH,
+                SPRITE_HEIGHT
+            )
+            .y,
+            220.0
+        );
     }
 
     #[test]
@@ -180,7 +242,14 @@ mod tests {
             zoom: Some(2.0),
             ..Transform::default()
         };
-        let placed = placement(ROW_1, 800.0, 600.0, Some(&zoomed));
+        let placed = placement(
+            ROW_1,
+            800.0,
+            600.0,
+            Some(&zoomed),
+            SPRITE_WIDTH,
+            SPRITE_HEIGHT,
+        );
         assert_eq!(placed.width, 360.0);
         assert_eq!(placed.height, 760.0);
         // Slot center stays: 270 + 90 = 180 + 180 = 360.
@@ -198,7 +267,14 @@ mod tests {
             zoom: Some(2.0),
             ..Transform::default()
         };
-        let placed = placement(ROW_1, 800.0, 600.0, Some(&both));
+        let placed = placement(
+            ROW_1,
+            800.0,
+            600.0,
+            Some(&both),
+            SPRITE_WIDTH,
+            SPRITE_HEIGHT,
+        );
         assert_eq!(placed.x + placed.width, 800.0);
     }
 
@@ -212,7 +288,18 @@ mod tests {
             xanchor: Some(0.5),
             ..Transform::default()
         };
-        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&positioned)).x, 110.0);
+        assert_eq!(
+            placement(
+                ROW_1,
+                800.0,
+                600.0,
+                Some(&positioned),
+                SPRITE_WIDTH,
+                SPRITE_HEIGHT
+            )
+            .x,
+            110.0
+        );
         // ypos 1.0 yanchor 1.0 → 600 − 380 = 220, the same as yalign 1.0
         // (the tied case), so a bottom-aligned sprite stays flush.
         let bottom = Transform {
@@ -220,14 +307,36 @@ mod tests {
             yanchor: Some(1.0),
             ..Transform::default()
         };
-        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&bottom)).y, 220.0);
+        assert_eq!(
+            placement(
+                ROW_1,
+                800.0,
+                600.0,
+                Some(&bottom),
+                SPRITE_WIDTH,
+                SPRITE_HEIGHT
+            )
+            .y,
+            220.0
+        );
         // The anchor defaults to 0.5 (center) when xpos is set but xanchor
         // is not: xpos 0.75 → 600 − 90 = 510.
         let centered = Transform {
             xpos: Some(0.75),
             ..Transform::default()
         };
-        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&centered)).x, 510.0);
+        assert_eq!(
+            placement(
+                ROW_1,
+                800.0,
+                600.0,
+                Some(&centered),
+                SPRITE_WIDTH,
+                SPRITE_HEIGHT
+            )
+            .x,
+            510.0
+        );
     }
 
     #[test]
@@ -239,7 +348,18 @@ mod tests {
             xanchor: Some(0.5),
             ..Transform::default()
         };
-        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&both)).x, 110.0);
+        assert_eq!(
+            placement(
+                ROW_1,
+                800.0,
+                600.0,
+                Some(&both),
+                SPRITE_WIDTH,
+                SPRITE_HEIGHT
+            )
+            .x,
+            110.0
+        );
         // The anchor is a fraction of the zoomed footprint: xpos 0.5
         // xanchor 0.5 zoom 2.0 → 400 − 180 = 220 (sprite 360 wide).
         let zoomed = Transform {
@@ -248,7 +368,18 @@ mod tests {
             zoom: Some(2.0),
             ..Transform::default()
         };
-        assert_eq!(placement(ROW_1, 800.0, 600.0, Some(&zoomed)).x, 220.0);
+        assert_eq!(
+            placement(
+                ROW_1,
+                800.0,
+                600.0,
+                Some(&zoomed),
+                SPRITE_WIDTH,
+                SPRITE_HEIGHT
+            )
+            .x,
+            220.0
+        );
     }
 
     #[test]
@@ -258,7 +389,14 @@ mod tests {
             alpha: Some(0.5),
             ..Transform::default()
         };
-        let placed = placement(ROW_1, 800.0, 600.0, Some(&tilted));
+        let placed = placement(
+            ROW_1,
+            800.0,
+            600.0,
+            Some(&tilted),
+            SPRITE_WIDTH,
+            SPRITE_HEIGHT,
+        );
         assert!((placed.rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
         assert_eq!(placed.alpha, 0.5);
     }

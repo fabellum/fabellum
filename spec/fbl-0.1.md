@@ -191,6 +191,28 @@ all parse, as in Ren'Py, where image and character names may collide with keywor
 transition keywords `at` and `with`, the tag keyword `as`, the expression operators, and
 the literals `true`, `false`, and `null` are never names.
 
+A definition may also bind a name to a composite image — a canvas built from several
+layers, like Ren'Py `Composite((W, H), (x, y), ...)`. The canvas size comes first; after
+it, each layer follows an optional position `(x, y)` — relative to the canvas top-left,
+defaulting to `(0, 0)` — and the layer image:
+
+```fbl
+image badge idle = Composite((180, 380), (0, 0), "art/red.png", (60, 140), "art/badge.png")
+```
+
+A layer image is one of:
+
+- a path string `"art/red.png"`, drawn at its natural size;
+- `Transform("art/red.png", alpha=0.5)` — drawn at the given opacity;
+- `Scale("art/red.png", 90, 190)` — stretched to the given pixel size (Ren'Py
+  `im.Scale`; Fabellum Script has no module syntax, so the `im.` prefix is dropped);
+- a nested `Composite((W, H), ...)`, drawn as one layer of the outer canvas.
+
+Canvas dimensions are positive integers; positions are integers within the signed 32-bit
+range and must be followed by a layer image; a composite needs at least one layer.
+Composites register like any other definition and draw as a single image from `scene`
+and `show`; how the layers are rasterized is a `fabellum-video` concern.
+
 ### 4.3b `transform`
 
 Defines a reusable sprite placement, used by `show ... at NAME` (§4.3). Definitions live at

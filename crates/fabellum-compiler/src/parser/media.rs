@@ -3,8 +3,10 @@
 
 //! Scene, dialogue, sound, and checkpoint statements.
 
+mod composite;
+
 use super::{ParseError, Parser, Statement, Token};
-use crate::ast::{Expr, FileRef};
+use crate::ast::{Expr, FileRef, ImageValue};
 use std::fmt::Write as _;
 
 impl Parser<'_> {
@@ -169,8 +171,10 @@ impl Parser<'_> {
         Ok(name)
     }
 
-    /// Parses `image name [words...] = "path"`. The name words are joined
-    /// with spaces so the definition key matches `show`/`scene` lookup keys.
+    /// Parses `image name [words...] = value`, where the value is a path
+    /// string or a `Composite(...)` canvas (spec §4.3a). The name words are
+    /// joined with spaces so the definition key matches `show`/`scene`
+    /// lookup keys.
     pub(super) fn parse_image(&mut self) -> Result<Statement, ParseError> {
         self.bump();
         let mut words = vec![self.expect_name()?];
@@ -180,11 +184,17 @@ impl Parser<'_> {
         if self.bump() != Some(&Token::Assign) {
             return Err(Self::error("expected `=` after the image name"));
         }
-        let path = self.expect_str()?;
+        let value = match self.bump() {
+            Some(Token::Str(path)) => ImageValue::Path(path.clone()),
+            Some(Token::Ident(name)) if name == "Composite" => {
+                ImageValue::Composite(self.parse_composite()?)
+            }
+            _ => return Err(Self::error("expected a string path or Composite")),
+        };
         self.end_statement()?;
         Ok(Statement::Image {
             name: words.join(" "),
-            path,
+            value,
         })
     }
 

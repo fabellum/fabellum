@@ -19,8 +19,8 @@ use crate::backdrop::placeholder_color;
 use crate::font::metrics;
 use crate::grid::Grid;
 use crate::layout::{
-    LINE_HEIGHT, SPRITE_SLOT, TEXTBOX_HEIGHT, first_line_baseline, placement, speaker_baseline,
-    textbox_top, textbox_visible,
+    LINE_HEIGHT, SPRITE_HEIGHT, SPRITE_SLOT, SPRITE_WIDTH, TEXTBOX_HEIGHT, first_line_baseline,
+    placement, speaker_baseline, textbox_top, textbox_visible,
 };
 use crate::menu::{ROW_HEIGHT, band_top, baseline_in_row, caption_baseline, row_index_at};
 use crate::overlay::{Overlay, Row, Screen, footer};
@@ -117,11 +117,22 @@ impl Gpu {
         let row_x = (screen_width() - total) / 2.0;
         for &(index, offset) in &self.paint_order {
             let sprite = &self.sprites[index];
+            // Composite definitions draw at their canvas' natural size;
+            // plain sprites keep the default box (spec §4.3a).
+            let (natural_width, natural_height) = match sprite.canvas {
+                Some((width, height)) => (
+                    width.to_f32().unwrap_or_default(),
+                    height.to_f32().unwrap_or_default(),
+                ),
+                None => (SPRITE_WIDTH, SPRITE_HEIGHT),
+            };
             let placed = placement(
                 row_x + offset,
                 screen_width(),
                 screen_height(),
                 sprite.transform.as_ref(),
+                natural_width,
+                natural_height,
             );
             if let Some(texture) = &sprite.texture {
                 let params = DrawTextureParams {

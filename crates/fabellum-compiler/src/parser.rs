@@ -368,7 +368,8 @@ fn assign_op(token: &Token) -> Option<AssignOp> {
 #[cfg(test)]
 mod tests {
     use crate::ast::{
-        AssignOp, BinOp, Branch, Choice, Expr, FileRef, Param, Statement, StyleValue, Type, UnaryOp,
+        AssignOp, BinOp, Branch, Choice, CompositeDef, CompositeLayer, CompositeLayerImage, Expr,
+        FileRef, ImageValue, Param, Statement, StyleValue, Type, UnaryOp,
     };
     use crate::lexer::tokenize;
 
@@ -790,7 +791,7 @@ mod tests {
             ast("image pause menu = \"cg.png\""),
             vec![Statement::Image {
                 name: "pause menu".to_owned(),
-                path: "cg.png".to_owned(),
+                value: ImageValue::Path("cg.png".to_owned()),
             }]
         );
     }
@@ -1404,7 +1405,7 @@ mod tests {
             ast("image eileen happy = \"art/happy.png\"\n"),
             vec![Statement::Image {
                 name: "eileen happy".to_owned(),
-                path: "art/happy.png".to_owned(),
+                value: ImageValue::Path("art/happy.png".to_owned()),
             }]
         );
     }
@@ -1415,14 +1416,137 @@ mod tests {
             ast("image street = \"art/street.png\"\n"),
             vec![Statement::Image {
                 name: "street".to_owned(),
-                path: "art/street.png".to_owned(),
+                value: ImageValue::Path("art/street.png".to_owned()),
             }]
         );
     }
 
     #[test]
-    fn image_definition_requires_a_string_path() {
-        assert_eq!(error("image street = 5\n"), "expected a string");
+    fn image_definition_requires_a_string_path_or_composite() {
+        assert_eq!(
+            error("image street = 5\n"),
+            "expected a string path or Composite"
+        );
+    }
+
+    #[test]
+    fn parses_composite_image_definition() {
+        assert_eq!(
+            ast(
+                "image badge idle = Composite((180, 380), (0, 0), \"red.png\", (60, 140), \"badge.png\")"
+            ),
+            vec![Statement::Image {
+                name: "badge idle".to_owned(),
+                value: ImageValue::Composite(CompositeDef {
+                    width: 180,
+                    height: 380,
+                    layers: vec![
+                        CompositeLayer {
+                            x: 0,
+                            y: 0,
+                            image: CompositeLayerImage::Path("red.png".to_owned()),
+                        },
+                        CompositeLayer {
+                            x: 60,
+                            y: 140,
+                            image: CompositeLayerImage::Path("badge.png".to_owned()),
+                        },
+                    ],
+                }),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_composite_layers_with_alpha_scale_and_nesting() {
+        assert_eq!(
+            ast(
+                "image art = Composite((200, 200), Transform(\"a.png\", alpha=0.5), (10, 20), Scale(\"b.png\", 30, 40), Composite((20, 20), \"c.png\"))"
+            ),
+            vec![Statement::Image {
+                name: "art".to_owned(),
+                value: ImageValue::Composite(CompositeDef {
+                    width: 200,
+                    height: 200,
+                    layers: vec![
+                        CompositeLayer {
+                            x: 0,
+                            y: 0,
+                            image: CompositeLayerImage::Faded {
+                                path: "a.png".to_owned(),
+                                alpha: 0.5,
+                            },
+                        },
+                        CompositeLayer {
+                            x: 10,
+                            y: 20,
+                            image: CompositeLayerImage::Scaled {
+                                path: "b.png".to_owned(),
+                                width: 30,
+                                height: 40,
+                            },
+                        },
+                        CompositeLayer {
+                            x: 0,
+                            y: 0,
+                            image: CompositeLayerImage::Nested(Box::new(CompositeDef {
+                                width: 20,
+                                height: 20,
+                                layers: vec![CompositeLayer {
+                                    x: 0,
+                                    y: 0,
+                                    image: CompositeLayerImage::Path("c.png".to_owned()),
+                                }],
+                            })),
+                        },
+                    ],
+                }),
+            }]
+        );
+    }
+
+    #[test]
+    fn composite_positions_default_to_the_origin() {
+        assert_eq!(
+            ast("image x = Composite((10, 10), \"a.png\", (3, -4), \"b.png\")"),
+            vec![Statement::Image {
+                name: "x".to_owned(),
+                value: ImageValue::Composite(CompositeDef {
+                    width: 10,
+                    height: 10,
+                    layers: vec![
+                        CompositeLayer {
+                            x: 0,
+                            y: 0,
+                            image: CompositeLayerImage::Path("a.png".to_owned()),
+                        },
+                        CompositeLayer {
+                            x: 3,
+                            y: -4,
+                            image: CompositeLayerImage::Path("b.png".to_owned()),
+                        },
+                    ],
+                }),
+            }]
+        );
+    }
+
+    #[test]
+    fn invalid_composites_are_rejected() {
+        for input in [
+            "image x = Composite((0, 10), \"a.png\")",
+            "image x = Composite((10, -1), \"a.png\")",
+            "image x = Composite((10, 10), (0,))",
+            "image x = Composite((10, 10), (0, 0))",
+            "image x = Composite((10, 10), 5)",
+            "image x = Composite((10, 10))",
+            "image x = Composite((10, 10), Transform(\"a.png\", zoom=2.0))",
+            "image x = Composite((10, 10), Transform(\"a.png\"))",
+            "image x = Composite((10, 10), Scale(\"a.png\", 0, 10))",
+            "image x = Composite((10, 10), Transform(\"a.png\", alpha))",
+        ] {
+            assert!(!error(input).is_empty(), "{input}");
+        }
     }
 
     #[test]

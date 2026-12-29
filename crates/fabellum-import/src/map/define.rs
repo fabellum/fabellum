@@ -113,10 +113,10 @@ impl Mapper {
     /// `image NAME [words...] = "path"` — an image definition. The `bg`/`cg`
     /// prefix carries no meaning in Fabellum and is stripped; definitions are
     /// hoisted to the top of the output because Fabellum only allows them at
-    /// the top level (spec §4.3a). Only plain string paths map; `im`/
-    /// `Composite` values and trailing `at` transforms are skipped with a
-    /// warning. A trailing colon opens a block of transform properties, which
-    /// are not in Fabellum Script: the whole block is skipped.
+    /// the top level (spec §4.3a). Plain string paths and Ren'Py `Composite`
+    /// values map; other `im` values and trailing `at` transforms are skipped
+    /// with a warning. A trailing colon opens a block of transform properties,
+    /// which are not in Fabellum Script: the whole block is skipped.
     pub(super) fn image(&mut self, line: &Line, tail: &str) {
         // `image NAME = Expression(` — a dynamic image whose value spans
         // lines is skipped whole, like a multi-line `default`.
@@ -171,10 +171,17 @@ impl Mapper {
             );
             return;
         };
+        let value = value.trim();
+        if value.starts_with("Composite")
+            && value["Composite".len()..].trim_start().starts_with('(')
+        {
+            self.composite_image(line, &words, value);
+            return;
+        }
         if !value.starts_with(['"', '\'']) {
             self.warn(
                 line,
-                "`image` skipped; only string paths map, `im`/`Composite` values do not",
+                "`image` skipped; only string paths map, other `im` values do not",
             );
             return;
         }

@@ -474,6 +474,51 @@ fn emits_define_image_calls() {
 }
 
 #[test]
+fn emits_define_composite_calls() {
+    let rust = compile(
+        "image badge idle = Composite((180, 380), (0, 0), \"red.png\", (60, 140), \"badge.png\")\n\
+             label start:\n    narrator \"Hi.\"\n",
+    )
+    .unwrap();
+    assert!(
+        rust.contains("game.define_composite(\"badge idle\", Composite { width: 180, height: 380, layers: vec![Layer { x: 0, y: 0, image: LayerImage::Path(\"red.png\".to_string()) }, Layer { x: 60, y: 140, image: LayerImage::Path(\"badge.png\".to_string()) }] });"),
+        "{rust}"
+    );
+}
+
+#[test]
+fn emits_composite_layer_variants() {
+    let rust = compile(
+        "image art = Composite((200, 200), Transform(\"a.png\", alpha=0.5), Scale(\"b.png\", 30, 40), Composite((20, 20), \"c.png\"))\n\
+             label start:\n    narrator \"Hi.\"\n",
+    )
+    .unwrap();
+    for fragment in [
+        "LayerImage::Faded { path: \"a.png\".to_string(), alpha: 0.5 }",
+        "LayerImage::Scaled { path: \"b.png\".to_string(), width: 30, height: 40 }",
+        "LayerImage::Composite(Box::new(Composite { width: 20, height: 20, layers: vec![Layer { x: 0, y: 0, image: LayerImage::Path(\"c.png\".to_string()) }] }))",
+    ] {
+        assert!(rust.contains(fragment), "{fragment} missing from:\n{rust}");
+    }
+}
+
+#[test]
+fn emits_path_and_composite_definitions_together() {
+    let rust = compile(
+        "image plain = \"a.png\"\nimage art = Composite((10, 10), \"b.png\")\nlabel start:\n    narrator \"Hi.\"\n",
+    )
+    .unwrap();
+    assert!(
+        rust.contains("game.define_images(&[\n(\"plain\", \"a.png\"),\n]);"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("game.define_composite(\"art\", Composite { width: 10, height: 10, layers: vec![Layer { x: 0, y: 0, image: LayerImage::Path(\"b.png\".to_string()) }] });"),
+        "{rust}"
+    );
+}
+
+#[test]
 fn emits_define_transform_calls() {
     compile(
         "transform center:\n    xalign 0.5\n    yalign 1.0\n\

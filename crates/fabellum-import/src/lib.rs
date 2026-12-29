@@ -1512,6 +1512,66 @@ label start:\n    narrator \"x\"\n";
     }
 
     #[test]
+    fn composite_images_map_warning_free() {
+        let result = imported(
+            "image hero idle = Composite((180, 380), (0, 0), \"red.png\", (60, 140), \"badge.png\")\n\
+label start:\n    show hero idle\n",
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        assert_eq!(
+            result.script,
+            "image hero idle = Composite((180, 380), (0, 0), \"red.png\", (60, 140), \"badge.png\")\n\
+label start:\n    show hero idle\n"
+        );
+    }
+
+    #[test]
+    fn composite_layers_map_transform_scale_and_nesting() {
+        // Ren'Py layers keep their optional positions (a bare layer defaults
+        // to the canvas origin), `im.Scale` loses its `im.` prefix (Fabellum
+        // has no module syntax), and nested composites recurse.
+        let result = imported(
+            "image art = Composite((200, 200), Transform(\"a.png\", alpha=0.5), (10, 20), im.Scale(\"b.png\", 30, 40), (5, 5), Composite((20, 20), \"c.png\"))\n\
+label start:\n    narrator \"x\"\n",
+        );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        assert_eq!(
+            result.script,
+            "image art = Composite((200, 200), (0, 0), Transform(\"a.png\", alpha=0.5), (10, 20), Scale(\"b.png\", 30, 40), (5, 5), Composite((20, 20), (0, 0), \"c.png\"))\n\
+label start:\n    narrator \"x\"\n"
+        );
+    }
+
+    #[test]
+    fn invalid_composites_are_skipped_with_a_composite_warning() {
+        for value in [
+            "Composite((0, 10), (0, 0), \"red.png\")",
+            "Composite((1, -1), (0, 0), \"red.png\")",
+            "Composite((100, 100), (0, 0))",
+            "Composite((10, 10), (0,), \"a.png\")",
+            "Composite((999999999999999999999, 100), (0, 0), \"a.png\")",
+            "Composite((10, 10), im.FactorScale(\"b.png\", 0.5))",
+            "Composite(10, 10, \"a.png\")",
+            "Composite((10, 10), \"a.png\") junk",
+        ] {
+            let source = format!("image broken = {value}\nlabel start:\n    narrator \"x\"\n");
+            let result = imported(&source);
+            assert_eq!(
+                result.script, "label start:\n    narrator \"x\"\n",
+                "{value}"
+            );
+            assert!(
+                result
+                    .warnings
+                    .iter()
+                    .any(|w| w.message.contains("Composite") && w.message.contains("image")),
+                "{value}: {:?}",
+                result.warnings
+            );
+        }
+    }
+
+    #[test]
     fn default_and_define_become_top_level_let() {
         let source = "\
 default trust = 0
