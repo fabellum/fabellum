@@ -69,12 +69,16 @@ pub(super) fn choice(raw: &str, kinds: &HashMap<String, ReadKind>) -> Option<Str
 /// access (`a.b`), calls (`f(x)`), subscripts (`a[i]`), and Python-only
 /// words are rejected; characters inside string literals are ignored.
 pub(super) fn is_fabellum(condition: &str) -> bool {
+    let chars: Vec<char> = condition.chars().collect();
     let mut bare = String::new();
     let mut quote: Option<char> = None;
     let mut escaped = false;
     // A `.` after a digit is a decimal point; the next character decides.
     let mut dot = false;
-    for ch in condition.chars() {
+    let mut depth = 0i32;
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
         if dot {
             dot = false;
             if !ch.is_ascii_digit() {
@@ -90,11 +94,26 @@ pub(super) fn is_fabellum(condition: &str) -> bool {
             } else if ch == open {
                 quote = None;
             }
+            index += 1;
             continue;
         }
         match ch {
             '"' | '\'' => quote = Some(ch),
-            '(' | ')' | '[' | ']' | '{' | '}' | ',' | ':' => return false,
+            // `(` groups when it opens an operand; right after a value it is
+            // a call, which Fabellum has no equivalent of.
+            '(' => {
+                if opens_a_call(&chars, index) {
+                    return false;
+                }
+                depth += 1;
+            }
+            ')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            '[' | ']' | '{' | '}' | ',' | ':' => return false,
             // A `.` between digits is a decimal point (`score >= 1.5`); any
             // other `.` is member access, which Fabellum has no equivalent
             // of.
@@ -103,8 +122,39 @@ pub(super) fn is_fabellum(condition: &str) -> bool {
             '=' | '<' | '>' | '!' | '+' | '-' | '*' | '/' | '%' => {}
             _ => return false,
         }
+        index += 1;
     }
-    quote.is_none() && !dot && !has_python_word(&bare)
+    quote.is_none() && depth == 0 && !dot && !has_python_word(&bare)
+}
+
+/// True when the `(` at `open` calls the token before it (`f(x)`) rather than
+/// grouping an operand (`(a or b)`, `not (a)`, `2 * (3 + 4)`). A name, number,
+/// string, or `)` before the paren makes it a call; `and`/`or`/`not` are
+/// operators, so a paren after them groups.
+fn opens_a_call(chars: &[char], open: usize) -> bool {
+    let mut index = open;
+    loop {
+        if index == 0 {
+            return false;
+        }
+        index -= 1;
+        if !chars[index].is_whitespace() {
+            break;
+        }
+    }
+    let prev = chars[index];
+    if prev == ')' || prev == '"' || prev == '\'' || prev.is_ascii_digit() {
+        return true;
+    }
+    if prev.is_alphanumeric() || prev == '_' {
+        let mut start = index;
+        while start > 0 && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_') {
+            start -= 1;
+        }
+        let word: String = chars[start..=index].iter().collect();
+        return !matches!(word.as_str(), "and" | "or" | "not");
+    }
+    false
 }
 
 fn has_python_word(bare: &str) -> bool {
@@ -421,7 +471,21 @@ mod tests {
         assert!(!is_fabellum("seen_scene(\"R9a\")"));
         assert!(!is_fabellum("f(a, b)"));
         assert!(!is_fabellum("x[0]"));
-        assert!(!is_fabellum("(a or b) and c"));
+    }
+
+    #[test]
+    fn grouping_parens_group_expressions_but_calls_do_not() {
+        assert!(is_fabellum("(2 + 7) * 2"));
+        assert!(is_fabellum("x == (a or b)"));
+        assert!(is_fabellum("not (a and b)"));
+        assert!(is_fabellum("(a)"));
+        assert!(is_fabellum("((a or b) and c) or d"));
+        assert!(!is_fabellum("f(a)"));
+        assert!(!is_fabellum("f()"));
+        assert!(!is_fabellum("(a)(b)"));
+        assert!(!is_fabellum("x (1)"));
+        assert!(!is_fabellum("(a"));
+        assert!(!is_fabellum("a)"));
     }
 
     #[test]

@@ -63,7 +63,7 @@ character names, and variable names follow this rule.
 Reserved words: `label`, `scene`, `show`, `hide`, `image`, `transform`, `style`, `table`,
 `language`, `narrator`, `music`, `ambient`, `sound`, `voice`, `menu`, `if`, `elif`, `else`, `jump`,
 `call`, `return`, `pause`, `while`, `break`, `continue`, `pass`, `let`, `with`, `at`, `and`, `or`, `not`,
-`true`, `false`, `null`, `save`, `load`, `preload`, `overlay`, `main_menu`, `gallery`.
+`true`, `false`, `null`, `save`, `load`, `preload`, `overlay`, `main_menu`, `gallery`, `screen`.
 
 A line that begins with an identifier that is **not** a keyword, followed by a string, is
 character dialogue (§4.4).
@@ -759,6 +759,83 @@ branch and waits for input again. A restored menu accepts a new choice.
 The current music keeps playing. Ambient sound returns to the selected entry's
 track or silence before the scene is redrawn. Achievements remain unlocked.
 
+### 4.16 `screen`
+
+A **screen** is a named, parameterized overlay of displayables. It can be shown above the
+stage (`show screen`), removed (`hide screen`), or called as an interaction that presents
+its buttons and returns a value (`call screen`).
+
+#### Definition
+
+A screen is declared at the top level of a file:
+
+```fbl
+screen badge():
+    add "badge.png" xpos 40 ypos 40
+
+screen routes(enabled, destination):
+    if enabled:
+        textbutton "Secret" xpos 80 ypos 250 action Return(destination)
+    textbutton "Exit" xpos 80 ypos 310 action Return("exit")
+```
+
+Parameters follow the rules for label parameters (§4.1a): each parameter has a literal
+default or is required; its type is inferred from the default or from the first argument a
+call passes.
+
+The body is a tree of screen elements:
+
+- `add "path" [xpos N] [ypos N]` — an image.
+- `text "content" [xpos N] [ypos N]` — a text label.
+- `textbutton "label" [xpos N] [ypos N] action <action>` — a clickable label.
+- `vbox:`, `hbox:`, `frame:` — containers; their elements are indented beneath them.
+- `if <expr>:`, `elif <expr>:`, `else:` — conditionally shown elements.
+
+`xpos`/`ypos` are pixel coordinates (default `0`). Inside a screen body these element
+words are statement keywords; they keep their lexical meaning elsewhere (§2.5). Conditions
+and actions are evaluated each time the screen is shown or called, with the call arguments
+bound to the parameters.
+
+Actions:
+
+- `Return()` / `Return(<expr>)` — end the call and store the value in `_return`; a bare
+  `Return()` stores `null`.
+- `Jump(<expr>)` / `Call(<expr>)` — transfer control to the label the expression evaluates
+  to; the story does not continue after the call.
+
+#### Statements
+
+```fbl
+show screen routes(true, "garden")
+hide screen routes
+call screen routes(true, "garden")
+```
+
+`show screen` places the screen above the stage, over the scene and characters but under
+the dialogue window. Showing a screen that is already shown replaces it. `hide screen`
+removes a shown screen by name. Several screens can be shown at once. A shown screen is
+non-interactive in v0.1: its buttons render as labels, and their actions do not run.
+
+`call screen` presents the screen's visible buttons and waits for a choice. It behaves like
+a `menu` (§4.5): only buttons whose conditions hold are shown, numbered in order, and the
+choice index is relative to the visible list. The available list is part of the menu's
+durable state — stored in the save and rebuilt on load, so a loaded or rolled-back story
+redisplays the same buttons without re-evaluating conditions. A button whose action is
+`Return` stores its value in `_return` and the story continues after the call; `Jump` and
+`Call` transfer control. A screen with no visible buttons is skipped silently, like an
+empty menu (§4.5). Unlike a labeled menu, `call screen` does not repeat: after a control
+transfer the story continues at the target label. Screen transitions (`with`) are not in
+v0.1; a screen statement that carries one is rejected by the importer with a warning.
+
+#### `_return`
+
+`_return` is a built-in variable set by `call screen`: it holds the argument of the chosen
+button's `Return` action, or `null` for a bare `Return()`. Before the first call it is
+`null`. It is dynamic — one game may hold numbers, another strings (§5 allows a variable to
+change type). Story code reads it in equality comparisons: `if _return == "exit":`.
+Comparisons with a value of another type are `false`, not errors; ordering and arithmetic
+on `_return` are errors.
+
 ## 5. Expressions
 
 v0.1 expressions support:
@@ -900,8 +977,9 @@ is reported as a warning (skipped) or an error (with a line number).
 
 ## 9. Out of scope for v0.1
 
-Deferred to later versions: animated transform properties (tweens), fully custom windows
-(Ren'Py-style screens), `init` blocks, and arbitrary code blocks.
+Deferred to later versions: animated transform properties (tweens), `init` blocks, and
+arbitrary code blocks. Fully custom windows (Ren'Py-style screens) are in v0.1 (§4.16);
+screen transitions and interactive shown screens are deferred.
 The CG gallery is in v0.1 (§4.12b); scripts can still assemble custom unlockables from
 `unlock` / `is_unlocked` (§5).
 Textbox styling is in v0.1 (§4.3c). The core in §4–§6 is what v0.1 guarantees.
