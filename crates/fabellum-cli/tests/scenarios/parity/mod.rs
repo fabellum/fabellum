@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+//! Behavioural contracts for source projects. See docs/renpy-compatibility.md.
+//! Every case has a distinct libtest name, even when import fails immediately.
+use super::{Story, stdout_text};
+use fabellum_compiler::codegen::Flavor;
+use fabellum_import::{ProjectFile, import_project};
+
+fn play(name: &str, story: &str, definitions: &str, runs: &[(&str, &str)]) {
+    let file = |name: &str, source: &str| ProjectFile {
+        name: name.into(),
+        source: source.into(),
+        translations_only: name.starts_with("tl/"),
+    };
+    let other = if definitions.starts_with("translate ") {
+        "tl/test/script.rpy"
+    } else {
+        "definitions.rpy"
+    };
+    let project = import_project(&[file("script.rpy", story), file(other, definitions)])
+        .unwrap_or_else(|errors| panic!("{name} import: {errors:?}"));
+    assert!(
+        project.warnings.is_empty(),
+        "{name} lost input: {:?}",
+        project.warnings
+    );
+    fabellum_cli::build::transpile(&project.script, Flavor::Graphics)
+        .unwrap_or_else(|error| panic!("{name} graphics generation: {error}"));
+    let game = Story::build(&format!("parity-{name}"), &project.script);
+    for &(input, expected) in runs {
+        let out = game.play(input);
+        assert_eq!(stdout_text(&out), expected, "{name} with input {input:?}");
+    }
+}
+
+macro_rules! example {
+    ($(#[$attr:meta])* $name:ident, $story:expr, $defs:expr, $($input:expr => $expected:expr),+ $(,)?) => {
+        #[test]
+        $(#[$attr])*
+        fn $name() {
+            super::play(stringify!($name),$story,$defs,&[$(($input,$expected)),+]);
+        }
+    };
+}
+
+mod data;
+mod flow;
+mod interface;
+mod media;
+
+#[cfg(feature = "e2e")]
+mod visual {
+    use crate::scenarios::roadmap::matrix::reference;
+
+    macro_rules! contract {
+        ($(#[$attr:meta])* $name:ident) => {
+            mod $name {
+                #[test]
+                $(#[$attr])*
+                fn generation() {
+                    super::reference::check_generation(stringify!($name));
+                }
+
+                #[cfg(target_os = "linux")]
+                #[test]
+                #[ignore = "strict pixel contract under Xvfb"]
+                fn pixels() {
+                    crate::graphics::runner::strict(concat!("reference/",stringify!($name)));
+                }
+            }
+        };
+    }
+
+    contract!(alignment);
+    contract!(behind);
+    contract!(screen_refresh);
+    contract!(
+        #[ignore = "layeredimage"]
+        layered
+    );
+    contract!(
+        #[ignore = "show expression"]
+        expression
+    );
+    contract!(
+        #[ignore = "attribute retention"]
+        attributes
+    );
+    contract!(
+        #[ignore = "screen zorder"]
+        screen_order
+    );
+}

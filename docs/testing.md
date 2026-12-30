@@ -161,3 +161,5 @@ To drive an implementation from failing tests, start with one group.
 ```sh
 cargo test --locked -p fabellum-cli --test cli_e2e --features e2e roadmap::composite:: -- --ignored --test-threads=1
 ```
+
+See the [Ren’Py compatibility inventory](renpy-compatibility.md) for additional strict project, terminal and pixel tests.

@@ -5,6 +5,8 @@
 //! other row. GPU playback visits all checkpoints with one native build.
 mod diagnostics;
 mod motion;
+#[cfg(feature = "e2e")]
+pub(crate) mod reference;
 mod screens;
 mod sprites;
 

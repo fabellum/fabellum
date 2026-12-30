@@ -1,0 +1,141 @@
+# Ren'Py project compatibility
+
+Target [Ren'Py 8.6.2](https://www.renpy.org/release/8.6.2), [release tag 8.6.2.26112614](https://github.com/renpy/renpy/releases/tag/8.6.2.26112614).
+The scope starts with source projects. The CLI currently walks `.rpy` files
+and merges them into one FBL script. Archive extraction, compiled scripts,
+foreign save files and platform services need separate decisions.
+
+This is a working inventory. A test covers its particular example. The
+examples are original specifications derived from the manual and source
+review. They have not yet been recorded against a running reference SDK.
+The [online manual](https://www.renpy.org/doc/html/) changes over time.
+Verify ambiguous behaviour against the tagged SDK before changing an
+expectation. Keep reference saves, preferences and persistent data isolated.
+
+## Running acceptance
+
+From the repository root, the first command runs all new examples including
+known gaps. The second isolates a single case. The third runs the earlier
+strict matrix. The last runs promoted regression tests.
+
+```sh
+cargo test --locked -p fabellum-cli --test cli_e2e --features e2e parity:: -- --include-ignored --test-threads=1
+cargo test --locked -p fabellum-cli --test cli_e2e --features e2e parity::data::python_branch -- --include-ignored
+cargo test --locked -p fabellum-cli --test cli_e2e --features e2e roadmap:: -- --include-ignored --test-threads=1
+cargo test --locked --workspace --features e2e
+```
+
+[Terminal examples](../crates/fabellum-cli/tests/scenarios/parity/)
+run through multi-file import, warning checks, graphics source generation,
+native terminal compilation and exact output comparison. Input sequences
+reuse the game directory but start new processes. The trace is Fabellum's
+terminal representation of the expected decisions, text and media events.
+It cannot establish timing, layout, sound playback or visual fidelity.
+The [CLI filesystem tests](../crates/fabellum-cli/tests/cli_e2e.rs)
+separately exercise discovery and output publication.
+
+[Visual examples](../crates/fabellum-cli/tests/scenarios/roadmap/matrix/reference.rs)
+have two stages. `generation` checks both backends. `pixels` exists only
+on Linux with `e2e` and uses Xvfb. It compares a first playthrough with
+one restarted from a slot saved at the first interaction. A generation
+pass alone says nothing about the rendered frame. Each strict pixel group
+uses its own isolated display. Run them serially.
+
+For a new terminal example, give `example!` a unique name, a script,
+definitions and input/output pairs. A second file beginning with `translate `
+is treated as a translation catalog. Include a discriminating branch
+or an exact effect trace. Exercise both outcomes when player input matters.
+Use `#[ignore="specific missing behaviour"]` for a pending example.
+Remove that marker only after the strict test passes. Preserve inputs,
+expected results and budgets. For visual groups promote generation and
+pixels independently, moving verified pixels into the shared graphics
+suite. The older [matrix](renpy-acceptance.md) uses `Case::gaps()` instead.
+
+## Evidence at the initial baseline
+
+| Group | Regular checks | Pending checks | What the examples discriminate |
+| --- | ---: | ---: | --- |
+| [Flow](../crates/fabellum-cli/tests/scenarios/parity/flow.rs) | 3 | 6 | Cross-file menu routes, loop boundaries, dynamic scope, computed transfers, label results, local labels, menu sets and return sites |
+| [Data](../crates/fabellum-cli/tests/scenarios/parity/data.rs) | 0 | 10 | Python block effects, init priorities, stores, aliasing, floor division, rebinding, short circuiting, chained comparisons and persistence |
+| [Interface](../crates/fabellum-cli/tests/scenarios/parity/interface.rs) | 3 | 8 | Escapes, comments, Unicode, speaker names, interpolation, translation units, screen scope, use, loops and action lists |
+| [Media](../crates/fabellum-cli/tests/scenarios/parity/media.rs) | 1 | 5 | Channel order, computed paths, dictionary lookup, conditional choice, initialization, voice and repeated music |
+| Visual generation | 3 | 4 | Placement, relative order, attribute inheritance, expressions, layered images and screen changes |
+| Linux pixel groups | 0 | 7 | The same visual scripts, 11 rows with 20 wait frames per playthrough |
+
+The first strict macOS run passed 10 checks. Of the 33 failures, 31
+stopped at import diagnostics and two at code generation. Seven Linux
+pixel groups still need a run. Counts describe the initial baseline only.
+Use `-- --list` with the same test filter for current names. The earlier
+matrix and the native FBL tests are additional evidence.
+
+## Source and behaviour map
+
+Each row names example coverage or a specific next observation. Open means
+this inventory has no acceptance evidence for the entire behaviour.
+Existing Fabellum implementations may cover parts of an open row.
+
+| Area and reference | Current evidence or next required observation |
+| --- | --- |
+| [Files and grammar](https://www.renpy.org/doc/html/language_basics.html) | `quoted_hash` and existing continuation tests. Open logical lines, multiline strings, escaped whitespace, offsets, alternate file roots and diagnostics across files. |
+| [Lifecycle](https://www.renpy.org/doc/html/lifecycle.html) | `init_order` is pending. Check equal-priority file ordering, init offsets, default initialization, splash, main menu, restart and after-load hooks. |
+| [Control flow](https://www.renpy.org/doc/html/label.html) | `flow` covers a subset. Add nested calls with defaults, argument expansion, special labels, context changes and restored return sites. |
+| [Menus](https://www.renpy.org/doc/html/menus.html) and [conditions](https://www.renpy.org/doc/html/conditional.html) | Filtered choices and loops have examples. Add disabled options, choice arguments, empty menus and selection history across loads. |
+| [Python and stores](https://www.renpy.org/doc/html/python.html) | `data` is pending. Separate expression support from arbitrary Python execution. Test classes, callbacks, imports, mutable defaults, custom namespaces, JSONDB and Python-side exceptions. |
+| [Persistent data](https://www.renpy.org/doc/html/persistent.html) | `persistent_counter` uses separate processes. Open merging, missing fields, shared persistence and independence from rollback. |
+| [Dialogue](https://www.renpy.org/doc/html/dialogue.html) | `speaker_name` is pending. Check dynamic Character names, attributes, extend, transitions, auto-advance and callbacks. |
+| [Text](https://www.renpy.org/doc/html/text.html) | Escapes have examples. Compare interpolation, text tags, pacing, outlines, ruby, vertical layout, fallback fonts, bidirectional text and custom tags. |
+| [Translation](https://www.renpy.org/doc/html/translation.html) | `translated_block` and `translated_choice` are pending. Check alternate IDs, original-language fallback, locale-specific resources, font switches and voice paths. |
+| [Images](https://www.renpy.org/doc/html/displaying_images.html) | Earlier Composite and tag cases cover a subset. `visual` adds expression replacement, attribute retention and behind. Open layer clearing, image discovery, scene lists and missing-image fallback. |
+| [Transforms](https://www.renpy.org/doc/html/transforms.html) and [properties](https://www.renpy.org/doc/html/transform_properties.html) | Existing pending matrix covers dynamic depth, chains and a subset of ATL. Add event transitions, independent time bases, cropping, clipping, rotation, anchors and callbacks. |
+| [Layered images](https://www.renpy.org/doc/html/layeredimage.html) and [displayables](https://www.renpy.org/doc/html/displayables.html) | `layered` checks group defaults and replacement. Open automatic attributes, conditions, proxies, masks, tiling, dynamic displayables and oversampling. |
+| [Transitions](https://www.renpy.org/doc/html/transitions.html) | Capture old, midpoint and new frames on a deterministic clock. Test skipped transitions, per-layer effects and paired with clauses. |
+| [3D](https://www.renpy.org/doc/html/3dstage.html), [color](https://www.renpy.org/doc/html/matrixcolor.html), [Live2D](https://www.renpy.org/doc/html/live2d.html) | Open camera, depth, shaders, premultiplied alpha, meshes, external model dependencies and animation blending. |
+| [Screens](https://www.renpy.org/doc/html/screens.html) and [actions](https://www.renpy.org/doc/html/screen_actions.html) | Screen fixtures cover selected choices and parameters. Check refresh on a new interaction, scope, use, loops, action lists, zorder, modality, focus, sensitivity, keyboard and timers. |
+| [Styles](https://www.renpy.org/doc/html/style.html) and [built-in screens](https://www.renpy.org/doc/html/screen_special.html) | Open inheritance, state prefixes, variants, custom say, choice, input, history, file picker, preferences, confirmations and game menu. |
+| [Interaction](https://www.renpy.org/doc/html/drag_drop.html) | Open drag targets, input validation, key bindings, mouse, gestures, viewport scrolling, controller navigation and self-voicing. |
+| [Narrative modes](https://www.renpy.org/doc/html/nvl_mode.html) | Open NVL paging, multiple speakers, side images, bubbles, history, replay, galleries, music room and achievement state. |
+| [Audio](https://www.renpy.org/doc/html/audio.html), [voice](https://www.renpy.org/doc/html/voice.html), [movies](https://www.renpy.org/doc/html/movie.html) | `media` checks commands. Open queues, channel registration, filters, fades, mixing, synchronization, voice tags, automatic voice, video alpha and skip. Verify PCM and frames separately. |
+| [Saves and rollback](https://www.renpy.org/doc/html/save_load_rollback.html) | Native tests cover checkpoints and history. Test imported mutable collections, aliases, rollback barriers, persistent data, replay and side-effect suppression. Decide separately whether to migrate existing saves. |
+| [Creator statements](https://www.renpy.org/doc/html/cds.html), [custom displayables](https://www.renpy.org/doc/html/cdd.html), [Python scripts](https://www.renpy.org/doc/html/ren_py.html) | Open custom parsers, lifecycle callbacks, event handlers, render invalidation and extension dependencies. Unavailable extensions need actionable diagnostics. |
+| [Distribution](https://www.renpy.org/doc/html/build.html) and [configuration](https://www.renpy.org/doc/html/config.html) | Open archive layout, assets, configuration, resolution, preferences, platform variants, native dependencies, updates, downloads, networking, clipboard and purchases. Track platform support separately from script translation. |
+
+## Differences to resolve
+
+- At 960 × 600 a 180 × 380 image aligned to the bottom begins at y=220.
+  A vertically centered image begins at y=110. The [built-in positions](https://www.renpy.org/doc/html/transforms.html#built-in-transforms)
+  distinguish `center` from `truecenter`. The existing Composite matrix
+  uses `center` with a centered canvas. The new `alignment` case samples
+  y=160 and y=300. Review changing the old fixture to explicit `truecenter`
+  before correcting the importer. Keep its clipping and color assertions.
+- A shown screen can depend on a global that changes between interactions.
+  `screen_refresh` changes that global twice without another show. The
+  current renderer receives placements at show time. Validate refresh and
+  restoration together.
+- FBL §4.16 defines its own typed equality and bare screen return. Verify
+  the origin of each value before translating. A return from a label,
+  `Return(value)` in a screen and a menu action have different contexts.
+- A warning about skipped Python can change the ending of a game. The
+  strict positive examples reject warnings. A successful import exit
+  status alone cannot certify semantic equivalence.
+
+## Source review and next evidence
+
+The [tagged translation code](https://github.com/renpy/renpy/blob/8.6.2.26112614/renpy/translation/__init__.py)
+was available in part. Additional inspection used the moving upstream
+branch for the [parser](https://github.com/renpy/renpy/blob/master/renpy/parser.py),
+[execution nodes](https://github.com/renpy/renpy/blob/master/renpy/ast.py),
+[context stack](https://github.com/renpy/renpy/blob/master/renpy/execution.py),
+[screen parser](https://github.com/renpy/renpy/blob/master/renpy/sl2/slparser.py),
+[media statements](https://github.com/renpy/renpy/blob/master/renpy/common/000statements.rpy),
+[translations](https://github.com/renpy/renpy/blob/master/renpy/translation/__init__.py)
+and [save system](https://github.com/renpy/renpy/blob/master/renpy/loadsave.py).
+Only selected paths have been read. Verify against the release before
+claiming compatibility for a version.
+
+Next, run the original examples in a clean SDK project with explicit
+960 × 600 geometry and generated assets. Record selected choices, label
+sequence, text, variables, audio events and frame probes. Replay equivalent
+input after a restart and rollback. Compare the observed outcomes to
+Fabellum. For larger projects report the first divergent interaction and
+the diagnostic file and line. Keep separate counts for import, build,
+playback, visual checks and unverified paths.

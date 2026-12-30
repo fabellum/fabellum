@@ -93,7 +93,9 @@ pub(crate) fn strict(name: &str) {
 fn pending_pixels() {
     use crate::scenarios::roadmap::{CASES, matrix};
     let name = std::env::var("FBL_ACCEPTANCE_CASE").unwrap();
-    if name == "interactions" {
+    if let Some(group) = name.strip_prefix("reference/") {
+        super::imported::render_batch(&matrix::reference::batch(group));
+    } else if name == "interactions" {
         super::imported::render_batch(&matrix::combined());
     } else {
         let case = CASES
