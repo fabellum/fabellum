@@ -8,6 +8,14 @@ use fabellum_compiler::codegen::Flavor;
 use fabellum_import::{ProjectFile, import_project};
 
 fn play(name: &str, story: &str, definitions: &str, runs: &[(&str, &str)]) {
+    let game = build(name, story, definitions);
+    for &(input, expected) in runs {
+        let out = game.play(input);
+        assert_eq!(stdout_text(&out), expected, "{name} with input {input:?}");
+    }
+}
+
+fn build(name: &str, story: &str, definitions: &str) -> Story {
     let file = |name: &str, source: &str| ProjectFile {
         name: name.into(),
         source: source.into(),
@@ -27,11 +35,7 @@ fn play(name: &str, story: &str, definitions: &str, runs: &[(&str, &str)]) {
     );
     fabellum_cli::build::transpile(&project.script, Flavor::Graphics)
         .unwrap_or_else(|error| panic!("{name} graphics generation: {error}"));
-    let game = Story::build(&format!("parity-{name}"), &project.script);
-    for &(input, expected) in runs {
-        let out = game.play(input);
-        assert_eq!(stdout_text(&out), expected, "{name} with input {input:?}");
-    }
+    Story::build(&format!("parity-{name}"), &project.script)
 }
 
 macro_rules! example {
@@ -44,6 +48,7 @@ macro_rules! example {
     };
 }
 
+mod checkpoints;
 mod data;
 mod flow;
 mod interface;

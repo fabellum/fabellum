@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+include!("../src/main.rs");
+
+// A script of observable interactions. Each save intercepts the input, so
+// the same interaction must be offered again before the story can advance.
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+
+#[derive(Debug, PartialEq)]
+enum Step {
+    Line(&'static str),
+    Painted(&'static str),
+    Sound,
+    Music,
+    Pick(usize),
+    Save(&'static str),
+    Load(&'static str),
+    Back(usize),
+}
+use Step::*;
+
+struct Probe {
+    steps: Rc<RefCell<VecDeque<Step>>>,
+}
+
+impl Probe {
+    fn next(&self) -> Step {
+        self.steps
+            .borrow_mut()
+            .pop_front()
+            .expect("unexpected extra interaction")
+    }
+}
+
+impl Renderer for Probe {
+    async fn narrate(&mut self, text: &str) {
+        let step = self.next();
+        let Line(expected) = step else {
+            panic!("received {text:?}, expected {step:?}")
+        };
+        assert_eq!(text, expected);
+    }
+    async fn choose(&mut self, caption: Option<&str>, prompts: &[&str]) -> usize {
+        assert_eq!(caption, None);
+        assert_eq!(prompts, ["Left", "Right"]);
+        match self.next() {
+            Pick(index) => index,
+            step => panic!("unexpected menu, expected {step:?}"),
+        }
+    }
+    async fn play_music(&mut self, path: &str, _: fabellum_runtime::render::Fades) {
+        assert_eq!(path, "opening.ogg");
+        assert_eq!(self.next(), Music);
+    }
+    async fn stop_music(&mut self, _: Option<f32>) {
+        panic!("unexpected music stop");
+    }
+    async fn play_sound(&mut self, path: &str) {
+        assert_eq!(path, "once.wav");
+        assert_eq!(self.next(), Sound);
+    }
+    fn restore_dialogue(&mut self, speaker: Option<&str>, text: &str) {
+        assert_eq!(speaker, None);
+        let step = self.next();
+        let Painted(expected) = step else {
+            panic!("repainted {text:?}, expected {step:?}")
+        };
+        assert_eq!(text, expected);
+    }
+    fn take_save_request(&mut self) -> Option<String> {
+        let mut steps = self.steps.borrow_mut();
+        let &Save(slot) = steps.front()? else {
+            return None;
+        };
+        steps.pop_front();
+        Some(slot.into())
+    }
+    fn take_load_request(&mut self) -> Option<String> {
+        let mut steps = self.steps.borrow_mut();
+        let &Load(slot) = steps.front()? else {
+            return None;
+        };
+        steps.pop_front();
+        Some(slot.into())
+    }
+    fn take_rollback_request(&mut self) -> Option<usize> {
+        let mut steps = self.steps.borrow_mut();
+        let &Back(index) = steps.front()? else {
+            return None;
+        };
+        steps.pop_front();
+        Some(index)
+    }
+    async fn say(&mut self, _: &str, _: &str) {
+        panic!("unexpected speaker")
+    }
+    async fn pause(&mut self) {
+        panic!("unexpected pause")
+    }
+    async fn scene(&mut self, _: &str, _: Option<&str>, _: Option<&str>) {
+        panic!()
+    }
+    async fn show(&mut self, _: ShowCue<'_>) {
+        panic!()
+    }
+    async fn hide(&mut self, _: &str, _: Option<&str>) {
+        panic!()
+    }
+}
+
+#[test]
+fn checkpoint() {
+    let phase = std::env::var("FBL_TEST_CHECKPOINT_PHASE").unwrap();
+    let mut steps = match phase.as_str() {
+        "record" => vec![
+            Line("boot"),
+            Sound,
+            Line("before"),
+            Pick(1),
+            Save("menu"),
+            Pick(0),
+            Line("A"),
+            Save("left"),
+            Line("A"),
+            Line("done A"),
+        ],
+        "fork" => vec![
+            Line("boot"),
+            Load("menu"),
+            Painted("before"),
+            Pick(1),
+            Line("B"),
+            Save("right"),
+            Line("B"),
+            Line("done B"),
+        ],
+        "left" => vec![
+            Line("boot"),
+            Load("left"),
+            Painted("A"),
+            Line("A"),
+            Line("done A"),
+        ],
+        "right" => vec![
+            Line("boot"),
+            Load("right"),
+            Painted("B"),
+            Line("B"),
+            Line("done B"),
+        ],
+        "replaced" => vec![
+            Line("boot"),
+            Load("right"),
+            Painted("A"),
+            Line("A"),
+            Line("done A"),
+        ],
+        // An unsuccessful load discards the pending selection but leaves
+        // the menu playable. The first selection must have no side effects.
+        "missing" | "truncated" => vec![
+            Line("boot"),
+            Sound,
+            Line("before"),
+            Pick(1),
+            Load(if phase == "missing" {
+                "absent"
+            } else {
+                "right"
+            }),
+            Pick(0),
+            Line("A"),
+            Line("done A"),
+        ],
+        "switch" => vec![
+            Line("boot"),
+            Sound,
+            Line("before"),
+            Pick(0),
+            Line("A"),
+            Load("right"),
+            Painted("B"),
+            Line("B"),
+            Line("done B"),
+        ],
+        "rewind" => vec![
+            Line("boot"),
+            Sound,
+            Line("before"),
+            Pick(0),
+            Line("A"),
+            Line("done A"),
+            Back(2),
+            Painted("before"),
+            Pick(1),
+            Line("B"),
+            Line("done B"),
+        ],
+        "loaded-rewind" => vec![
+            Line("boot"),
+            Load("menu"),
+            Painted("before"),
+            Pick(1),
+            Line("B"),
+            Line("done B"),
+            Back(0),
+            Painted("before"),
+            Pick(0),
+            Line("A"),
+            Line("done A"),
+        ],
+        "overwrite" => vec![
+            Line("boot"),
+            Load("left"),
+            Painted("A"),
+            Line("A"),
+            Save("right"),
+            Line("A"),
+            Line("done A"),
+        ],
+        _ => panic!("unknown phase"),
+    };
+    let loaded = matches!(steps[1], Load(_));
+    match std::env::var("FBL_TEST_CHECKPOINT_PROFILE")
+        .unwrap()
+        .as_str()
+    {
+        "story" => {}
+        "music" => steps.insert(if loaded { 2 } else { 1 }, Music),
+        "after_load" => {
+            if loaded || phase == "switch" {
+                for step in &mut steps {
+                    if let Line(text) = step {
+                        *text = match *text {
+                            "done A" if phase == "replaced" => "twice A",
+                            "done A" => "loaded A",
+                            "done B" if phase == "right" || phase == "switch" => "twice B",
+                            "done B" => "loaded B",
+                            other => other,
+                        };
+                    }
+                }
+            }
+        }
+        _ => panic!("unknown profile"),
+    }
+    let steps = Rc::new(RefCell::new(VecDeque::from(steps)));
+    let probe = Probe {
+        steps: steps.clone(),
+    };
+    fabellum_runtime::block_on(fabellum_runtime::machine::play(
+        Game::with_renderer(probe),
+        Story::default(),
+    ))
+    .unwrap();
+    assert!(steps.borrow().is_empty(), "missing steps {steps:?}");
+    println!("checkpoint complete");
+}

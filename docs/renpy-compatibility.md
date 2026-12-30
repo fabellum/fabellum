@@ -88,6 +88,48 @@ Three built and ran with wrong output (`fallthrough`, `negative_modulo`,
 cargo test --locked -p fabellum-cli --test cli_e2e -- parity::routes:: parity::values:: --include-ignored
 ```
 
+## Saving and revisiting imported choices
+
+Run all [checkpoint scenarios](../crates/fabellum-cli/tests/scenarios/parity/checkpoints/)
+from the engine repository. Omit `--include-ignored` to run only the
+promoted cases. To isolate one failure, append its module and name to
+the filter, for example `parity::checkpoints::lifecycle::after_load_hook`.
+
+```sh
+cargo test --locked -p fabellum-cli --test cli_e2e parity::checkpoints:: -- --include-ignored
+```
+
+Each example imports two source files, checks graphics generation and
+builds the native terminal game. A test renderer drives the generated
+game through its public UI requests in a separate executable. Cargo
+compiles the driver once per story. Each phase starts a fresh process in
+the same temporary project. Only files can carry state between processes.
+The slots use Fabellum's format. These tests do not read Ren'Py save files
+or measure pixel output or audio quality.
+
+| Phase | Expected behaviour |
+| --- | --- |
+| Record and fork | Save on the menu, pick left and save on line A. Reload the menu, pick right and save on line B. Replay neither the initial sound nor the prefix when restoring. |
+| Read each branch | Repaint the correct line, then reach the corresponding ending. |
+| Missing and switch | Retry a menu after a missing load without committing the choice. In another run load the right slot from the left branch. |
+| Rewind twice | From a fresh game rewind to the menu and choose right. From a loaded menu rewind to its new history origin and choose left. |
+| Overwrite and read | Load left, save over right, then check that right now leads to ending A. |
+| Truncate and recover | Truncate right to one byte and retry its load from a menu. Check that the original left slot still works in another process. |
+
+The initial 20 cases include nine regular checks and eleven pending.
+Nine pending examples stop at import diagnostics. Returning a value from
+a label reaches generation but leaves `_return` undefined. The
+[`after_load` hook](https://www.renpy.org/doc/html/label.html#special-labels)
+example reaches playback and detects a missing increment after the first
+load. Slots saved again after a load must preserve that increment.
+
+To add a case, use `checkpoint!` with a script and definitions. Start
+with `"boot"`, play `"once.wav"`, then narrate `"before"`. Offer exactly
+`Left` and `Right`. Show `"A"` or `"B"` at the save point and derive
+`"done A"` or `"done B"` from restored state. The driver checks every
+expected interaction in order and rejects extra or missing steps.
+Keep a failing case individually selectable until all its phases pass.
+
 ## Source and behaviour map
 
 Each row names example coverage or a specific next observation. Open means
@@ -115,7 +157,7 @@ Existing Fabellum implementations may cover parts of an open row.
 | [Interaction](https://www.renpy.org/doc/html/drag_drop.html) | Open drag targets, input validation, key bindings, mouse, gestures, viewport scrolling, controller navigation and self-voicing. |
 | [Narrative modes](https://www.renpy.org/doc/html/nvl_mode.html) | Open NVL paging, multiple speakers, side images, bubbles, history, replay, galleries, music room and achievement state. |
 | [Audio](https://www.renpy.org/doc/html/audio.html), [voice](https://www.renpy.org/doc/html/voice.html), [movies](https://www.renpy.org/doc/html/movie.html) | `media` checks commands. Open queues, channel registration, filters, fades, mixing, synchronization, voice tags, automatic voice, video alpha and skip. Verify PCM and frames separately. |
-| [Saves and rollback](https://www.renpy.org/doc/html/save_load_rollback.html) | Native tests cover checkpoints and history. Test imported mutable collections, aliases, rollback barriers, persistent data, replay and side-effect suppression. Decide separately whether to migrate existing saves. |
+| [Saves and rollback](https://www.renpy.org/doc/html/save_load_rollback.html) | See the imported checkpoint cases above. Add rollback barriers, roll-forward, replay and user-defined objects. Decide separately whether to migrate existing saves. |
 | [Creator statements](https://www.renpy.org/doc/html/cds.html), [custom displayables](https://www.renpy.org/doc/html/cdd.html), [Python scripts](https://www.renpy.org/doc/html/ren_py.html) | Open custom parsers, lifecycle callbacks, event handlers, render invalidation and extension dependencies. Unavailable extensions need actionable diagnostics. |
 | [Distribution](https://www.renpy.org/doc/html/build.html) and [configuration](https://www.renpy.org/doc/html/config.html) | Open archive layout, assets, configuration, resolution, preferences, platform variants, native dependencies, updates, downloads, networking, clipboard and purchases. Track platform support separately from script translation. |
 
