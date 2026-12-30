@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import source_inventory
 import surface
+from case_report import report
 from probe import driver as probe
 
 
@@ -80,3 +81,41 @@ class ObserverTests(unittest.TestCase):
             _equal(data["unresolved"], ["other"])
             _equal(data["declarations"]["say"], "who, *, color=None")
             _equal(data["declarations"]["Actor"]["class"]["move"], "self, x")
+
+    def test_story_reentry(self) -> None:
+        """A rollback may re-enter the wrapper after removing its redirect."""
+        redirects = {"start": "fbl_reference_start", "other": "keep"}
+        boundaries = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "input.json").write_text("{}", encoding="utf-8")
+            probe.begin(
+                root,
+                SimpleNamespace(checkpoint=lambda: boundaries.append(dict(redirects))),
+            )
+            probe.enter_story(redirects)
+            probe.enter_story(redirects)
+        _equal(boundaries, [{"other": "keep"}, {"other": "keep"}])
+
+
+class ReportTests(unittest.TestCase):
+    """Distinguish SDK evidence from actual comparisons."""
+
+    def test_sections(self) -> None:
+        """A reference pass cannot cover a comparison, even on an aborted run."""
+        case = "scenarios::conformance::control::route"
+        other = "scenarios::conformance::pixels::scene"
+        listing = f"{case}: test\n{other}: test"
+        log = (
+            f"=== SDK controls ===\ntest {case} ... ok\n"
+            f"=== Scene comparison ===\ntest {other} ... FAILED\n"
+        )
+        _equal(report(listing, log, "compare")["not_run"], ["control::route"])
+        _equal(report(listing, log, "sdk")["passed"], ["control::route"])
+        _equal(report(listing, log, "compare")["failed"], ["pixels::scene"])
+
+    def test_repeated_failure(self) -> None:
+        """Keep failed attempts visible when a rerun passes."""
+        case = "scenarios::conformance::api::menu"
+        log = f"test {case} ... FAILED\ntest {case} ... ok"
+        _equal(report(f"{case}: test", log, "candidate")["failed"], ["api::menu"])

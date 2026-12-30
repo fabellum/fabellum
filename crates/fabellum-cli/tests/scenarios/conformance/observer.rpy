@@ -13,7 +13,7 @@ init 999 python:
     config.label_overrides["start"] = "fbl_reference_start"
 
 label fbl_reference_start:
-    $ del config.label_overrides["start"]
+    $ fbl_probe.driver.enter_story(config.label_overrides)
     call start
     $ fbl_probe.driver.finish()
     $ renpy.quit(relaunch=False, status=0)

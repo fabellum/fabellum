@@ -22,6 +22,11 @@ class Observer:
             (self.root / "input.json").read_text(encoding="utf-8")
         )
 
+    def enter_story(self, redirects: dict[str, str]) -> None:
+        """Keep early loads from rewinding past the observer into SDK startup."""
+        redirects.pop("start", None)
+        self.api.checkpoint()
+
     def say(self, who: str | None, what: str) -> None:
         """Read the rendered scene before dismissing the dialogue."""
         if self.settings["pixels"] and not self.api.screenshot(

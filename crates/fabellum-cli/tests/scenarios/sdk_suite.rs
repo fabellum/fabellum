@@ -36,8 +36,15 @@ fn contracts_are_discoverable() {
         ("api", 27),
         ("lifecycle", 10),
         ("services", 20),
-        ("pixels", 2),
+        ("pixels", 14),
         ("signatures", 3),
+        ("actions", 14),
+        ("language", 15),
+        ("images", 12),
+        ("storage", 10),
+        ("contexts", 10),
+        ("restart", 5),
+        ("widgets", 8),
     ] {
         let prefix = format!("{group}::");
         let count = all.iter().filter(|name| name.starts_with(&prefix)).count();

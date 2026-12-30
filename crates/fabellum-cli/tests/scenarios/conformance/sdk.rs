@@ -79,6 +79,7 @@ pub(super) fn record(root: &Path, files: &[(&str, &str)], input: &str, pixels: b
         std::thread::sleep(Duration::from_millis(50));
     }
     let bytes = fs::read(root.join("trace.json")).unwrap_or_else(|_| fail(root, "missing trace"));
+    fs::remove_file(root.join("trace.json")).expect("consume the trace before restarting");
     read_record(&serde_json::from_slice(&bytes).expect("invalid SDK trace"))
 }
 

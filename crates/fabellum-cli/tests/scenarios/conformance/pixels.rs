@@ -74,6 +74,10 @@ fn near(a: [u8; 3], b: [u8; 3]) -> bool {
 }
 
 fn verify(name: &str, story: &str) {
+    verify_frames(name, story, [BLUE, RED, BLUE]);
+}
+
+fn verify_frames(name: &str, story: &str, active: [[u8; 3]; 3]) {
     let mode = target();
     let work = Scratch::new(name);
     let root = work.path();
@@ -95,8 +99,7 @@ fn verify(name: &str, story: &str) {
         assert!(out.status.success(), "{}", crate::stderr_text(&out));
         assert_eq!(fs::read_dir(&frames).unwrap().count(), 3);
     }
-    for (n, middle) in [(1, BLUE), (2, RED), (3, BLUE)] {
-        let expected = [BLUE, middle, BLUE];
+    for (n, expected) in [(1, [BLUE; 3]), (2, active), (3, [BLUE; 3])] {
         let reference =
             (mode != Target::Candidate).then(|| sample(&root.join(format!("reference-{n}.png"))));
         let candidate =
@@ -135,3 +138,124 @@ fn scene_control() {
 fn scene_via_python() {
     verify("reference-python-stage", API);
 }
+
+// Use the same three waits, PNGs and sample points for every variant.
+macro_rules! stage {
+    ($name:ident,$defs:literal,$enter:literal,$exit:literal,$active:expr) => {
+        #[test]
+        #[ignore = "differential frames on Xvfb"]
+        fn $name() {
+            let story = concat!(
+                $defs,
+                "label start:\n    scene studio\n    \"Clear\"\n    ",
+                $enter,
+                "\n    \"Here\"\n    ",
+                $exit,
+                "\n    \"Gone\"\n    return\n"
+            );
+            verify_frames(stringify!($name), story, $active);
+        }
+    };
+}
+
+stage!(
+    left_anchor,
+    "",
+    "show ruby at left",
+    "hide ruby",
+    [RED, BLUE, BLUE]
+);
+stage!(
+    right_anchor,
+    "",
+    "show ruby at right",
+    "hide ruby",
+    [BLUE, BLUE, RED]
+);
+stage!(
+    tagged_pair,
+    "",
+    "show ruby as a at left\n    show ruby as b at right",
+    "scene studio",
+    [RED, BLUE, RED]
+);
+stage!(
+    partial_hide,
+    "",
+    "show ruby as a at left\n    show ruby as b at right\n    hide a",
+    "hide b",
+    [BLUE, BLUE, RED]
+);
+stage!(
+    atl_position,
+    "",
+    "show ruby:\n        align (0.5, 0.5)",
+    "hide ruby",
+    [BLUE, RED, BLUE]
+);
+stage!(
+    named_transform,
+    "transform anchor_at(p):\n    align (p, 0.5)\n",
+    "show ruby at anchor_at(1.0)",
+    "hide ruby",
+    [BLUE, BLUE, RED]
+);
+stage!(
+    transition_endpoints,
+    "",
+    "show ruby at truecenter with dissolve",
+    "hide ruby with dissolve",
+    [BLUE, RED, BLUE]
+);
+stage!(
+    depth_order,
+    "",
+    "show ruby at truecenter zorder 4\n    show studio as cover zorder 1",
+    "scene studio",
+    [BLUE, RED, BLUE]
+);
+stage!(
+    composite,
+    r#"image pair = Composite((960, 600), (0, 0), "blue.png", (0, 110), "red.png", (780, 110), "red.png")
+"#,
+    "show pair",
+    "hide pair",
+    [RED, BLUE, RED]
+);
+stage!(
+    screen_overlay,
+    r#"screen badge():
+    add "red.png" align (0.5, 0.5)
+"#,
+    "show screen badge",
+    "hide screen badge",
+    [BLUE, RED, BLUE]
+);
+stage!(
+    styled_frame,
+    r##"style badge_frame:
+    background Solid("#dc281e")
+    xysize (180, 380)
+    align (0.5, 0.5)
+screen badge():
+    frame:
+        style "badge_frame"
+"##,
+    "show screen badge",
+    "hide screen badge",
+    [BLUE, RED, BLUE]
+);
+stage!(
+    custom_displayable,
+    r##"init python:
+    class Badge(renpy.Displayable):
+        def render(self, width, height, st, at):
+            result = renpy.Render(180, 380)
+            result.blit(renpy.render(Solid("#dc281e"), 180, 380, st, at), (0, 0))
+            return result
+image badge = Badge()
+"##,
+    "show badge at truecenter",
+    "hide badge",
+    [BLUE, RED, BLUE]
+);

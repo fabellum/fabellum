@@ -1,0 +1,14 @@
+**
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!LICENSE-OUTPUT
+!crates/
+!crates/**
+!examples/hello.fbl
+!examples/branching.fbl
+!docker/renpy/run.sh
+**/.fabellum
+**/target
+**/__pycache__
+**/.DS_Store
