@@ -13,7 +13,10 @@ mod durable;
 mod emit;
 mod flow;
 mod menu;
+mod program;
+use program::generate_at;
 mod screen;
+mod shown;
 mod source;
 mod value;
 pub use source::{compile, compile_for};
@@ -36,6 +39,11 @@ enum AudioChannel {
 
 enum Edge<'a> {
     Wait(String, usize),
+    Screen {
+        cue: String,
+        layout: String,
+        next: usize,
+    },
     Present(&'a [Statement], usize),
     /// A runtime-computed audio name (spec §4.11). The path is evaluated
     /// from story variables when this edge runs, so it cannot live in the
@@ -85,6 +93,7 @@ struct Graph<'a> {
     labels: HashMap<&'a str, usize>,
     variables: HashMap<&'a str, usize>,
     kinds: Vec<ty::RustType>,
+    locals: HashMap<String, (usize, ty::RustType)>,
     params: HashMap<&'a str, &'a [Param]>,
     frames: std::collections::BTreeMap<&'a str, usize>,
     screens: HashMap<String, crate::ast::ScreenDef>,
@@ -270,15 +279,7 @@ impl<'a> Graph<'a> {
         scope: Scope<'a>,
     ) -> Result<usize, CodegenError> {
         match stmt {
-            Statement::ShowScreen { name, args } => {
-                // Evaluate the arguments to catch unknown variables. v0.1
-                // shown screens are non-interactive and rendering is
-                // graphics-only (spec §4.16), so the action carries only the
-                // screen name.
-                self.screen_args(args)?;
-                let edge = Edge::Wait(format!("ShowScreen({})", rust_string(name)), next);
-                Ok(self.push(edge))
-            }
+            Statement::ShowScreen { name, args } => self.shown(name, args, next),
             Statement::HideScreen { name } => {
                 let edge = Edge::Wait(format!("HideScreen({})", rust_string(name)), next);
                 Ok(self.push(edge))
@@ -303,15 +304,6 @@ impl<'a> Graph<'a> {
             .copied()
             .ok_or_else(|| error(format!("missing FSM label {name}")))
     }
-
-    fn screen_args(&mut self, args: &[Expr]) -> Result<String, CodegenError> {
-        let mut parts = Vec::new();
-        for arg in args {
-            let value = self.value(arg)?;
-            parts.push(value.code);
-        }
-        Ok(parts.join(", "))
-    }
 }
 
 /// Emits a standalone native terminal game from an analyzed story.
@@ -328,73 +320,4 @@ pub fn generate(program: &Program) -> Result<String, CodegenError> {
 /// Returns an error for unsupported or inconsistent story data.
 pub fn generate_with(program: &Program, flavor: Flavor) -> Result<String, CodegenError> {
     generate_at(program, source::Lines::default(), flavor)
-}
-
-fn generate_at(
-    program: &Program,
-    source: source::Lines,
-    flavor: Flavor,
-) -> Result<String, CodegenError> {
-    let vars = ty::infer_variables(program)?;
-
-    let mut graph = Graph {
-        source,
-        ..Graph::default()
-    };
-    for (i, (name, kind)) in vars.iter().enumerate() {
-        graph.kinds.push(*kind);
-        graph.variables.insert(name, i);
-    }
-    let mut setup = super::image_table(program).unwrap_or_default();
-    for stmt in program {
-        if let Some(line) = super::registration(stmt) {
-            setup.push_str(&line);
-            setup.push('\n');
-        }
-        if let Statement::Transform { name, .. } = stmt {
-            graph.transforms.insert(name);
-        }
-        if let Statement::Screen { name, params, body } = stmt {
-            let def = crate::ast::ScreenDef {
-                name: name.clone(),
-                params: params.clone(),
-                body: body.clone(),
-            };
-            graph.screens.insert(name.clone(), def);
-        }
-    }
-
-    for label in labels::collect(program) {
-        graph.params.insert(label.name, label.params);
-        let start = graph
-            .block(label.body, 0, Scope::default())
-            .map_err(|e| error(format!("label {}: {e}", label.name)))?;
-        graph.labels.insert(label.name, start);
-    }
-    let mut entry = graph.target("start")?;
-    let init = graph.arguments(graph.params["start"], &[])?;
-    if !init.is_empty() {
-        entry = graph.push(Edge::Write(init, entry));
-    }
-
-    for stmt in program.iter().rev() {
-        match stmt {
-            Statement::Let { .. } => {
-                entry = graph.block(std::slice::from_ref(stmt), entry, Scope::default())?;
-            }
-            Statement::Label { .. }
-            | Statement::Transform { .. }
-            | Statement::Image { .. }
-            | Statement::Table { .. }
-            | Statement::Screen { .. } => (),
-            _ => {
-                return Err(source::at(
-                    error("unsupported FSM top-level declaration"),
-                    graph.source.line(stmt),
-                ));
-            }
-        }
-    }
-    graph.resolve_transfers()?;
-    graph.emit(entry, flavor, &setup)
 }

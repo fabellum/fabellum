@@ -44,6 +44,11 @@ struct Sprite {
     zorder: i32,
 }
 
+enum ScreenDraw {
+    Image(std::rc::Rc<Texture2D>, f32, f32),
+    Text(&'static str, f32, f32),
+}
+
 /// Resolved sprite art: the texture to draw (`None` draws the placeholder
 /// box) and the canvas size a composite definition draws at (spec §4.3a);
 /// plain sprites pass `None` and use the default sprite box.
@@ -66,6 +71,7 @@ pub struct Gpu {
     /// `window show` restores it. The textbox starts visible (true).
     window_visible: bool,
     sprites: Vec<Sprite>,
+    screens: Vec<(String, Vec<ScreenDraw>)>,
     paint_order: Vec<(usize, f32)>,
     menu: Vec<String>,
     /// The optional caption above the menu choices (spec §4.5); cleared with
@@ -118,6 +124,7 @@ impl Gpu {
             dialogue: crate::textbox::Dialogue::default(),
             window_visible: true,
             sprites: Vec::new(),
+            screens: Vec::new(),
             paint_order: Vec::new(),
             menu: Vec::new(),
             menu_caption: None,

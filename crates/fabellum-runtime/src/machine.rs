@@ -79,9 +79,12 @@ pub enum Action {
     MainMenu(bool),
     /// A screen shown or hidden (spec §4.16). Shown screens are
     /// non-interactive in v0.1: their buttons render as labels and their
-    /// actions do not run, so the driver only acknowledges them; rendering
-    /// lands with the graphics backend.
-    ShowScreen(&'static str),
+    /// actions do not run. Hidden elements have no placement.
+    ShowScreen(
+        &'static str,
+        &'static [crate::render::ScreenItem],
+        Vec<crate::render::Placement>,
+    ),
     HideScreen(&'static str),
     Unlock(String),
     IsUnlocked(String),
@@ -227,7 +230,7 @@ impl<S: Story> Session<S> {
                     | Action::Style(_)
                     | Action::PreloadScene(..)
                     | Action::PreloadCharacter(..)
-                    | Action::ShowScreen(_)
+                    | Action::ShowScreen(..)
                     | Action::HideScreen(_),
                 ),
                 Event::Completed,

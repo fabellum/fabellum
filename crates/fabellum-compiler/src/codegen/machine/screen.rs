@@ -107,13 +107,16 @@ impl<'a> Graph<'a> {
     ) -> Result<usize, CodegenError> {
         let target = self.value(expr)?;
         if let Expr::Str(label) = expr {
-            let leaked: &'static str = Box::leak(label.clone().into_boxed_str());
+            let (&target, _) = self
+                .params
+                .get_key_value(label.as_str())
+                .ok_or_else(|| error(format!("missing FSM label {label}")))?;
             return Ok(if call {
                 let id = self.frames.len();
-                self.frames.entry(leaked).or_insert(id);
-                self.push(Edge::Call(leaked, &[], next))
+                self.frames.entry(target).or_insert(id);
+                self.push(Edge::Call(target, &[], next))
             } else {
-                self.push(Edge::Jump(leaked))
+                self.push(Edge::Jump(target))
             });
         }
         if target.kind != ty::RustType::Str {

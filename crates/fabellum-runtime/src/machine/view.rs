@@ -24,6 +24,7 @@ enum TrackState {
 #[serde(crate = "serde", deny_unknown_fields)]
 pub(super) struct View {
     scene: Option<Site>,
+    screens: Vec<(Site, Vec<crate::render::Placement>)>,
     sprites: Vec<(Site, Option<Site>)>,
     dialogue: Option<(Site, Option<Site>)>,
     style: Option<Site>,
@@ -55,6 +56,13 @@ fn track_state(track: Option<&Track>, site: Site) -> Option<TrackState> {
     })
 }
 
+fn screen<S: Durable>(site: Site) -> Option<(&'static str, &'static [crate::render::ScreenItem])> {
+    match cue::<S>(site)? {
+        Action::ShowScreen(name, items, _) => Some((name, items)),
+        _ => None,
+    }
+}
+
 impl View {
     fn ambient_track<S: Durable>(&self) -> Option<String> {
         match &self.ambient {
@@ -77,6 +85,20 @@ impl View {
 
     pub fn observe<S: Durable>(&mut self, site: Site, action: &Action) {
         match action {
+            Action::ShowScreen(name, _, positions) => {
+                if let Some(entry) = self
+                    .screens
+                    .iter_mut()
+                    .find(|(s, _)| screen::<S>(*s).is_some_and(|(n, _)| n == *name))
+                {
+                    *entry = (site, positions.clone());
+                } else {
+                    self.screens.push((site, positions.clone()));
+                }
+            }
+            Action::HideScreen(name) => self
+                .screens
+                .retain(|(s, _)| screen::<S>(*s).is_some_and(|(n, _)| n != *name)),
             Action::Scene(..) => {
                 self.scene = Some(site);
                 self.sprites.clear();
@@ -110,7 +132,12 @@ impl View {
     pub fn valid<S: Durable>(&self) -> bool {
         let lang = |s| matches!(cue::<S>(s), Some(Action::Language(_)));
         let mut names = std::collections::HashSet::new();
-        self.scene
+        let mut screens = std::collections::HashSet::new();
+        let valid_screens = self.screens.iter().all(|(site, positions)| {
+            screen::<S>(*site)
+                .is_some_and(|(name, items)| screens.insert(name) && items.len() == positions.len())
+        });
+        valid_screens && self.scene
             .is_none_or(|s| matches!(cue::<S>(s), Some(Action::Scene(..))))
             && self
                 .style
@@ -179,6 +206,11 @@ impl View {
                     _ => None,
                 };
                 game.show(name, tag, expr, at, None, z).await;
+            }
+        }
+        for (site, positions) in &self.screens {
+            if let Some((name, items)) = screen::<S>(*site) {
+                game.adapter().show_screen(name, items, positions).await;
             }
         }
         if let Some(Action::Style(style)) = self.style.and_then(cue::<S>) {

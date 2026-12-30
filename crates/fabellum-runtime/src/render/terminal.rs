@@ -43,6 +43,26 @@ fn show_details(
 }
 
 impl Renderer for TerminalRenderer {
+    fn show_screen(
+        &mut self,
+        name: &str,
+        items: &[super::ScreenItem],
+        positions: &[super::Placement],
+    ) -> impl Future<Output = ()> {
+        for (item, pos) in items.iter().zip(positions) {
+            if let Some((x, y)) = pos {
+                let (kind, value) = match item {
+                    super::ScreenItem::Image(path) => ("image", path),
+                    super::ScreenItem::Text(text) => ("text", text),
+                };
+                println!("[screen {name}: {kind} {value} at {x},{y}]");
+            }
+        }
+        std::future::ready(())
+    }
+    fn hide_screen(&mut self, name: &str) {
+        println!("[hide screen {name}]");
+    }
     fn supports_rollback(&self) -> bool {
         false
     }

@@ -11,14 +11,20 @@ const BLUE: [u8; 3] = [80, 120, 200];
 #[test]
 #[ignore = "virtual display: cargo test --features e2e"]
 fn imported_stories_render_as_authored() {
+    // Each group starts a fresh game. Report all failures on the same display
+    // so a broken composite cannot mask screen or sprite regressions.
+    let mut failures = Vec::new();
     for case in CASES {
-        if case.gaps().is_empty() {
-            render_case(case);
+        if case.gaps().is_empty() && std::panic::catch_unwind(|| render_case(case)).is_err() {
+            failures.push(format!("{case:?}"));
         }
     }
-    if matrix::mixed_ready() {
-        render_batch(&matrix::combined());
+    if matrix::mixed_ready()
+        && std::panic::catch_unwind(|| render_batch(&matrix::combined())).is_err()
+    {
+        failures.push("interactions".into());
     }
+    assert!(failures.is_empty(), "failed pixel groups {failures:?}");
 }
 
 pub(super) fn render_case(case: Case) {
@@ -43,6 +49,7 @@ fn render(case: Case) {
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", stderr_text(&output));
+    eprintln!("{}", stderr_text(&output));
     let frame = |n| Frame::read(&frames.join(format!("{n}.png")));
     match case {
         Case::Control => {

@@ -19,6 +19,13 @@ impl Graph<'_> {
             for (index, edge) in chunk.iter().enumerate() {
                 let id = page * GROUP + index + 1;
                 match edge {
+                    Edge::Screen { cue, next, .. } => {
+                        writeln!(
+                            arms,
+                            "({id},0)=>Some((Action::ShowScreen({cue},Vec::new()),{next},0)),"
+                        )
+                        .unwrap();
+                    }
                     Edge::Wait(action, next) => {
                         writeln!(arms, "({id},0)=>Some((Action::{action},{next},0)),").unwrap();
                     }

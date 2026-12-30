@@ -31,6 +31,7 @@ impl Renderer for Gpu {
     }
     fn clear_stage(&mut self) {
         self.clear_sprites();
+        self.screens.clear();
         self.bg = macroquad::color::colors::BLACK;
         self.scene_texture = None;
         self.menu.clear();
@@ -41,6 +42,39 @@ impl Renderer for Gpu {
         self.style = Style::default();
         self.remaining = None;
         self.overlay = None;
+    }
+    async fn show_screen(
+        &mut self,
+        name: &str,
+        items: &[fabellum_runtime::render::ScreenItem],
+        positions: &[fabellum_runtime::render::Placement],
+    ) {
+        use fabellum_runtime::render::ScreenItem;
+        use num_traits::ToPrimitive;
+        let mut draws = Vec::new();
+        for (item, position) in items.iter().zip(positions) {
+            let Some((x, y)) = position else { continue };
+            let (x, y) = (
+                x.to_f32().unwrap_or_default(),
+                y.to_f32().unwrap_or_default(),
+            );
+            match item {
+                ScreenItem::Image(path) => {
+                    if let Some(texture) = self.textures.load(&[(*path).to_owned()]).await {
+                        draws.push(super::ScreenDraw::Image(texture, x, y));
+                    }
+                }
+                ScreenItem::Text(text) => draws.push(super::ScreenDraw::Text(text, x, y)),
+            }
+        }
+        if let Some((_, old)) = self.screens.iter_mut().find(|(key, _)| key == name) {
+            *old = draws;
+        } else {
+            self.screens.push((name.to_owned(), draws));
+        }
+    }
+    fn hide_screen(&mut self, name: &str) {
+        self.screens.retain(|(key, _)| key != name);
     }
     fn restore_dialogue(&mut self, speaker: Option<&str>, text: &str) {
         self.speaker = speaker.unwrap_or_default().into();
@@ -111,7 +145,7 @@ impl Renderer for Gpu {
             .await;
     }
 
-    /// Rasterizes the composite canvas offscreen once, then shows it as the
+    /// Rasterizes the composite canvas once, then shows it as the
     /// backdrop (spec §4.3a).
     async fn scene_composite(
         &mut self,
@@ -119,7 +153,7 @@ impl Renderer for Gpu {
         composite: &Composite,
         transition: Option<&str>,
     ) {
-        let texture = super::composite::rasterize(composite, &mut self.textures).await;
+        let texture = super::composite::rasterize(composite).await;
         self.commit_scene(scene_color(name), texture, transition)
             .await;
     }
@@ -148,7 +182,7 @@ impl Renderer for Gpu {
         .await;
     }
 
-    /// Rasterizes the composite canvas offscreen once, then shows the
+    /// Rasterizes the composite canvas once, then shows the
     /// resulting texture at the canvas' natural size (spec §4.3a).
     async fn show_composite(&mut self, cue: ShowCue<'_>, composite: &Composite) {
         let ShowCue {
@@ -159,7 +193,7 @@ impl Renderer for Gpu {
             zorder,
             ..
         } = cue;
-        let texture = super::composite::rasterize(composite, &mut self.textures).await;
+        let texture = super::composite::rasterize(composite).await;
         let canvas = super::composite::canvas(composite);
         self.place_sprite(
             character,

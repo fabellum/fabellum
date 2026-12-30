@@ -12,6 +12,15 @@ pub use terminal::TerminalRenderer;
 use crate::journal::JournalEntry;
 use std::future::Future;
 
+/// Content comes from the compiled story, never from a save file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScreenItem {
+    Image(&'static str),
+    Text(&'static str),
+}
+
+pub type Placement = Option<(i64, i64)>;
+
 /// A reusable sprite placement defined by `transform NAME:` (spec §4.3b).
 ///
 /// Every property is optional; a missing property keeps the renderer's
@@ -123,6 +132,16 @@ pub trait Renderer {
     fn set_slot_source(&mut self, _list: fn() -> Vec<crate::save::SlotMeta>) {}
     /// Reset transient visual state before a validated restore.
     fn clear_stage(&mut self) {}
+
+    fn show_screen(
+        &mut self,
+        _name: &str,
+        _items: &[ScreenItem],
+        _positions: &[Placement],
+    ) -> impl Future<Output = ()> {
+        async {}
+    }
+    fn hide_screen(&mut self, _name: &str) {}
     /// Paint text without starting a second input wait.
     fn restore_dialogue(&mut self, _speaker: Option<&str>, _text: &str) {}
     /// Unspent time when a timed wait was interrupted by a slot request.

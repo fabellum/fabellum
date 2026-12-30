@@ -99,6 +99,18 @@ impl Gpu {
             draw_texture_ex(texture, 0.0, 0.0, WHITE, params);
         }
         self.draw_sprites();
+        for (_, draws) in &self.screens {
+            for draw in draws {
+                match draw {
+                    super::ScreenDraw::Image(texture, x, y) => {
+                        macroquad::texture::draw_texture(texture, *x, *y, WHITE);
+                    }
+                    super::ScreenDraw::Text(text, x, y) => {
+                        self.draw_line(text, *x, *y + metrics(24.0).0, 24.0, WHITE);
+                    }
+                }
+            }
+        }
         if self.window_visible && textbox_visible(self.dialogue.as_str()) {
             self.draw_textbox();
         }

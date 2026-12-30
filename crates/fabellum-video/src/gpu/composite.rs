@@ -1,34 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! Composite canvas rasterization (spec §4.3a): a `Composite` is drawn once
-//! into an offscreen render target — layers at their offsets, in source
-//! order, clipped to the canvas — and the resulting texture stands in for
-//! the canvas wherever it is shown.
+//! Compose straight-alpha pixels before uploading a standalone texture.
+//! A render pass owns its GL attachments even when `Texture2D` is cloned.
 
+use crate::assets::{BUDGET, valid_rgba};
 use fabellum_runtime::render::{Composite, LayerImage};
-use macroquad::camera::{Camera2D, pop_camera_state, push_camera_state, set_camera};
-use macroquad::color::Color;
-use macroquad::math::{Rect, vec2};
-use macroquad::texture::{DrawTextureParams, Texture2D, draw_texture_ex, render_target};
-use macroquad::window::clear_background;
+use macroquad::texture::{Image, Texture2D, load_image};
 use num_traits::ToPrimitive;
 use std::rc::Rc;
-
-use crate::assets::TextureBook;
 
 /// One resolved layer of a canvas: the asset to draw (or a nested canvas to
 /// rasterize), where it lands, and how.
 #[derive(Debug, PartialEq)]
-pub(crate) struct PlanLayer {
+pub(crate) struct PlanLayer<'a> {
     /// The asset path to load; `None` for a nested canvas.
-    pub(crate) path: Option<String>,
-    /// A nested canvas, rasterized into its own texture before drawing.
-    pub(crate) nested: Option<Composite>,
+    pub(crate) path: Option<&'a str>,
+    /// A nested canvas, rasterized into its own image before drawing.
+    pub(crate) nested: Option<&'a Composite>,
     /// Top-left corner on the canvas in pixels; negative values fall off
     /// the canvas and are clipped.
-    pub(crate) x: f32,
-    pub(crate) y: f32,
+    pub(crate) x: i32,
+    pub(crate) y: i32,
     /// `im.Scale` destination size; `None` draws the asset at its natural
     /// size.
     pub(crate) size: Option<(u32, u32)>,
@@ -49,30 +42,30 @@ pub(crate) fn canvas(composite: &Composite) -> Option<(u32, u32)> {
 
 /// Resolves `composite`'s layers into draw instructions, in source order:
 /// paths, nested canvases, offsets, scaled sizes, and clamped alphas. Pure
-/// resolution — the GL pass in [`rasterize`] consumes the plan.
+/// resolution — the compositor in [`rasterize`] consumes the plan.
 #[must_use]
-pub(crate) fn draw_plan(composite: &Composite) -> Vec<PlanLayer> {
+pub(crate) fn draw_plan(composite: &Composite) -> Vec<PlanLayer<'_>> {
     composite
         .layers
         .iter()
         .map(|layer| {
             let (path, nested, size, alpha) = match &layer.image {
-                LayerImage::Path(path) => (Some(path.clone()), None, None, 1.0),
+                LayerImage::Path(path) => (Some(path.as_str()), None, None, 1.0),
                 LayerImage::Faded { path, alpha } => {
-                    (Some(path.clone()), None, None, alpha.clamp(0.0, 1.0))
+                    (Some(path.as_str()), None, None, alpha.clamp(0.0, 1.0))
                 }
                 LayerImage::Scaled {
                     path,
                     width,
                     height,
-                } => (Some(path.clone()), None, Some((*width, *height)), 1.0),
-                LayerImage::Composite(nested) => (None, Some((**nested).clone()), None, 1.0),
+                } => (Some(path.as_str()), None, Some((*width, *height)), 1.0),
+                LayerImage::Composite(nested) => (None, Some(nested.as_ref()), None, 1.0),
             };
             PlanLayer {
                 path,
                 nested,
-                x: layer.x.to_f32().unwrap_or_default(),
-                y: layer.y.to_f32().unwrap_or_default(),
+                x: layer.x,
+                y: layer.y,
                 size,
                 alpha,
             }
@@ -80,64 +73,73 @@ pub(crate) fn draw_plan(composite: &Composite) -> Vec<PlanLayer> {
         .collect()
 }
 
-/// Rasterizes `composite` into an offscreen texture: layers painted in
-/// source order at their offsets, clipped to the canvas, transparent outside
-/// content. Returns `None` for a degenerate canvas.
-///
-/// Every layer texture is resolved before the offscreen pass starts, and the
-/// pass itself holds no awaits: the camera swap must not be interrupted by
-/// the frame loop.
-pub(crate) async fn rasterize(
-    composite: &Composite,
-    textures: &mut TextureBook,
-) -> Option<Rc<Texture2D>> {
-    let (width, height) = canvas(composite)?;
-    let mut layers = Vec::new();
+pub(crate) async fn rasterize(composite: &Composite) -> Option<Rc<Texture2D>> {
+    let image = compose(composite, BUDGET).await?;
+    Some(Rc::new(Texture2D::from_image(&image)))
+}
+
+async fn compose(composite: &Composite, budget: usize) -> Option<Image> {
+    let (w, h) = canvas(composite)?;
+    let width = u16::try_from(w).ok()?;
+    let height = u16::try_from(h).ok()?;
+    let bytes = (usize::from(width) * usize::from(height)).checked_mul(4)?;
+    let remaining = budget.checked_sub(bytes)?;
+    let mut dst = Image {
+        width,
+        height,
+        bytes: vec![0; bytes],
+    };
     for layer in draw_plan(composite) {
-        let texture = match &layer.nested {
-            // Nested canvases recurse; the boxing keeps the future finite.
-            Some(nested) => Box::pin(rasterize(nested, textures)).await,
-            None => {
-                textures
-                    .load(&[layer.path.clone().unwrap_or_default()])
-                    .await
-            }
+        let src = match layer.nested {
+            Some(child) => Box::pin(compose(child, remaining)).await,
+            None => load_image(layer.path?).await.ok().filter(valid_rgba),
         };
-        layers.push((texture, layer));
+        if let Some(src) = src {
+            paint(&mut dst, &src, &layer);
+        }
     }
-    let target = render_target(width, height);
-    let mut camera = Camera2D::from_display_rect(Rect::new(
-        0.0,
-        0.0,
-        width.to_f32().unwrap_or_default(),
-        height.to_f32().unwrap_or_default(),
-    ));
-    camera.render_target = Some(target.clone());
-    push_camera_state();
-    set_camera(&camera);
-    // A transparent clear keeps the canvas see-through outside its content.
-    clear_background(Color::new(0.0, 0.0, 0.0, 0.0));
-    for (texture, layer) in &layers {
-        // A layer whose asset failed to load draws nothing.
-        let Some(texture) = texture else {
-            continue;
-        };
-        let params = DrawTextureParams {
-            dest_size: layer.size.map(|(w, h)| {
-                vec2(
-                    w.to_f32().unwrap_or_default(),
-                    h.to_f32().unwrap_or_default(),
-                )
-            }),
-            ..Default::default()
-        };
-        let tint = Color::new(1.0, 1.0, 1.0, layer.alpha);
-        draw_texture_ex(texture, layer.x, layer.y, tint, params);
+    Some(dst)
+}
+
+// Only visit the visible rectangle, even for enormous scaled layers.
+fn paint(dst: &mut Image, src: &Image, layer: &PlanLayer<'_>) {
+    let (w, h) = layer
+        .size
+        .unwrap_or((u32::from(src.width), u32::from(src.height)));
+    let (left, top) = (i64::from(layer.x), i64::from(layer.y));
+    let stride = usize::from(dst.width);
+    let source = src.get_image_data();
+    let bottom = (top + i64::from(h)).min(i64::from(dst.height));
+    let right = (left + i64::from(w)).min(i64::from(dst.width));
+    let pixels = dst.get_image_data_mut();
+    for y in top.max(0)..bottom {
+        let sy = (y - top) * i64::from(src.height) / i64::from(h);
+        for x in left.max(0)..right {
+            let sx = (x - left) * i64::from(src.width) / i64::from(w);
+            let index = usize::try_from(sy * i64::from(src.width) + sx).unwrap();
+            let out = usize::try_from(y).unwrap() * stride + usize::try_from(x).unwrap();
+            blend(&mut pixels[out], source[index], layer.alpha);
+        }
     }
-    // Flushes the pass and restores the caller's camera; dropping the
-    // target deletes the FBO, but the texture outlives it.
-    pop_camera_state();
-    Some(Rc::new(target.texture.clone()))
+}
+
+fn blend(dst: &mut [u8; 4], src: [u8; 4], opacity: f32) {
+    let a = f32::from(src[3]) * opacity;
+    if a == 0.0 {
+        return;
+    }
+    if a >= 255.0 {
+        *dst = src;
+        return;
+    }
+    let b = f32::from(dst[3]) * (1.0 - a / 255.0);
+    for i in 0..3 {
+        dst[i] = ((f32::from(src[i]) * a + f32::from(dst[i]) * b) / (a + b))
+            .round()
+            .to_u8()
+            .unwrap_or_default();
+    }
+    dst[3] = (a + b).round().to_u8().unwrap_or_default();
 }
 
 #[cfg(test)]
@@ -168,12 +170,12 @@ mod tests {
         };
         let plan = draw_plan(&composite);
         assert_eq!(plan.len(), 2);
-        assert_eq!(plan[0].path.as_deref(), Some("red.png"));
-        assert_eq!((plan[0].x, plan[0].y), (0.0, 0.0));
-        assert_eq!(plan[1].path.as_deref(), Some("badge.png"));
+        assert_eq!(plan[0].path, Some("red.png"));
+        assert_eq!((plan[0].x, plan[0].y), (0, 0));
+        assert_eq!(plan[1].path, Some("badge.png"));
         // Negative offsets land as-is: the render target's bounds clip
         // whatever falls off the canvas.
-        assert_eq!((plan[1].x, plan[1].y), (-30.0, -50.0));
+        assert_eq!((plan[1].x, plan[1].y), (-30, -50));
     }
 
     #[test]
@@ -233,8 +235,8 @@ mod tests {
         };
         let plan = draw_plan(&composite);
         assert_eq!(plan[1].path, None);
-        assert_eq!(plan[1].nested, Some(nested));
-        assert_eq!((plan[1].x, plan[1].y), (10.0, 20.0));
+        assert_eq!(plan[1].nested, Some(&nested));
+        assert_eq!((plan[1].x, plan[1].y), (10, 20));
         // The plain layer before it stays a plain asset.
         assert_eq!(plan[0].nested, None);
     }
@@ -263,5 +265,64 @@ mod tests {
             layers: vec![],
         };
         assert_eq!(draw_plan(&composite), Vec::<PlanLayer>::new());
+    }
+}
+
+#[test]
+fn canvas_pixels_keep_straight_alpha_and_clip_scaled_layers() {
+    let mut dst = Image {
+        width: 2,
+        height: 1,
+        bytes: vec![0; 8],
+    };
+    let src = Image {
+        width: 1,
+        height: 1,
+        bytes: vec![220, 40, 30, 255],
+    };
+    let layer = PlanLayer {
+        path: None,
+        nested: None,
+        x: -1,
+        y: 0,
+        size: Some((2, 1)),
+        alpha: 0.5,
+    };
+    paint(&mut dst, &src, &layer);
+    assert_eq!(dst.bytes, [220, 40, 30, 128, 0, 0, 0, 0]);
+    let mut bg = [80, 120, 200, 255];
+    blend(&mut bg, dst.get_image_data()[0], 1.0);
+    assert_eq!(bg, [150, 80, 115, 255]);
+}
+
+#[test]
+fn hero_canvas_matches_both_imported_poses_before_upload() {
+    let image = |width, height, rgba: [u8; 4]| Image {
+        width,
+        height,
+        bytes: rgba.repeat(usize::from(width) * usize::from(height)),
+    };
+    let red = [220, 40, 30, 255];
+    let green = [20, 200, 80, 255];
+    let base = image(180, 380, red);
+    let badge = image(60, 100, green);
+    for (y, upper, middle) in [(140, red, green), (40, green, red)] {
+        let mut dst = image(180, 380, [0; 4]);
+        let mut layer = PlanLayer {
+            path: None,
+            nested: None,
+            x: 0,
+            y: 0,
+            size: None,
+            alpha: 1.0,
+        };
+        paint(&mut dst, &base, &layer);
+        layer.x = 60;
+        layer.y = y;
+        paint(&mut dst, &badge, &layer);
+        let sample = |x: usize, y: usize| dst.get_image_data()[(y - 110) * 180 + x - 390];
+        assert_eq!(sample(480, 190), upper);
+        assert_eq!(sample(480, 300), middle);
+        assert_eq!(sample(420, 300), red);
     }
 }

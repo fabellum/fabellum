@@ -19,6 +19,9 @@ impl Graph<'_> {
     ) -> Result<String, CodegenError> {
         Ok(match edge {
             Edge::Wait(..) | Edge::Present(..) => "self.present()".into(),
+            Edge::Screen { cue, layout, next } => format!(
+                "{layout} self.site=(self.pc,0);self.pc={next};Ok(Some(Action::ShowScreen({cue},positions)))"
+            ),
             Edge::Audio {
                 code,
                 channel,

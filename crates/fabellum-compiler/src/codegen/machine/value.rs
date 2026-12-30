@@ -129,6 +129,12 @@ impl Value {
 
 impl Graph<'_> {
     pub(super) fn field(&self, name: &str) -> Result<Value, CodegenError> {
+        if let Some(&(id, kind)) = self.locals.get(name) {
+            return Ok(Value {
+                code: format!("_arg{id}"),
+                kind,
+            });
+        }
         let id = self
             .variables
             .get(name)

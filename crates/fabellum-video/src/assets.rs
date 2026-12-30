@@ -80,12 +80,12 @@ impl Stamp {
 }
 
 // Macroquad narrows decoded dimensions to u16 but retains the full RGBA buffer.
-fn valid_rgba(image: &Image) -> bool {
+pub(crate) fn valid_rgba(image: &Image) -> bool {
     let pixels = usize::from(image.width) * usize::from(image.height);
     pixels != 0 && pixels.checked_mul(4) == Some(image.bytes.len())
 }
 
-const BUDGET: usize = 256 * 1024 * 1024;
+pub(crate) const BUDGET: usize = 256 * 1024 * 1024;
 
 pub(crate) struct TextureBook {
     book: Cache<Texture2D>,

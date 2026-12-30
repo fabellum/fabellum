@@ -198,3 +198,41 @@ fn conditional_menu_queries_span_multiple_groups() {
         "{trace}"
     );
 }
+
+#[test]
+fn shown_screen_restores_bound_coordinates_and_visible_content() {
+    let story = Story::build(
+        "shown-screen",
+        r#"let x = 70
+screen stamp(x, y=40):
+    if x == 70:
+        add "badge.png" xpos x ypos y
+    else:
+        text "other"
+label start:
+    if has_save("stamp"):
+        load "stamp"
+        return
+    show screen stamp(20)
+    show screen stamp(x)
+    x = 90
+    save "stamp"
+    hide screen stamp
+    narrator "done"
+"#,
+    );
+    let first = stdout_text(&story.play(""));
+    let loaded = stdout_text(&story.play(""));
+    for trace in [&first, &loaded] {
+        assert!(
+            trace.contains("[screen stamp: image badge.png at 70,40]"),
+            "{trace}"
+        );
+        assert!(trace.contains("[hide screen stamp]"), "{trace}");
+    }
+    assert!(
+        first.contains("[screen stamp: text other at 0,0]"),
+        "{first}"
+    );
+    assert!(!loaded.contains("other"), "{loaded}");
+}
