@@ -8,6 +8,7 @@ use crate::ast::{BinOp, Expr, Param, Program, Statement, Type, UnaryOp};
 use std::collections::HashMap;
 
 mod screens;
+pub(super) use screens::scoped_params;
 
 /// The Rust type a `.fbl` variable maps to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,12 +18,14 @@ pub(super) enum RustType {
     Bool,
     Str,
     Null,
+    Result,
 }
 
 impl RustType {
     pub(super) fn name(self) -> &'static str {
         match self {
             RustType::Null => "()",
+            RustType::Result => "fabellum_runtime::machine::ScreenResult",
             RustType::Int => "i64",
             RustType::Float => "f64",
             RustType::Bool => "bool",
@@ -35,6 +38,7 @@ impl RustType {
     pub(super) fn zero(self) -> &'static str {
         match self {
             RustType::Null => "()",
+            RustType::Result => "fabellum_runtime::machine::ScreenResult::Null",
             RustType::Int => "0",
             RustType::Float => "0.0",
             RustType::Bool => "false",
@@ -47,6 +51,7 @@ impl RustType {
     pub(super) fn fbl_name(self) -> &'static str {
         match self {
             RustType::Null => "null",
+            RustType::Result => "screen result",
             RustType::Int => "int",
             RustType::Float => "float",
             RustType::Bool => "bool",

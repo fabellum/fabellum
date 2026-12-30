@@ -29,6 +29,7 @@ impl Value {
         let v = &self.code;
         match self.kind {
             Kind::Null => "true".into(),
+            Kind::Result => format!("!matches!({v},fabellum_runtime::machine::ScreenResult::Null)"),
             Kind::Bool => v.clone(),
             Kind::Str => format!("!({v}).is_empty()"),
             Kind::Int => format!("({v}) != 0"),
@@ -37,6 +38,18 @@ impl Value {
     }
 
     pub fn into_type(self, target: Kind) -> Result<String, CodegenError> {
+        if target == Kind::Result {
+            let code = self.code;
+            let name = target.name();
+            return Ok(match self.kind {
+                Kind::Null => format!("{{let _={code};{name}::Null}}"),
+                Kind::Int => format!("{name}::Int({code})"),
+                Kind::Bool => format!("{name}::Bool({code})"),
+                Kind::Float => format!("{name}::Float({code})"),
+                Kind::Str => format!("{name}::Str({code})"),
+                Kind::Result => code,
+            });
+        }
         if self.kind == target {
             return Ok(self.code);
         }
@@ -55,6 +68,19 @@ impl Value {
             let symbol = if op == BinOp::And { "&&" } else { "||" };
             return Ok(Self {
                 code: format!("(({}) {symbol} ({}))", self.boolean(), rhs.boolean()),
+                kind: Kind::Bool,
+            });
+        }
+        if self.kind == Kind::Result || rhs.kind == Kind::Result {
+            let symbol = match op {
+                BinOp::Eq => "==",
+                BinOp::NotEq => "!=",
+                _ => return Err(error("_return supports equality only")),
+            };
+            let a = self.into_type(Kind::Result)?;
+            let b = rhs.into_type(Kind::Result)?;
+            return Ok(Self {
+                code: format!("({a} {symbol} {b})"),
                 kind: Kind::Bool,
             });
         }
@@ -135,6 +161,9 @@ impl Graph<'_> {
                 kind,
             });
         }
+        self.global_field(self.screen_fields.get(name).map_or(name, String::as_str))
+    }
+    pub(super) fn global_field(&self, name: &str) -> Result<Value, CodegenError> {
         let id = self
             .variables
             .get(name)
@@ -149,7 +178,7 @@ impl Graph<'_> {
         let (code, kind) = match expr {
             Expr::Var(name) => {
                 let mut field = self.field(name)?;
-                if field.kind == Kind::Str {
+                if matches!(field.kind, Kind::Str | Kind::Result) {
                     field.code.push_str(".clone()");
                 }
                 return Ok(field);

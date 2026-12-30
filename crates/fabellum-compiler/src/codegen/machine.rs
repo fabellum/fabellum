@@ -93,6 +93,7 @@ struct Graph<'a> {
     labels: HashMap<&'a str, usize>,
     variables: HashMap<&'a str, usize>,
     kinds: Vec<ty::RustType>,
+    screen_fields: HashMap<String, String>,
     locals: HashMap<String, (usize, ty::RustType)>,
     params: HashMap<&'a str, &'a [Param]>,
     frames: std::collections::BTreeMap<&'a str, usize>,

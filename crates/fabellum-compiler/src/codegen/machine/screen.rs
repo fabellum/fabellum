@@ -26,12 +26,19 @@ impl<'a> Graph<'a> {
             .ok_or_else(|| error(format!("missing screen definition `{name}`")))?;
         // Parameters bind before the menu displays; a button action reads
         // them through the bound fields (spec §4.16).
-        let bind = self.arguments(&def.params, args)?;
+        let params = ty::scoped_params(name, &def.params);
+        let bind = self.arguments(&params, args)?;
         let (caption, buttons) = screen_elements(&def.body);
         // A screen with no buttons is skipped silently, like an empty menu.
         if buttons.is_empty() {
             return Ok(next);
         }
+        self.screen_fields = def
+            .params
+            .iter()
+            .zip(params)
+            .map(|(p, slot)| (p.name.clone(), slot.name))
+            .collect();
         let mut conditions = Vec::new();
         let mut prompts = Vec::new();
         let mut targets = Vec::new();
@@ -43,6 +50,7 @@ impl<'a> Graph<'a> {
             }
             targets.push(self.screen_target(&button.action, next)?);
         }
+        self.screen_fields.clear();
         let caption = option_literal(caption.as_deref());
         // Mirrors `menu()` (spec §4.5): any condition evaluates once at
         // display time and the available indices become durable menu state.
@@ -80,10 +88,9 @@ impl<'a> Graph<'a> {
     }
 
     /// `Return(value)` stores the value in `_return` and continues the story
-    /// at the call site (spec §4.16). A bare `Return()` stores the null the
-    /// `_return` type was inferred as.
+    /// at the call site (spec §4.16). A bare return stores null.
     fn screen_return(&mut self, value: Option<&Expr>, next: usize) -> Result<usize, CodegenError> {
-        let field = self.field("_return")?;
+        let field = self.global_field("_return")?;
         let write = match value {
             Some(expr) => {
                 let converted = self.value(expr)?.into_type(field.kind)?;

@@ -236,3 +236,106 @@ label start:
     );
     assert!(!loaded.contains("other"), "{loaded}");
 }
+
+#[test]
+fn screen_arguments_survive_a_save_without_overwriting_globals() {
+    let game = Story::build(
+        "screen-vars",
+        r#"let x = 70
+screen test(x):
+    textbutton "Choose" action Return(x)
+label start:
+    if has_save("pick"):
+        load "pick"
+        return
+    call screen test(20)
+    save "pick"
+    if x == 70 and _return == 20:
+        narrator "preserved"
+    else:
+        narrator "lost"
+"#,
+    );
+    for input in ["1\n", ""] {
+        let text = stdout_text(&game.play(input));
+        assert!(
+            text.contains("preserved") && (input.is_empty() != text.contains("Choose")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn empty_screen_result_is_distinct_from_zero() {
+    let game = Story::build(
+        "screen-null",
+        r#"screen test():
+    textbutton "Empty" action Return()
+    textbutton "Zero" action Return(0)
+label start:
+    if _return == null:
+        narrator "initial"
+    call screen test()
+    if _return == null:
+        narrator "absent"
+    if _return == 0:
+        narrator "number"
+"#,
+    );
+    for (input, yes, no) in [("1\n", "absent", "number"), ("2\n", "number", "absent")] {
+        let text = stdout_text(&game.play(input));
+        assert!(
+            text.contains("initial") && text.contains(yes) && !text.contains(no),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn screen_result_equality_is_typed_in_both_directions() {
+    let game = Story::build(
+        "screen-type",
+        r#"screen test():
+    textbutton "Number" action Return(42)
+label start:
+    call screen test()
+    if _return == "exit" or "exit" == _return:
+        narrator "wrong"
+    if _return != "exit" and "exit" != _return and _return == 42:
+        narrator "correct"
+"#,
+    );
+    let text = stdout_text(&game.play("1\n"));
+    assert!(
+        text.contains("correct") && !text.contains("wrong"),
+        "{text}"
+    );
+}
+
+#[test]
+fn screen_results_support_mixed_actions_but_reject_ordering_and_math() {
+    let source = r#"screen result():
+    textbutton "Number" action Return(42)
+    textbutton "Text" action Return("exit")
+    textbutton "Empty" action Return()
+label start:
+    call screen result()
+    if _return == "exit":
+        narrator "string"
+    elif _return == 42:
+        narrator "number"
+    elif _return == null:
+        narrator "empty"
+"#;
+    let game = Story::build("mixed-return", source);
+    for (input, expected) in [("1\n", "number"), ("2\n", "string"), ("3\n", "empty")] {
+        assert!(stdout_text(&game.play(input)).ends_with(&format!("{expected}\n")));
+    }
+    for op in ["<", ">=", "+", "*"] {
+        let invalid = source.replace("_return == 42", &format!("_return {op} 42"));
+        let err =
+            fabellum_cli::build::transpile(&invalid, fabellum_compiler::codegen::Flavor::Terminal)
+                .unwrap_err();
+        assert!(err.to_string().contains("_return"), "{err}");
+    }
+}

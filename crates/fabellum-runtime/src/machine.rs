@@ -5,6 +5,17 @@
 
 use crate::render::Style;
 mod disk;
+
+/// Screen results retain their type and distinguish null from zero.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(crate = "serde")]
+pub enum ScreenResult {
+    Null,
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+}
 mod driver;
 mod files;
 mod history;
