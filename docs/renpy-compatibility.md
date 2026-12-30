@@ -14,6 +14,9 @@ expectation. Keep reference saves, preferences and persistent data isolated.
 
 ## Running acceptance
 
+For SDK comparisons, see [Differential acceptance](renpy-differential.md).
+The commands below run the written Fabellum contracts independently.
+
 From the repository root, the first command runs all new examples including
 known gaps. The second isolates a single case. The third runs the earlier
 strict matrix. The last runs promoted regression tests.

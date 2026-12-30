@@ -4,6 +4,9 @@ These examples specify a proposed subset of the importer. The current
 language is documented in [FBL v0.1](../spec/fbl-0.1.md). Each example
 starts with Ren'Py input and leaves the choice of FBL representation open.
 
+See [Differential acceptance](renpy-differential.md) for SDK comparisons,
+Python API inspection and the separate Linux display gate.
+
 ## Running a group
 
 From the repository root, replace `composite` with `tags`, `depth`,

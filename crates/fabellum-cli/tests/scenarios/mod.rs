@@ -3,9 +3,12 @@
 
 //! One compiled game per scenario, fresh process per playthrough.
 
+mod conformance;
 mod machine;
 mod parity;
 pub(super) mod roadmap;
+#[cfg(feature = "e2e")]
+mod sdk_suite;
 use super::{Scratch, run, stderr_text, stdout_text};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};

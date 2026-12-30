@@ -41,7 +41,7 @@ fn gui_e2e() {
     run_virtual(&cases(), expected, "");
 }
 
-fn run_virtual(binary: &Command, expected: usize, selection: &str) {
+pub(crate) fn run_virtual(binary: &Command, expected: usize, selection: &str) {
     // Strict tests can run concurrently in libtest. Hold the display until
     // the child exits, so another suite cannot remove its temporary cache.
     let _display = super::DISPLAY

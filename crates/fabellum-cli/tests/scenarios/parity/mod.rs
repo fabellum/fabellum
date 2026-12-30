@@ -24,7 +24,7 @@ fn build(name: &str, story: &str, definitions: &str) -> Story {
     build_files(name, &[("script.rpy", story), (other, definitions)])
 }
 
-fn build_files(name: &str, sources: &[(&str, &str)]) -> Story {
+pub(super) fn build_files(name: &str, sources: &[(&str, &str)]) -> Story {
     let files: Vec<_> = sources
         .iter()
         .map(|&(name, source)| ProjectFile {
@@ -55,6 +55,9 @@ macro_rules! example {
     };
 }
 
+mod comparison_controls {
+    include!("../conformance/control.rs");
+}
 mod channels;
 mod checkpoints;
 mod data;

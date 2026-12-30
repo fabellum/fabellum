@@ -52,7 +52,7 @@ fn graphics_project(tag: &str) -> GraphicsProject {
     }
 }
 
-fn build(dir: &Path) -> PathBuf {
+pub(crate) fn build(dir: &Path) -> PathBuf {
     let out = run(dir, &["build", "demo", "--graphics"]);
     assert!(out.status.success(), "{}", stderr_text(&out));
     let binary = dir.join("demo/.fabellum/build/target/debug/demo");
@@ -72,7 +72,7 @@ fn play(dir: &Path) -> Output {
 
 /// Writes a solid-color RGB PNG; e2e fixtures need real image files to prove
 /// the game loads actual art instead of placeholders.
-fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) {
+pub(crate) fn write_png(path: &Path, width: u32, height: u32, rgb: [u8; 3]) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("create asset dir");
     }

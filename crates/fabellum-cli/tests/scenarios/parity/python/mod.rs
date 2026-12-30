@@ -20,14 +20,7 @@ fn play(name: &str, story: &str, definitions: &str, runs: &[(&str, &str)]) {
     }
 }
 
-macro_rules! branch {
-    ($(#[$attr:meta])* $name:ident, $defs:literal, $steps:literal, $condition:literal $(,)?) => {
-        example!($(#[$attr])* $name,
-            concat!("label start:\n", $steps, "    if ", $condition,
-                ":\n        \"matched\"\n    else:\n        \"wrong\"\n    return\n"),
-            $defs, "" => "matched\n");
-    };
-}
+include!("branch.rs");
 
 mod collections;
 mod functions;
