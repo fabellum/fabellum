@@ -48,6 +48,8 @@ mod data;
 mod flow;
 mod interface;
 mod media;
+mod routes;
+mod values;
 
 #[cfg(feature = "e2e")]
 mod visual {

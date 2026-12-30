@@ -68,6 +68,26 @@ pixel groups still need a run. Counts describe the initial baseline only.
 Use `-- --list` with the same test filter for current names. The earlier
 matrix and the native FBL tests are additional evidence.
 
+## Additional route and expression checks
+
+[Routes](../crates/fabellum-cli/tests/scenarios/parity/routes.rs) adds five regular
+and four pending cases. Choosing identical captions must preserve button
+identity. A jump inside a call must retain the caller. A label ending
+without a return must reach the next label in the same file.
+
+[Values](../crates/fabellum-cli/tests/scenarios/parity/values.rs) adds four regular
+and twelve pending cases. Each expression runs twice with different store
+values. The required trace is `yes` then `no`. Both an unconditional branch
+and a stale result fail this check.
+
+Of these 25 cases, eight raised import diagnostics and five failed generation.
+Three built and ran with wrong output (`fallthrough`, `negative_modulo`,
+`true_division`). Run just this batch with
+
+```sh
+cargo test --locked -p fabellum-cli --test cli_e2e -- parity::routes:: parity::values:: --include-ignored
+```
+
 ## Source and behaviour map
 
 Each row names example coverage or a specific next observation. Open means
@@ -78,7 +98,7 @@ Existing Fabellum implementations may cover parts of an open row.
 | --- | --- |
 | [Files and grammar](https://www.renpy.org/doc/html/language_basics.html) | `quoted_hash` and existing continuation tests. Open logical lines, multiline strings, escaped whitespace, offsets, alternate file roots and diagnostics across files. |
 | [Lifecycle](https://www.renpy.org/doc/html/lifecycle.html) | `init_order` is pending. Check equal-priority file ordering, init offsets, default initialization, splash, main menu, restart and after-load hooks. |
-| [Control flow](https://www.renpy.org/doc/html/label.html) | `flow` covers a subset. Add nested calls with defaults, argument expansion, special labels, context changes and restored return sites. |
+| [Control flow](https://www.renpy.org/doc/html/label.html) | `flow` and `routes` cover a subset. Add argument expansion, special labels, context changes and restored return sites. |
 | [Menus](https://www.renpy.org/doc/html/menus.html) and [conditions](https://www.renpy.org/doc/html/conditional.html) | Filtered choices and loops have examples. Add disabled options, choice arguments, empty menus and selection history across loads. |
 | [Python and stores](https://www.renpy.org/doc/html/python.html) | `data` is pending. Separate expression support from arbitrary Python execution. Test classes, callbacks, imports, mutable defaults, custom namespaces, JSONDB and Python-side exceptions. |
 | [Persistent data](https://www.renpy.org/doc/html/persistent.html) | `persistent_counter` uses separate processes. Open merging, missing fields, shared persistence and independence from rollback. |
