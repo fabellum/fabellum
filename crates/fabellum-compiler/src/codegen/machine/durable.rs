@@ -76,6 +76,14 @@ impl Durable for Story {{
                     .push(*next);
             }
         }
+        // Dynamic screen `Call` arms push frames from generated code the
+        // edge scan cannot see; their resume pcs join the same table.
+        for (id, pcs) in &self.dynamic_frames {
+            targets
+                .entry(*id)
+                .or_insert_with(Vec::new)
+                .extend_from_slice(pcs);
+        }
         let mut code = String::from("self.stack.len()<=1024 && self.stack.iter().all(|f|match f{");
         for (id, mut pcs) in targets {
             pcs.sort_unstable();

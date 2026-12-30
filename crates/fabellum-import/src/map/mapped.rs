@@ -20,6 +20,9 @@ pub(crate) struct Mapped {
     pub defines: Vec<String>,
     /// Mapped `transform` definitions, in source order.
     pub transforms: Vec<String>,
+    /// Mapped native screen definitions (spec §4.16), each a complete
+    /// definition (header plus body), in source order.
+    pub screen_defs: Vec<String>,
     /// Translation tables as `(language, pairs)`, in first-appearance order.
     pub tables: Vec<(String, Vec<(String, String)>)>,
     /// `let` lines from `define`/`default` inside `init` blocks.
@@ -58,6 +61,7 @@ impl Mapped {
         let mut out: Vec<String> = Vec::new();
         out.extend(self.defines.iter().cloned());
         out.extend(self.transforms.iter().cloned());
+        out.extend(self.screen_defs.iter().cloned());
         out.extend(format_tables(&self.tables));
         out.extend(self.init_defines.iter().cloned());
         out.extend(self.phantom_lets.iter().cloned());

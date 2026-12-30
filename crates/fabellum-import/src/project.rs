@@ -56,7 +56,6 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     // The label names the whole project defines — a transfer to a name
     // outside the set gets a stub label (decompiled sources can reference
     // labels they never define).
-    let screens = Rc::new(Screens::collect(scans.iter().map(Vec::as_slice)));
     let labels: HashSet<String> = scans.iter().flat_map(|lines| label_names(lines)).collect();
     // The label parameter lists and call sites of the whole project: a
     // parameter list survives only if every call of its label can carry its
@@ -87,6 +86,10 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
     for lines in scans.iter().filter(|lines| !lines.is_empty()) {
         crate::map::collect_declarations(lines, &mut defined, &mut kinds);
     }
+    // Screens are collected after the declaration pass: a screen body may
+    // read any name the project introduces with `define`/`default`, and a
+    // call of a screen defined in another file resolves project-wide.
+    let screens = Rc::new(Screens::collect(scans.iter().map(Vec::as_slice), &defined));
     // Pass 2: map each script with the project-wide declarations, carrying
     // the names the scripts themselves introduce (`$ x = …`) from script to
     // script, tag every diagnostic with its file, and merge the parts in
@@ -118,6 +121,7 @@ pub fn import_project(files: &[ProjectFile]) -> Result<Import, Vec<Diagnostic>> 
         }
         merged.defines.extend(mapped.defines);
         merged.transforms.extend(mapped.transforms);
+        merged.screen_defs.extend(mapped.screen_defs);
         merged.init_defines.extend(mapped.init_defines);
         merged.phantom_lets.extend(mapped.phantom_lets);
         merged.statements.extend(mapped.statements);
@@ -616,16 +620,39 @@ translate ru strings:
             file("a.rpy", "define DRAW = 4\n"),
             file(
                 "b.rpy",
-                "label start:\n    if _return == DRAW:\n        narrator \"x\"\n        return\n",
+                "label start:\n    if ghost == DRAW:\n        narrator \"x\"\n        return\n",
             ),
         ];
         let result = import_project(&files).expect("import succeeds");
         // The `define` of file a gives `DRAW` its integer kind project-wide,
-        // so the phantom `_return` compared with it in file b is an integer.
+        // so the phantom `ghost` compared with it in file b is an integer.
+        // (`_return` is a built-in screen variable and never becomes a
+        // phantom.)
         assert!(
-            result.script.starts_with("let _return = 0\n"),
+            result.script.starts_with("let ghost = 0\n"),
             "{}",
             result.script
+        );
+    }
+
+    #[test]
+    fn a_screen_defined_in_one_file_is_called_from_another() {
+        let files = [
+            file(
+                "ui.rpy",
+                "screen routes():\n    textbutton \"Go\" action Return(\"garden\")\n",
+            ),
+            file(
+                "story.rpy",
+                "label start:\n    call screen routes\n    if _return == \"garden\":\n        narrator \"g\"\n    return\n",
+            ),
+        ];
+        let result = import_project(&files).expect("import succeeds");
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        assert_eq!(
+            result.script,
+            "screen routes():\n    textbutton \"Go\" action Return(\"garden\")\n\
+             label start:\n    call screen routes\n    if _return == \"garden\":\n        narrator \"g\"\n    return\n"
         );
     }
 

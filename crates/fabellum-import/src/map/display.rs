@@ -159,18 +159,20 @@ impl Mapper {
             self.skip_from = Some(line.indent);
             return;
         }
+        // `show screen NAME` shows a native screen definition (spec §4.16).
+        // The word-boundary check keeps `show screenfoo` a character show.
+        if let Some(rest) = tail
+            .strip_prefix("screen")
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            self.screen_statement(line, "show", rest.trim_start());
+            return;
+        }
         let mut words = tail.split_whitespace();
         let Some(character) = words.next() else {
             self.error(line, "`show` needs a character");
             return;
         };
-        if character == "screen" {
-            self.warn(
-                line,
-                "`show screen` skipped; screens are not in Fabellum Script yet",
-            );
-            return;
-        }
         // `show expression <expr>` shows a dynamically computed displayable;
         // Fabellum Script has no equivalent, so the statement is skipped. When
         // the expression spans several lines, the open delimiter balance is
@@ -333,18 +335,19 @@ impl Mapper {
     }
 
     pub(super) fn hide(&mut self, line: &Line, tail: &str) {
+        // `hide screen NAME` removes a native screen definition (spec §4.16).
+        if let Some(rest) = tail
+            .strip_prefix("screen")
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            self.screen_statement(line, "hide", rest.trim_start());
+            return;
+        }
         let mut words = tail.split_whitespace();
         let Some(character) = words.next() else {
             self.error(line, "`hide` needs a character");
             return;
         };
-        if character == "screen" {
-            self.warn(
-                line,
-                "`hide screen` skipped; screens are not in Fabellum Script yet",
-            );
-            return;
-        }
         let Some(character) = normalize_display_name(character) else {
             self.warn(
                 line,

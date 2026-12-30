@@ -77,6 +77,12 @@ pub enum Action {
     Overlay,
     Gallery,
     MainMenu(bool),
+    /// A screen shown or hidden (spec §4.16). Shown screens are
+    /// non-interactive in v0.1: their buttons render as labels and their
+    /// actions do not run, so the driver only acknowledges them; rendering
+    /// lands with the graphics backend.
+    ShowScreen(&'static str),
+    HideScreen(&'static str),
     Unlock(String),
     IsUnlocked(String),
     Save(&'static str),
@@ -220,7 +226,9 @@ impl<S: Story> Session<S> {
                     | Action::Language(_)
                     | Action::Style(_)
                     | Action::PreloadScene(..)
-                    | Action::PreloadCharacter(..),
+                    | Action::PreloadCharacter(..)
+                    | Action::ShowScreen(_)
+                    | Action::HideScreen(_),
                 ),
                 Event::Completed,
             )

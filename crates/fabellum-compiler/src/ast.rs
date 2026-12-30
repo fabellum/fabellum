@@ -4,8 +4,10 @@
 //! Abstract syntax tree for Fabellum Script (spec `fbl-0.1`).
 
 mod image;
+mod screen;
 
 pub use image::{CompositeDef, CompositeLayer, CompositeLayerImage, ImageValue};
+pub use screen::{ScreenAction, ScreenBranch, ScreenDef, ScreenElement, ScreenPosition};
 
 /// A parsed `.fbl` program: top-level statements.
 pub type Program = Vec<Statement>;
@@ -87,6 +89,19 @@ pub enum Statement {
         name: String,
         pairs: Vec<(String, String)>,
     },
+    /// `screen name(params):` with an indented body — a named, parameterized
+    /// overlay (spec §4.16); only valid at the top level.
+    Screen {
+        name: String,
+        params: Vec<Param>,
+        body: Vec<ScreenElement>,
+    },
+    /// `show screen name(args)` — displays a screen overlay.
+    ShowScreen { name: String, args: Vec<Expr> },
+    /// `hide screen name` — removes a screen overlay.
+    HideScreen { name: String },
+    /// `call screen name(args)` — calls a screen as a menu (spec §4.16).
+    CallScreen { name: String, args: Vec<Expr> },
     /// `language "name"` — activates the translation table `name` from this
     /// statement onward (spec §4.14).
     Language { lang: String },

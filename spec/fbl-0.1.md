@@ -791,8 +791,9 @@ The body is a tree of screen elements:
 - `vbox:`, `hbox:`, `frame:` — containers; their elements are indented beneath them.
 - `if <expr>:`, `elif <expr>:`, `else:` — conditionally shown elements.
 
-`xpos`/`ypos` are pixel coordinates (default `0`). Inside a screen body these element
-words are statement keywords; they keep their lexical meaning elsewhere (§2.5). Conditions
+`xpos`/`ypos` take pixel coordinates (default `0`) or a parameter name evaluated at call
+time. Inside a screen body these element words are statement keywords; they keep their
+lexical meaning elsewhere (§2.5). Conditions
 and actions are evaluated each time the screen is shown or called, with the call arguments
 bound to the parameters.
 

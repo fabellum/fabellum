@@ -72,6 +72,9 @@ pub(super) struct Mapper {
     pub(super) emitted_transforms: HashSet<String>,
     /// Mapped `transform` definitions, hoisted to the top like `defines`.
     pub(super) transforms: Vec<String>,
+    /// Mapped native screen definitions (spec §4.16), hoisted to the top of
+    /// the output like `transforms`.
+    pub(super) screen_defs: Vec<String>,
     /// Built-in placements (`left`, `truecenter`, …) whose definition this
     /// file has already hoisted, so a repeated reference reuses it.
     pub(super) placed_builtins: HashSet<String>,
@@ -206,9 +209,10 @@ impl Mapper {
             "transform" => self.transform(line, tail),
             "translate" => self.translate(line, tail),
             "language" => self.language(line, tail),
-            "style" | "screen" | "python" => {
+            "style" | "python" => {
                 self.skip_config(line, keyword);
             }
+            "screen" => self.screen(line),
             "init" => self.init(line, tail),
             "for" | "try" | "except" | "finally" => {
                 self.skip_python(line, keyword);

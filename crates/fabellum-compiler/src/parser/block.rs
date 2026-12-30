@@ -4,7 +4,10 @@
 //! Block-structured statements: `label`, `menu`, `transform`, `style`,
 //! `table`, and `if`/`elif`/`else`.
 
-use crate::ast::{Branch, Choice, Param, Statement, StyleValue};
+use crate::ast::{
+    Branch, Choice, Param, ScreenAction, ScreenBranch, ScreenElement, ScreenPosition, Statement,
+    StyleValue,
+};
 use crate::lexer::Token;
 
 use super::{ParseError, Parser};
@@ -182,6 +185,229 @@ impl Parser<'_> {
         let value = self.expect_str()?;
         self.end_statement()?;
         Ok((key, value))
+    }
+
+    /// Parses `screen name(params):` followed by an indented block of screen
+    /// elements (spec §4.16).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed screens or blocks.
+    pub(super) fn parse_screen(&mut self) -> Result<Statement, ParseError> {
+        self.bump();
+        let name = self.expect_ident()?;
+        let params = if self.peek() == Some(&Token::LParen) {
+            self.parse_params()?
+        } else {
+            Vec::new()
+        };
+        self.expect(&Token::Colon, "`:`")?;
+        let body = self.parse_indented_block(Self::parse_screen_element)?;
+        Ok(Statement::Screen { name, params, body })
+    }
+
+    /// Parses one screen element inside a screen block.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed screen elements.
+    fn parse_screen_element(&mut self) -> Result<ScreenElement, ParseError> {
+        match self.peek() {
+            Some(Token::Ident(word)) if word == "add" => self.parse_screen_add(),
+            Some(Token::Ident(word)) if word == "text" => self.parse_screen_text(),
+            Some(Token::Ident(word)) if word == "textbutton" => self.parse_screen_textbutton(),
+            Some(Token::Ident(word)) if word == "vbox" => self.parse_screen_container("vbox"),
+            Some(Token::Ident(word)) if word == "hbox" => self.parse_screen_container("hbox"),
+            Some(Token::Ident(word)) if word == "frame" => self.parse_screen_container("frame"),
+            Some(Token::If) => self.parse_screen_if(),
+            _ => Err(Self::error("expected a screen element")),
+        }
+    }
+
+    /// Parses `add "path" [xpos N] [ypos N]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed add elements.
+    fn parse_screen_add(&mut self) -> Result<ScreenElement, ParseError> {
+        self.bump();
+        let path = self.expect_str()?;
+        let (xpos, ypos) = self.parse_screen_positions()?;
+        self.end_statement()?;
+        Ok(ScreenElement::Add { path, xpos, ypos })
+    }
+
+    /// Parses `text "content" [xpos N] [ypos N]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed text elements.
+    fn parse_screen_text(&mut self) -> Result<ScreenElement, ParseError> {
+        self.bump();
+        let content = self.expect_str()?;
+        let (xpos, ypos) = self.parse_screen_positions()?;
+        self.end_statement()?;
+        Ok(ScreenElement::Text {
+            content,
+            xpos,
+            ypos,
+        })
+    }
+
+    /// Parses `textbutton "label" [xpos N] [ypos N] action <action>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed textbutton elements.
+    fn parse_screen_textbutton(&mut self) -> Result<ScreenElement, ParseError> {
+        self.bump();
+        let label = self.expect_str()?;
+        let (xpos, ypos) = self.parse_screen_positions()?;
+        self.expect(&Token::Ident("action".to_owned()), "`action`")?;
+        let action = self.parse_screen_action()?;
+        self.end_statement()?;
+        Ok(ScreenElement::TextButton {
+            label,
+            xpos,
+            ypos,
+            action,
+        })
+    }
+
+    /// Parses `vbox:`, `hbox:`, or `frame:` followed by an indented block.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed containers.
+    fn parse_screen_container(&mut self, name: &str) -> Result<ScreenElement, ParseError> {
+        self.bump();
+        self.expect(&Token::Colon, "`:`")?;
+        let children = self.parse_indented_block(Self::parse_screen_element)?;
+        match name {
+            "vbox" => Ok(ScreenElement::VStack { children }),
+            "hbox" => Ok(ScreenElement::HBox { children }),
+            "frame" => Ok(ScreenElement::Frame { children }),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Parses `if <expr>:`, `elif <expr>:`, and `else:` blocks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed conditionals.
+    fn parse_screen_if(&mut self) -> Result<ScreenElement, ParseError> {
+        self.bump();
+        let condition = self.parse_expr()?;
+        self.expect(&Token::Colon, "`:`")?;
+        let body = self.parse_indented_block(Self::parse_screen_element)?;
+
+        let mut branches = vec![ScreenBranch::If { condition, body }];
+        let mut else_body = None;
+
+        loop {
+            match self.peek() {
+                Some(Token::Elif) => {
+                    self.bump();
+                    let condition = self.parse_expr()?;
+                    self.expect(&Token::Colon, "`:`")?;
+                    let body = self.parse_indented_block(Self::parse_screen_element)?;
+                    branches.push(ScreenBranch::Elif { condition, body });
+                }
+                Some(Token::Else) => {
+                    self.bump();
+                    self.expect(&Token::Colon, "`:`")?;
+                    else_body = Some(self.parse_indented_block(Self::parse_screen_element)?);
+                    break;
+                }
+                _ => break,
+            }
+        }
+
+        Ok(ScreenElement::If {
+            branches,
+            else_body,
+        })
+    }
+
+    /// Parses optional `xpos` and `ypos` clauses.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed positions.
+    fn parse_screen_positions(&mut self) -> Result<(ScreenPosition, ScreenPosition), ParseError> {
+        let mut xpos = ScreenPosition::Default;
+        let mut ypos = ScreenPosition::Default;
+
+        loop {
+            match self.peek() {
+                Some(Token::Ident(word)) if word == "xpos" => {
+                    self.bump();
+                    xpos = self.parse_screen_position()?;
+                }
+                Some(Token::Ident(word)) if word == "ypos" => {
+                    self.bump();
+                    ypos = self.parse_screen_position()?;
+                }
+                _ => break,
+            }
+        }
+
+        Ok((xpos, ypos))
+    }
+
+    /// Parses a single position value: either an integer or a parameter name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed positions.
+    fn parse_screen_position(&mut self) -> Result<ScreenPosition, ParseError> {
+        match self.bump() {
+            Some(Token::Int(value)) => {
+                let pixels = i32::try_from(*value)
+                    .map_err(|_| Self::error("screen position out of range"))?;
+                Ok(ScreenPosition::Pixels(pixels))
+            }
+            Some(Token::Ident(name)) => Ok(ScreenPosition::Param(name.clone())),
+            _ => Err(Self::error("expected a position value")),
+        }
+    }
+
+    /// Parses a screen action: `Return()`, `Return(expr)`, `Jump(expr)`, or `Call(expr)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed actions.
+    fn parse_screen_action(&mut self) -> Result<ScreenAction, ParseError> {
+        match self.peek() {
+            Some(Token::Ident(word)) if word == "Return" => {
+                self.bump();
+                self.expect(&Token::LParen, "`(`")?;
+                if self.peek() == Some(&Token::RParen) {
+                    self.bump();
+                    Ok(ScreenAction::Return(None))
+                } else {
+                    let expr = self.parse_expr()?;
+                    self.expect(&Token::RParen, "`)`")?;
+                    Ok(ScreenAction::Return(Some(expr)))
+                }
+            }
+            Some(Token::Ident(word)) if word == "Jump" => {
+                self.bump();
+                self.expect(&Token::LParen, "`(`")?;
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen, "`)`")?;
+                Ok(ScreenAction::Jump(expr))
+            }
+            Some(Token::Ident(word)) if word == "Call" => {
+                self.bump();
+                self.expect(&Token::LParen, "`(`")?;
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen, "`)`")?;
+                Ok(ScreenAction::Call(expr))
+            }
+            _ => Err(Self::error("expected Return, Jump, or Call")),
+        }
     }
 
     /// Consumes a numeric literal (integer or float) and returns it as `f64`,

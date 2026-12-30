@@ -13,6 +13,7 @@ mod durable;
 mod emit;
 mod flow;
 mod menu;
+mod screen;
 mod source;
 mod value;
 pub use source::{compile, compile_for};
@@ -68,6 +69,10 @@ enum Edge<'a> {
     Unlock(String, usize),
     Write(String, usize),
     Branch(String, usize, usize),
+    /// A screen `Jump`/`Call` with a computed label (spec §4.16): a match
+    /// over the static label table, built after every label is lowered, and
+    /// an unknown label is a runtime error.
+    Transfer(String),
 }
 
 #[derive(Default)]
@@ -82,6 +87,14 @@ struct Graph<'a> {
     kinds: Vec<ty::RustType>,
     params: HashMap<&'a str, &'a [Param]>,
     frames: std::collections::BTreeMap<&'a str, usize>,
+    screens: HashMap<String, crate::ast::ScreenDef>,
+    /// Dynamic screen transfers whose label table is built after every
+    /// label is known: (edge index, target code, is call, resume pc).
+    deferred: Vec<(usize, String, bool, usize)>,
+    /// Resume pcs of frames pushed by dynamic screen `Call` arms, per
+    /// frame id: the arms live inside `Transfer` code, so save validation
+    /// cannot see them among the edges.
+    dynamic_frames: std::collections::BTreeMap<usize, Vec<usize>>,
 }
 
 impl<'a> Graph<'a> {
@@ -162,12 +175,7 @@ impl<'a> Graph<'a> {
             Statement::MainMenu { on } => Edge::Wait(format!("MainMenu({on})"), next),
             Statement::Expr {
                 expr: Expr::Call { name, args },
-            } if name == "unlock" => {
-                let [key] = args.as_slice() else {
-                    return Err(error("expected one achievement name"));
-                };
-                Edge::Unlock(self.value(key)?.into_type(super::ty::RustType::Str)?, next)
-            }
+            } if name == "unlock" => return self.lower_unlock(args, next),
             Statement::Expr { expr } => {
                 Edge::Write(format!("let _={}", self.value(expr)?.code), next)
             }
@@ -246,8 +254,46 @@ impl<'a> Graph<'a> {
             Statement::Music { .. } | Statement::Ambient { .. } | Statement::Sound { .. } => {
                 self.audio(stmt, next)?
             }
+            Statement::ShowScreen { .. }
+            | Statement::HideScreen { .. }
+            | Statement::CallScreen { .. }
+            | Statement::Screen { .. } => return self.lower_screen(stmt, next, scope),
             _ => return Err(error("unsupported statement")),
         };
+        Ok(self.push(edge))
+    }
+
+    fn lower_screen(
+        &mut self,
+        stmt: &'a Statement,
+        next: usize,
+        scope: Scope<'a>,
+    ) -> Result<usize, CodegenError> {
+        match stmt {
+            Statement::ShowScreen { name, args } => {
+                // Evaluate the arguments to catch unknown variables. v0.1
+                // shown screens are non-interactive and rendering is
+                // graphics-only (spec §4.16), so the action carries only the
+                // screen name.
+                self.screen_args(args)?;
+                let edge = Edge::Wait(format!("ShowScreen({})", rust_string(name)), next);
+                Ok(self.push(edge))
+            }
+            Statement::HideScreen { name } => {
+                let edge = Edge::Wait(format!("HideScreen({})", rust_string(name)), next);
+                Ok(self.push(edge))
+            }
+            Statement::CallScreen { name, args } => self.call_screen(name, args, next, scope),
+            Statement::Screen { .. } => Err(error("screen definitions must be at the top level")),
+            _ => Err(error("not a screen statement")),
+        }
+    }
+
+    fn lower_unlock(&mut self, args: &[Expr], next: usize) -> Result<usize, CodegenError> {
+        let [key] = args else {
+            return Err(error("expected one achievement name"));
+        };
+        let edge = Edge::Unlock(self.value(key)?.into_type(super::ty::RustType::Str)?, next);
         Ok(self.push(edge))
     }
 
@@ -256,6 +302,15 @@ impl<'a> Graph<'a> {
             .get(name)
             .copied()
             .ok_or_else(|| error(format!("missing FSM label {name}")))
+    }
+
+    fn screen_args(&mut self, args: &[Expr]) -> Result<String, CodegenError> {
+        let mut parts = Vec::new();
+        for arg in args {
+            let value = self.value(arg)?;
+            parts.push(value.code);
+        }
+        Ok(parts.join(", "))
     }
 }
 
@@ -281,6 +336,7 @@ fn generate_at(
     flavor: Flavor,
 ) -> Result<String, CodegenError> {
     let vars = ty::infer_variables(program)?;
+
     let mut graph = Graph {
         source,
         ..Graph::default()
@@ -298,7 +354,16 @@ fn generate_at(
         if let Statement::Transform { name, .. } = stmt {
             graph.transforms.insert(name);
         }
+        if let Statement::Screen { name, params, body } = stmt {
+            let def = crate::ast::ScreenDef {
+                name: name.clone(),
+                params: params.clone(),
+                body: body.clone(),
+            };
+            graph.screens.insert(name.clone(), def);
+        }
     }
+
     for label in labels::collect(program) {
         graph.params.insert(label.name, label.params);
         let start = graph
@@ -311,6 +376,7 @@ fn generate_at(
     if !init.is_empty() {
         entry = graph.push(Edge::Write(init, entry));
     }
+
     for stmt in program.iter().rev() {
         match stmt {
             Statement::Let { .. } => {
@@ -319,7 +385,8 @@ fn generate_at(
             Statement::Label { .. }
             | Statement::Transform { .. }
             | Statement::Image { .. }
-            | Statement::Table { .. } => (),
+            | Statement::Table { .. }
+            | Statement::Screen { .. } => (),
             _ => {
                 return Err(source::at(
                     error("unsupported FSM top-level declaration"),
@@ -328,5 +395,6 @@ fn generate_at(
             }
         }
     }
+    graph.resolve_transfers()?;
     graph.emit(entry, flavor, &setup)
 }

@@ -12,7 +12,7 @@ use super::Mapper;
 use super::condition;
 use super::mapper::OpenMenu;
 use super::params;
-use super::screen;
+use super::screen::{self, ScreenEntry};
 
 impl Mapper {
     pub(super) fn label(&mut self, line: &Line, tail: &str) {
@@ -216,11 +216,12 @@ impl Mapper {
         self.missing_labels.push(name.to_string());
     }
 
-    /// `call screen …` — the two modal message boxes every Ren'Py game
-    /// shares (`dialog`, `confirm`) map onto a Fabellum `menu` (see
-    /// [`screen`]), as do static button screens. A call whose
-    /// arguments span lines is collected until its delimiters balance, then
-    /// mapped as a whole.
+    /// `call screen …` — a call to a native screen definition (spec §4.16)
+    /// maps to a `call screen` statement with its arguments bound to the
+    /// definition's parameters. The two modal message boxes every Ren'Py
+    /// game shares (`dialog`, `confirm`) map onto a Fabellum `menu` (see
+    /// [`screen`]). A call whose arguments span lines is collected until its
+    /// delimiters balance, then mapped as a whole.
     pub(super) fn call_screen(&mut self, line: &Line) {
         if delim_balance(&line.text) > 0 || quote_open(&line.text) {
             self.join_call(line);
@@ -228,13 +229,70 @@ impl Mapper {
         }
         let (_, tail) = crate::text::split_first_word(&line.text);
         let (_, expression) = crate::text::split_first_word(tail);
-        if let Some(menu) = self.screens.get(expression) {
-            menu.emit(self, line);
+        if let Some((name, args, trailing)) = screen::split_screen_target(expression)
+            && let Some(entry) = self.screens.get(name).cloned()
+        {
+            self.native_call(line, name, args, trailing, entry);
             return;
         }
         match screen::parse_call_screen(&line.text) {
             Ok(call) => screen::emit_menu(self, line, &call),
             Err(message) => self.warn(line, &message),
+        }
+    }
+
+    /// Maps a `call screen` against a native definition: trailing details
+    /// warn and skip; a `Defined` entry binds its arguments to the
+    /// definition's parameters and emits the native call.
+    fn native_call(
+        &mut self,
+        line: &Line,
+        name: &str,
+        args: Option<&str>,
+        trailing: &str,
+        entry: ScreenEntry,
+    ) {
+        if !trailing.is_empty() {
+            self.warn(
+                line,
+                &format!(
+                    "`call screen {name}` skipped; transitions and extra details are not in \
+                     Fabellum Script yet"
+                ),
+            );
+            return;
+        }
+        match entry {
+            ScreenEntry::Defined(def) => {
+                let mut allowed = self.declared.clone();
+                allowed.insert("_return".to_string());
+                match screen::bind_args(&def.params, args, &allowed) {
+                    Some(values) if values.is_empty() => {
+                        self.emit(line, &format!("call screen {name}"));
+                    }
+                    Some(values) => {
+                        self.emit(line, &format!("call screen {name}({})", values.join(", ")));
+                    }
+                    None => self.warn(
+                        line,
+                        &format!(
+                            "`call screen {name}` skipped; the call cannot carry the screen's \
+                             parameters"
+                        ),
+                    ),
+                }
+            }
+            ScreenEntry::Duplicate => self.warn(
+                line,
+                &format!("`call screen {name}` skipped; the screen is defined more than once"),
+            ),
+            ScreenEntry::Unsupported => self.warn(
+                line,
+                &format!(
+                    "`call screen {name}` skipped; its body is not in the Fabellum Script \
+                     screen subset"
+                ),
+            ),
         }
     }
 }

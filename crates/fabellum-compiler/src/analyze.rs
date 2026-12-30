@@ -34,7 +34,8 @@ struct Scope {
     /// Every label name, unique project-wide (spec §3).
     labels: HashSet<String>,
     /// Every readable variable name: `let` declarations and label
-    /// parameters share one flat namespace (spec §4.9, §4.1).
+    /// parameters share one flat namespace (spec §4.9, §4.1), plus the
+    /// built-in `_return` once any screen is called (spec §4.16).
     vars: HashSet<String>,
     /// Only the `let` declarations: a parameter may share a name with a
     /// `let` (Ren'Py parity), so the duplicate check runs against this set.
@@ -126,6 +127,11 @@ fn collect(stmts: &[Statement], scope: &mut Scope) -> Result<(), AnalyzeError> {
                 }
             }
             Statement::While { body, .. } => collect(body, scope)?,
+            Statement::CallScreen { .. } => {
+                // A `call screen` brings the built-in `_return` into the
+                // readable namespace (§4.16); uncalled screens never do.
+                scope.vars.insert("_return".to_owned());
+            }
             _ => {}
         }
     }
@@ -354,6 +360,28 @@ mod tests {
         // §4.10: a `return` with no active call ends the playthrough.
         let source = "label start:\n    narrator \"Hi.\"\n    return\n";
         assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn accepts_return_value_from_called_screen() {
+        // §4.16: a `call screen` makes `_return` readable in the story.
+        let source = concat!(
+            "screen choice(x):\n",
+            "    textbutton \"A\" action Return(x)\n",
+            "label start:\n",
+            "    call screen choice(1)\n",
+            "    if _return == 1:\n",
+            "        narrator \"yes\"\n",
+            "    return\n",
+        );
+        assert!(analyze_source(source).is_ok());
+    }
+
+    #[test]
+    fn rejects_return_without_call_screen() {
+        // `_return` exists only once some screen is called (§4.16).
+        let source = "label start:\n    if _return == 1:\n        narrator \"y\"\n    return\n";
+        assert_eq!(error(source), "undefined variable `_return`");
     }
 
     #[test]

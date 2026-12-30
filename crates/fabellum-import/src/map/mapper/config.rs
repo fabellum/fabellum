@@ -50,22 +50,12 @@ impl Mapper {
         }
     }
 
-    pub(super) fn skip_config(&mut self, line: &Line, keyword: &str) {
-        if keyword == "screen" && line.indent == 0 {
-            let (_, tail) = split_first_word(&line.text);
-            if tail
-                .strip_suffix(':')
-                .is_some_and(|header| self.screens.get(header).is_some())
-            {
-                self.skip_from = Some(line.indent);
-                return;
-            }
-        }
+    pub(in crate::map) fn skip_config(&mut self, line: &Line, keyword: &str) {
         let message: String = match keyword {
             "style" => {
                 "`style` skipped; Ren'Py style classes don't map to Fabellum Script styles".into()
             }
-            "screen" => "`screen` skipped; presentation is not in Fabellum Script yet".into(),
+            "screen" => "`screen` skipped; not a Fabellum screen definition".into(),
             _ => "`python` skipped; arbitrary code is not in Fabellum Script".into(),
         };
         self.warn(line, &message);
@@ -77,17 +67,23 @@ impl Mapper {
     /// `init [priority] [keyword]:` — a Ren'Py init-phase block. The phase
     /// itself is not in Fabellum Script, so the header always warns; a plain
     /// block's `image`/`transform`/`define`/`default` lines still map (the
-    /// definitions are hoisted to the top, spec §4.9), while a `python`,
-    /// `screen`, or `style` body holds no Fabellum definitions. `init
-    /// offset = N` only shifts Ren'Py priorities and is skipped quietly.
+    /// definitions are hoisted to the top, spec §4.9), while a `python` or
+    /// `style` body holds no Fabellum definitions. An `init … screen` header
+    /// wraps a native screen definition (spec §4.16). `init offset = N` only
+    /// shifts Ren'Py priorities and is skipped quietly.
     pub(in crate::map) fn init(&mut self, line: &Line, tail: &str) {
         let sub = init_sub_keyword(tail);
         if sub == Some("offset") {
             return;
         }
+        // An `init`-wrapped screen definition is a native definition: the
+        // init phase does not change what the line maps to.
+        if sub == Some("screen") {
+            self.screen(line);
+            return;
+        }
         let message = match sub {
             Some("python") => "`python` block skipped; arbitrary code is not in Fabellum Script",
-            Some("screen") => "`screen` skipped; presentation is not in Fabellum Script yet",
             Some("style") => {
                 "`style` skipped; Ren'Py style classes don't map to Fabellum Script styles"
             }

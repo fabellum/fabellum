@@ -200,6 +200,12 @@ impl Parser<'_> {
 
     pub(super) fn parse_show(&mut self) -> Result<Statement, ParseError> {
         self.bump();
+
+        // Check for `show screen name(args)`
+        if let Some(Token::Screen) = self.peek() {
+            return self.parse_show_screen();
+        }
+
         let character = self.expect_name()?;
         // Clauses (`as`, `at`, `with`, `zorder`) may appear in any order and
         // the expression may follow any of them, as in Ren'Py:
@@ -252,8 +258,31 @@ impl Parser<'_> {
         })
     }
 
+    /// Parses `show screen name(args)` (spec §4.16).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed show screen statements.
+    fn parse_show_screen(&mut self) -> Result<Statement, ParseError> {
+        self.bump(); // consume "screen"
+        let name = self.expect_ident()?;
+        let args = if self.peek() == Some(&Token::LParen) {
+            self.parse_args()?
+        } else {
+            Vec::new()
+        };
+        self.end_statement()?;
+        Ok(Statement::ShowScreen { name, args })
+    }
+
     pub(super) fn parse_hide(&mut self) -> Result<Statement, ParseError> {
         self.bump();
+
+        // Check for `hide screen name`
+        if let Some(Token::Screen) = self.peek() {
+            return self.parse_hide_screen();
+        }
+
         let character = self.expect_name()?;
         let mut with = None;
         if self.peek() == Some(&Token::With) {
@@ -262,6 +291,18 @@ impl Parser<'_> {
         }
         self.end_statement()?;
         Ok(Statement::Hide { character, with })
+    }
+
+    /// Parses `hide screen name` (spec §4.16).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed hide screen statements.
+    fn parse_hide_screen(&mut self) -> Result<Statement, ParseError> {
+        self.bump(); // consume "screen"
+        let name = self.expect_ident()?;
+        self.end_statement()?;
+        Ok(Statement::HideScreen { name })
     }
 
     pub(super) fn parse_narrator(&mut self) -> Result<Statement, ParseError> {

@@ -17,6 +17,12 @@ impl Parser<'_> {
     /// label's parameters (spec §4.1); the parenthesized list is optional.
     pub(super) fn parse_call(&mut self) -> Result<Statement, ParseError> {
         self.bump();
+
+        // Check for `call screen name(args)`
+        if let Some(Token::Screen) = self.peek() {
+            return self.parse_call_screen();
+        }
+
         let label = self.expect_name()?;
         let args = if self.peek() == Some(&Token::LParen) {
             self.parse_args()?
@@ -25,6 +31,23 @@ impl Parser<'_> {
         };
         self.end_statement()?;
         Ok(Statement::Call { label, args })
+    }
+
+    /// Parses `call screen name(args)` (spec §4.16).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] on malformed call screen statements.
+    fn parse_call_screen(&mut self) -> Result<Statement, ParseError> {
+        self.bump(); // consume "screen"
+        let name = self.expect_ident()?;
+        let args = if self.peek() == Some(&Token::LParen) {
+            self.parse_args()?
+        } else {
+            Vec::new()
+        };
+        self.end_statement()?;
+        Ok(Statement::CallScreen { name, args })
     }
 
     pub(super) fn parse_return(&mut self) -> Result<Statement, ParseError> {

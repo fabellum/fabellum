@@ -62,13 +62,20 @@ pub(super) fn map(lines: &[Line]) -> Mapped {
     // A single script is its own project: the transform names it emits are
     // exactly the ones its `show ... at …` may reference.
     let emitted_transforms = transform::emitted_transform_names(lines);
+    // The declaration pass runs first: a screen body may read any name this
+    // script introduces with `define`/`default`/`$`, exactly like a project
+    // import seeds the whole project's names.
+    let mut known = HashSet::new();
+    let mut kinds = HashMap::new();
+    collect_declarations(lines, &mut known, &mut kinds);
+    let screens = Rc::new(Screens::collect([lines], &known));
     map_with(
         lines,
-        &mut HashSet::new(),
-        &mut HashMap::new(),
+        &mut known,
+        &mut kinds,
         &labels,
         &params,
-        &Rc::new(Screens::collect([lines])),
+        &screens,
         &emitted_transforms,
     )
 }
@@ -121,11 +128,26 @@ pub(super) fn map_with(
     // A branch whose body was entirely skipped would be an empty block,
     // which Fabellum rejects; backfill `pass` before assembling.
     backfill::backfill_empty_bodies(&mut mapper.out);
+    // A screen definition may `Jump`/`Call` a label no script defines; the
+    // stub machinery covers those transfers too, so a missing target gets
+    // the same warning and stub as a statement-level transfer.
+    for (keyword, target) in screen::literal_transfers(&mapper.screen_defs) {
+        if !mapper.labels.contains(&target) {
+            mapper.warn_at(
+                0,
+                &format!(
+                    "`{keyword} {target}` targets a label no script defines; an empty stub is declared"
+                ),
+            );
+            mapper.missing_labels.push(target);
+        }
+    }
     *known = std::mem::take(&mut mapper.declared);
     *kinds = std::mem::take(&mut mapper.kinds);
     Mapped {
         defines: mapper.defines,
         transforms: mapper.transforms,
+        screen_defs: std::mem::take(&mut mapper.screen_defs),
         tables: mapper.tables,
         init_defines: mapper.init_defines,
         phantom_lets: Vec::new(),
@@ -165,6 +187,11 @@ pub(crate) fn declare_stub_labels(mapped: &mut Mapped) {
 pub(crate) fn declare_phantoms(mapped: &mut Mapped, declared: &HashSet<String>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for (name, value) in condition::phantoms(&mapped.reads, declared) {
+        // `_return` is the built-in screen return value (spec §4.16); a
+        // phantom `let` would shadow the built-in the compiler reads.
+        if name == "_return" {
+            continue;
+        }
         // A retained label parameter declares the name itself; a phantom
         // `let` would collide with the parameter on type.
         if mapped.param_names.contains(&name) {

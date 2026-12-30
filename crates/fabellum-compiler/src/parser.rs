@@ -181,6 +181,7 @@ impl Parser<'_> {
             Some(Token::Transform) => self.parse_transform(),
             Some(Token::Style) => self.parse_style(),
             Some(Token::Table) => self.parse_table(),
+            Some(Token::Screen) => self.parse_screen(),
             Some(Token::Language) => self.parse_language(),
             Some(Token::Narrator) => self.parse_narrator(),
             Some(Token::Music) => self.parse_music(),

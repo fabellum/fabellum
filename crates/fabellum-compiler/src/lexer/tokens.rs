@@ -46,6 +46,7 @@ pub enum Token {
     Save,
     Load,
     Preload,
+    Screen,
     // Literal keywords.
     True,
     False,
@@ -196,6 +197,7 @@ pub(super) fn keyword(word: &str) -> Option<Token> {
         "save" => Some(Token::Save),
         "load" => Some(Token::Load),
         "preload" => Some(Token::Preload),
+        "screen" => Some(Token::Screen),
         "pause" => Some(Token::Pause),
         "overlay" => Some(Token::Overlay),
         "gallery" => Some(Token::Gallery),

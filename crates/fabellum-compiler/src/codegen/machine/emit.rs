@@ -63,6 +63,7 @@ impl Graph<'_> {
             Edge::CondSelect(targets) => format!(
                 "let Event::Choice(i) = event else {{ return Err(StoryError::UnexpectedEvent) }}; let i=*self.menu_avail.get(i).ok_or(StoryError::UnexpectedEvent)?; self.pc=*{targets:?}.get(i).ok_or(StoryError::UnexpectedEvent)?; Ok(None)"
             ),
+            Edge::Transfer(code) => code.clone(),
         })
     }
 

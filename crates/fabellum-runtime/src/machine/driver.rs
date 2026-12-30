@@ -280,6 +280,10 @@ async fn perform<R: Renderer>(game: &mut Game<R>, action: Action) -> Result<Even
         Action::Menu(caption, prompts) => {
             return Ok(Event::Choice(game.menu(caption, &prompts).await));
         }
+        Action::ShowScreen(_) | Action::HideScreen(_) => {
+            // Screen rendering is graphics-only and deferred (spec §4.16);
+            // v0.1 shown screens are non-interactive, so nothing to perform.
+        }
     }
     Ok(Event::Completed)
 }

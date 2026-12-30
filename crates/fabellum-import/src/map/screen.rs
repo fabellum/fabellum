@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
-//! `call screen` mapping: Ren'Py screens are not in Fabellum Script yet
-//! (spec §9), but the two modal message boxes every game shares map onto the
-//! `menu` primitive — `dialog(message, ok_action=…)` and
+//! Screen mapping (spec §4.16): native `screen NAME(params):` definitions
+//! are collected by [`defs`], their bodies normalized by [`body`], and the
+//! `show`/`hide`/`call` statements that use them mapped by [`calls`]. The
+//! two modal message boxes every game shares still map onto the `menu`
+//! primitive — `dialog(message, ok_action=…)` and
 //! `confirm(message, yes_action, no_action)` become a menu whose caption is
 //! the message and whose choices are the buttons. A `Return` action
 //! continues the story (`pass`), a `Jump`/`Call` action is a transfer, and
 //! anything else (a `Quit`, say) drops with a warning.
 
-mod static_menu;
+mod body;
+mod calls;
+mod defs;
 
 use crate::scan::Line;
 use crate::text::{find_string_span, is_label_name, normalize_string, strip_translation_wrapper};
-pub(crate) use static_menu::Screens;
+pub(super) use calls::{bind_args, split_screen_target};
+pub(super) use defs::ScreenEntry;
+pub(crate) use defs::Screens;
+pub(crate) use defs::literal_transfers;
 
 use super::Mapper;
 
@@ -46,7 +53,7 @@ pub(super) enum Action {
 /// warning describing why the call does not map.
 pub(super) fn parse_call_screen(text: &str) -> Result<ScreenCall, String> {
     let Some((args, name)) = call_args(text) else {
-        return Err("`call screen` skipped; screens are not in Fabellum Script yet".to_string());
+        return Err("`call screen` skipped; no script defines that screen".to_string());
     };
     let args = split_args(args);
     let Some(message) = string_message(&args) else {
@@ -129,7 +136,7 @@ fn call_args(text: &str) -> Option<(&str, &'static str)> {
 /// Index of the `)` closing the list that opens at `text`'s first
 /// character, honouring quotes, escapes, and nested delimiters; `None` when
 /// the list never closes.
-fn closing_paren(text: &str) -> Option<usize> {
+pub(super) fn closing_paren(text: &str) -> Option<usize> {
     let mut depth = 1i32;
     let mut quote: Option<u8> = None;
     let mut escaped = false;
@@ -161,7 +168,7 @@ fn closing_paren(text: &str) -> Option<usize> {
 
 /// Splits an argument list at its top-level commas, honouring quotes,
 /// escapes, and nested delimiters. An empty list yields no arguments.
-fn split_args(args: &str) -> Vec<&str> {
+pub(super) fn split_args(args: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut quote: Option<u8> = None;
@@ -195,14 +202,14 @@ fn split_args(args: &str) -> Vec<&str> {
     out
 }
 
-/// True when an argument has no top-level `=` — a positional argument
-/// rather than a keyword one. Nested parens and string literals are
-/// skipped, so `ok_action=Quit(confirm=False)` is one keyword argument.
-fn is_positional(arg: &str) -> bool {
+/// The index of the first top-level `=` — the keyword-argument separator —
+/// or `None` for a positional argument. Nested parens and string literals
+/// are skipped, so `ok_action=Quit(confirm=False)` is one keyword argument.
+pub(super) fn top_level_eq(arg: &str) -> Option<usize> {
     let mut depth = 0i32;
     let mut quote: Option<u8> = None;
     let mut escaped = false;
-    for &byte in arg.as_bytes() {
+    for (index, &byte) in arg.as_bytes().iter().enumerate() {
         if let Some(open) = quote {
             if escaped {
                 escaped = false;
@@ -217,11 +224,17 @@ fn is_positional(arg: &str) -> bool {
             b'"' | b'\'' => quote = Some(byte),
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => depth -= 1,
-            b'=' if depth == 0 => return false,
+            b'=' if depth == 0 => return Some(index),
             _ => {}
         }
     }
-    true
+    None
+}
+
+/// True when an argument has no top-level `=` — a positional argument
+/// rather than a keyword one.
+fn is_positional(arg: &str) -> bool {
+    top_level_eq(arg).is_none()
 }
 
 /// The value of a keyword argument (`key=value`), if the list has one.

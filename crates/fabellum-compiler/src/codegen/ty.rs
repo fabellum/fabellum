@@ -7,6 +7,8 @@ use super::{CodegenError, error};
 use crate::ast::{BinOp, Expr, Param, Program, Statement, Type, UnaryOp};
 use std::collections::HashMap;
 
+mod screens;
+
 /// The Rust type a `.fbl` variable maps to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RustType {
@@ -67,6 +69,7 @@ pub(super) fn infer_variables(program: &Program) -> Result<Vec<(String, RustType
     let calls = collect_calls(program);
     let mut vars: Vec<(String, RustType)> = Vec::new();
     infer_block(program, &mut vars, &calls)?;
+    screens::infer_screens(program, &mut vars)?;
     Ok(vars)
 }
 
@@ -107,11 +110,12 @@ fn collect_calls_block<'a>(stmts: &'a [Statement], calls: &mut HashMap<String, V
     }
 }
 
-/// Infers one label's parameters at the point the label is reached: a default
-/// gives the type, and a default-less parameter takes the type of the first
-/// call site that passes it (spec §4.1).
+/// Infers one label's or screen's parameters at the point the label is
+/// reached: a default gives the type, and a default-less parameter takes the
+/// type of the first call site that passes it (spec §4.1, §4.16).
 fn infer_params(
     label: &str,
+    kind: &str,
     params: &[Param],
     calls: &HashMap<String, Vec<&[Expr]>>,
     vars: &mut Vec<(String, RustType)>,
@@ -128,7 +132,7 @@ fn infer_params(
         };
         let Some(inferred) = inferred else {
             return Err(error(format!(
-                "cannot infer the type of parameter `{}` in label `{label}`",
+                "cannot infer the type of parameter `{}` in {kind} `{label}`",
                 param.name
             )));
         };
@@ -175,7 +179,7 @@ fn infer_block(
                 declare(vars, name, inferred)?;
             }
             Statement::Label { name, params, body } => {
-                infer_params(name, params, calls, vars)?;
+                infer_params(name, "label", params, calls, vars)?;
                 infer_block(body, vars, calls)?;
             }
             Statement::While { body, .. } => infer_block(body, vars, calls)?,
