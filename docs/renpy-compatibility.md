@@ -207,6 +207,33 @@ composition and the commands sent by the game. They cannot establish
 the blend curve or whether multiple changes animated together. Keep
 the pixel tests pending until verified on Linux with Xvfb.
 
+## Python and initialization
+
+Run all 41 cases, including pending contracts, with
+
+```sh
+cargo test --locked -p fabellum-cli --test cli_e2e parity::python:: -- --include-ignored
+```
+
+[These fixtures](../crates/fabellum-cli/tests/scenarios/parity/python)
+supply `definitions.rpy` and `script.rpy` in filename order. Each requires a
+warning-free import, graphics code generation and exact terminal output.
+The harness checks observable branches and menu routes without executing
+Python on behalf of the importer.
+
+| Module | Regular | Pending | Scope |
+| --- | ---: | ---: | --- |
+| `initialization` | 3 | 9 | Literal and computed defaults, fresh runs, priorities, file order, offsets and named stores |
+| `functions` | 0 | 10 | Arguments, scope, closures, recursion, short circuiting, exceptions, imports, loops and menu guards |
+| `collections` | 0 | 11 | Copying, slices, unpacking, comprehensions, maps, sets, stable sorting, truth tests, generators and inventory choices |
+| `objects` | 0 | 8 | Independent and shared instances, properties, inheritance, truth tests, callable objects, bound methods and spending |
+
+At the initial run all 38 pending cases stopped at import warnings.
+Later stages remain unverified for them. The three regular cases use
+literal declarations, assignments and calls between labels. They do
+not establish general Python support. SDK comparison and pixel checks
+are outside this group.
+
 ## Source and behaviour map
 
 Each row names example coverage or a specific next observation. Open means
@@ -216,10 +243,10 @@ Existing Fabellum implementations may cover parts of an open row.
 | Area and reference | Current evidence or next required observation |
 | --- | --- |
 | [Files and grammar](https://www.renpy.org/doc/html/language_basics.html) | `quoted_hash` and existing continuation tests. Open logical lines, multiline strings, escaped whitespace, offsets, alternate file roots and diagnostics across files. |
-| [Lifecycle](https://www.renpy.org/doc/html/lifecycle.html) | `init_order` is pending. Check equal-priority file ordering, init offsets, default initialization, splash, main menu, restart and after-load hooks. |
+| [Lifecycle](https://www.renpy.org/doc/html/lifecycle.html) | `init_order` is pending. See `python::initialization` for file ordering, offsets and defaults. Check splash, main menu, restart and after-load hooks. |
 | [Control flow](https://www.renpy.org/doc/html/label.html) | `flow` and `routes` cover a subset. Add argument expansion, special labels, context changes and restored return sites. |
 | [Menus](https://www.renpy.org/doc/html/menus.html) and [conditions](https://www.renpy.org/doc/html/conditional.html) | Filtered choices and loops have examples. Add disabled options, choice arguments, empty menus and selection history across loads. |
-| [Python and stores](https://www.renpy.org/doc/html/python.html) | `data` is pending. Separate expression support from arbitrary Python execution. Test classes, callbacks, imports, mutable defaults, custom namespaces, JSONDB and Python-side exceptions. |
+| [Python and stores](https://www.renpy.org/doc/html/python.html) | `data` is pending. Separate expression support from arbitrary Python execution. See `python` for stores, functions, containers and classes. Extend coverage to engine callbacks, project modules and JSONDB. |
 | [Persistent data](https://www.renpy.org/doc/html/persistent.html) | `persistent_counter` uses separate processes. Open merging, missing fields, shared persistence and independence from rollback. |
 | [Dialogue](https://www.renpy.org/doc/html/dialogue.html) | `speaker_name` is pending. See the speaker cases above. Add attributes, transitions, auto-advance and callbacks. |
 | [Text](https://www.renpy.org/doc/html/text.html) | Add timing checks for pauses, outlines, ruby, vertical layout, fallback fonts, bidirectional text and custom tags. |
