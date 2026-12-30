@@ -16,18 +16,25 @@ fn play(name: &str, story: &str, definitions: &str, runs: &[(&str, &str)]) {
 }
 
 fn build(name: &str, story: &str, definitions: &str) -> Story {
-    let file = |name: &str, source: &str| ProjectFile {
-        name: name.into(),
-        source: source.into(),
-        translations_only: name.starts_with("tl/"),
-    };
     let other = if definitions.starts_with("translate ") {
         "tl/test/script.rpy"
     } else {
         "definitions.rpy"
     };
-    let project = import_project(&[file("script.rpy", story), file(other, definitions)])
-        .unwrap_or_else(|errors| panic!("{name} import: {errors:?}"));
+    build_files(name, &[("script.rpy", story), (other, definitions)])
+}
+
+fn build_files(name: &str, sources: &[(&str, &str)]) -> Story {
+    let files: Vec<_> = sources
+        .iter()
+        .map(|&(name, source)| ProjectFile {
+            name: name.into(),
+            source: source.into(),
+            translations_only: name.starts_with("tl/"),
+        })
+        .collect();
+    let project =
+        import_project(&files).unwrap_or_else(|errors| panic!("{name} import: {errors:?}"));
     assert!(
         project.warnings.is_empty(),
         "{name} lost input: {:?}",
@@ -50,6 +57,7 @@ macro_rules! example {
 
 mod checkpoints;
 mod data;
+mod dialogue;
 mod flow;
 mod interface;
 mod media;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
 
+#[cfg(feature = "e2e")]
+pub(crate) mod dialogue;
 mod imported;
 mod layers;
 mod stories;

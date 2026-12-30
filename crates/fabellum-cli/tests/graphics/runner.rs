@@ -42,6 +42,11 @@ fn gui_e2e() {
 }
 
 fn run_virtual(binary: &Command, expected: usize, selection: &str) {
+    // Strict tests can run concurrently in libtest. Hold the display until
+    // the child exits, so another suite cannot remove its temporary cache.
+    let _display = super::DISPLAY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let work = Scratch::new("xvfb");
     let cache = work.path().join("build");
     std::fs::create_dir(&cache).unwrap();
@@ -93,7 +98,9 @@ pub(crate) fn strict(name: &str) {
 fn pending_pixels() {
     use crate::scenarios::roadmap::{CASES, matrix};
     let name = std::env::var("FBL_ACCEPTANCE_CASE").unwrap();
-    if let Some(group) = name.strip_prefix("reference/") {
+    if let Some(group) = name.strip_prefix("dialogue/") {
+        super::dialogue::render(group);
+    } else if let Some(group) = name.strip_prefix("reference/") {
         super::imported::render_batch(&matrix::reference::batch(group));
     } else if name == "interactions" {
         super::imported::render_batch(&matrix::combined());

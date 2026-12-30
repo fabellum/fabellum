@@ -66,7 +66,7 @@ fn machine_builds_and_plays_graphics() {
     assert!(!frames.join("8.png").exists());
 }
 
-fn capture(tag: &str, source: &str) -> super::GraphicsProject {
+pub(super) fn capture(tag: &str, source: &str) -> super::GraphicsProject {
     let project = graphics_project(tag);
     let game = project.path().join("demo");
     assets(&game);

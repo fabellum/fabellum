@@ -30,7 +30,7 @@ impl Frame {
         }
     }
 
-    fn rgb(&self, x: usize, y: usize) -> [u8; 3] {
+    pub(super) fn rgb(&self, x: usize, y: usize) -> [u8; 3] {
         let column = x * self.width / 960;
         let row = y * self.height / 600;
         let offset = (row * self.width + column) * 4;

@@ -130,6 +130,48 @@ with `"boot"`, play `"once.wav"`, then narrate `"before"`. Offer exactly
 expected interaction in order and rejects extra or missing steps.
 Keep a failing case individually selectable until all its phases pass.
 
+## Dialogue and localization
+
+Run the [dialogue cases](../crates/fabellum-cli/tests/scenarios/parity/dialogue/)
+with the same CLI target. Filters such as `parity::dialogue::translation::`
+or `parity::dialogue::speakers::string_speaker` select smaller groups.
+
+```sh
+cargo test --locked -p fabellum-cli --test cli_e2e --features e2e parity::dialogue:: -- --include-ignored --test-threads=1
+```
+
+| Group | Regular | Pending | Behaviour under test |
+| --- | ---: | ---: | --- |
+| Speakers | 1 | 10 | Literal and variable names, anonymous speech, dynamic names, affixes, inheritance, conditions, narrator and continuations |
+| Text | 6 | 6 | Quotes, whitespace, Unicode, escaped brackets, nested formatting, pacing markers and menu captions |
+| Interpolation | 0 | 11 | Updated values, scope, indexing, numeric formats, case flags, literal markup, recursive substitution and choices |
+| Translation | 1 | 10 | Inactive and default catalogs, switching and resetting languages, split files, context keys, fallback, dialogue IDs, side effects and speaker names |
+| Graphics generation | 1 | 2 | Width control, relative size and nested colours |
+| Linux pixels | 0 | 3 | Compare glyphs in consecutive frames on an isolated display |
+
+The first 45 tests compare exact terminal transcripts. The proposed terminal
+format keeps visible words and speaker names, omits formatting commands and
+preserves the branch selected by each button. The pacing case checks the
+words only. The Unicode case compares code points, without inferring font
+coverage or reading direction. The translation cases supply project paths
+directly to the importer, including files in nested `tl/` directories.
+The existing CLI tests cover filesystem discovery separately.
+
+The [visual probes](../crates/fabellum-cli/tests/graphics/dialogue.rs)
+compare the first and third lines to detect leaked styles. On the second
+line they measure the relative widths of narrow and wide glyphs, both
+dimensions of doubled text, or the red, green, red and white sequence of
+nested spans. A generation failure blocks its corresponding pixel probe.
+Two synthetic tests exercise the measurement code without Xvfb. Only a
+rendered game establishes the actual on-screen result.
+
+The initial macOS run exposed four silent differences. The game used
+`pilot` instead of its current string value, preserved redundant spaces
+and literal space escapes, displayed `Pay [cost]` instead of `Pay 5`, and
+ignored default-language menu translations. The remaining 35 failing
+checks stopped at an import diagnostic. Compare these examples with a
+reference SDK before certifying compatibility.
+
 ## Source and behaviour map
 
 Each row names example coverage or a specific next observation. Open means
@@ -144,9 +186,9 @@ Existing Fabellum implementations may cover parts of an open row.
 | [Menus](https://www.renpy.org/doc/html/menus.html) and [conditions](https://www.renpy.org/doc/html/conditional.html) | Filtered choices and loops have examples. Add disabled options, choice arguments, empty menus and selection history across loads. |
 | [Python and stores](https://www.renpy.org/doc/html/python.html) | `data` is pending. Separate expression support from arbitrary Python execution. Test classes, callbacks, imports, mutable defaults, custom namespaces, JSONDB and Python-side exceptions. |
 | [Persistent data](https://www.renpy.org/doc/html/persistent.html) | `persistent_counter` uses separate processes. Open merging, missing fields, shared persistence and independence from rollback. |
-| [Dialogue](https://www.renpy.org/doc/html/dialogue.html) | `speaker_name` is pending. Check dynamic Character names, attributes, extend, transitions, auto-advance and callbacks. |
-| [Text](https://www.renpy.org/doc/html/text.html) | Escapes have examples. Compare interpolation, text tags, pacing, outlines, ruby, vertical layout, fallback fonts, bidirectional text and custom tags. |
-| [Translation](https://www.renpy.org/doc/html/translation.html) | `translated_block` and `translated_choice` are pending. Check alternate IDs, original-language fallback, locale-specific resources, font switches and voice paths. |
+| [Dialogue](https://www.renpy.org/doc/html/dialogue.html) | `speaker_name` is pending. See the speaker cases above. Add attributes, transitions, auto-advance and callbacks. |
+| [Text](https://www.renpy.org/doc/html/text.html) | Add timing checks for pauses, outlines, ruby, vertical layout, fallback fonts, bidirectional text and custom tags. |
+| [Translation](https://www.renpy.org/doc/html/translation.html) | `translated_block` and `translated_choice` are pending. Extend the dialogue cases to alternate IDs, locale-specific resources, font switches and voice paths. |
 | [Images](https://www.renpy.org/doc/html/displaying_images.html) | Earlier Composite and tag cases cover a subset. `visual` adds expression replacement, attribute retention and behind. Open layer clearing, image discovery, scene lists and missing-image fallback. |
 | [Transforms](https://www.renpy.org/doc/html/transforms.html) and [properties](https://www.renpy.org/doc/html/transform_properties.html) | Existing pending matrix covers dynamic depth, chains and a subset of ATL. Add event transitions, independent time bases, cropping, clipping, rotation, anchors and callbacks. |
 | [Layered images](https://www.renpy.org/doc/html/layeredimage.html) and [displayables](https://www.renpy.org/doc/html/displayables.html) | `layered` checks group defaults and replacement. Open automatic attributes, conditions, proxies, masks, tiling, dynamic displayables and oversampling. |
