@@ -9,6 +9,8 @@ mod motion;
 pub(crate) mod reference;
 mod screens;
 mod sprites;
+#[cfg(feature = "e2e")]
+mod stage;
 
 use super::{Case, Flavor, Story, stdout_text};
 use fabellum_import::{ProjectFile, import_project};

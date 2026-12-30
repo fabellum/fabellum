@@ -55,6 +55,7 @@ macro_rules! example {
     };
 }
 
+mod channels;
 mod checkpoints;
 mod data;
 mod dialogue;
@@ -62,6 +63,7 @@ mod flow;
 mod interface;
 mod media;
 mod routes;
+mod transitions;
 mod values;
 
 #[cfg(feature = "e2e")]
@@ -85,6 +87,41 @@ mod visual {
                 }
             }
         };
+    }
+
+    mod stage {
+        use super::reference;
+        macro_rules! stage_cases {
+            ($($(#[$attr:meta])* $name:ident),+ $(,)?) => {
+                $(contract!($(#[$attr])* $name);)+
+
+                #[test]
+                fn all_waits_have_pixel_samples() {
+                    let names = [$(stringify!($name)),+];
+                    let count: usize = names.into_iter().map(reference::validate_samples).sum();
+                    assert_eq!(count, 39);
+                }
+            };
+        }
+
+        stage_cases! {
+            scene_reset,
+            same_tag,
+            keep_position,
+            depth_reveal,
+            overlay_survives_scene,
+            #[ignore = "same tag on two layers"] layer_isolation,
+            transition_end,
+            grouped_transition,
+            #[ignore = "uniform scaling"] zoom_bounds,
+            #[ignore = "quarter turn"] rotated_bounds,
+            #[ignore = "crop rectangle"] crop_bounds,
+            #[ignore = "signed screen offsets"] offset_bounds,
+            #[ignore = "animated opacity"] linear_alpha,
+            #[ignore = "ATL pause before interpolation"] delayed_motion,
+            #[ignore = "ATL time interrupts motion"] interrupted_motion,
+            #[ignore = "finite ATL block repetition"] finite_repeat,
+        }
     }
 
     contract!(alignment);

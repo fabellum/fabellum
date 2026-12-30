@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-FileCopyrightText: 2026 Fabellum <syn.kolbasyn.06@gmail.com>
+
+include!("../src/main.rs");
+
+#[test]
+fn durations() {
+    use fabellum_runtime::{
+        machine::{Action, Event, Session},
+        render::Fades,
+    };
+    let mut game = Session::new(Story::default());
+    let mut send = |event| game.step(game.ticket(), event).unwrap();
+    let music = |action, path: Option<&str>, fadein, fadeout| {
+        let Action::Music(track, fades) = action else {
+            panic!("expected music, got {action:?}")
+        };
+        assert_eq!(track.as_ref().map(|t| t.as_str()), path);
+        assert_eq!(fades, Fades { fadein, fadeout });
+    };
+    music(send(Event::Start), Some("a.ogg"), Some(0.25), None);
+    music(send(Event::Completed), Some("b.ogg"), Some(1.25), Some(0.5));
+    let Action::Sound(sample) = send(Event::Completed) else {
+        panic!("missing sound")
+    };
+    assert_eq!(sample.as_str(), "tap.wav");
+    assert_eq!(send(Event::Completed), Action::StopSound(Some(0.125)));
+    music(send(Event::Completed), None, None, Some(2.5));
+    music(send(Event::Completed), Some("c.ogg"), None, None);
+    assert_eq!(send(Event::Completed), Action::Finished);
+}

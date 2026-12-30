@@ -172,6 +172,41 @@ ignored default-language menu translations. The remaining 35 failing
 checks stopped at an import diagnostic. Compare these examples with a
 reference SDK before certifying compatibility.
 
+## Stage, transitions and sound
+
+Run just this group with
+
+```sh
+cargo test --locked -p fabellum-cli --test cli_e2e --features e2e -- parity::channels:: parity::transitions:: parity::visual::stage:: --include-ignored --test-threads=1
+```
+
+| Group | Regular | Pending | Scope |
+| --- | ---: | ---: | --- |
+| [Channels](../crates/fabellum-cli/tests/scenarios/parity/channels.rs) | 7 | 4 | Music selected by a route or call, interruption and repetition of effects, voice lines, Unicode paths, audio definitions, Python controls and restart after stop |
+| [Transitions](../crates/fabellum-cli/tests/scenarios/parity/transitions.rs) | 7 | 1 | Inline and standalone effects, instant boundaries, numeric arguments, a named transition, tagged exits and branching |
+| [Stage generation](../crates/fabellum-cli/tests/scenarios/roadmap/matrix/stage.rs) | 7 | 9 | Scene clearing, tag replacement, placement, depth, screens, layers, transition endpoints, geometry and ATL |
+| Stage pixels on Linux | 0 | 16 | Each stage project is checked on first play and after loading a slot in another process |
+
+The [fade protocol test](../crates/fabellum-cli/tests/scenarios/parity/fades.rs.txt)
+executes a generated story. It checks music fade-in, crossfade parameters,
+independent sound and music stop durations and a subsequent track without
+fades. The terminal transcript alone omits these durations. Neither test
+measures the waveform or proves that a device can play the asset.
+
+The stage cases specify 39 frames per pass across all projects. One
+additional integrity test checks frame counts and sample coordinates
+without running a game. It is excluded from the compatibility counts.
+In the initial strict run, 21 of 35 non-pixel cases passed. The other
+14 stopped at import diagnostics. An early diagnostic, such as a skipped
+transform property, can prevent later statements from being tested.
+
+The geometry cases probe inside and outside solid sprites. ATL samples
+cover opacity, movement after a pause, interruption at an absolute time
+and a finite repeated block. The transition cases inspect the final
+composition and the commands sent by the game. They cannot establish
+the blend curve or whether multiple changes animated together. Keep
+the pixel tests pending until verified on Linux with Xvfb.
+
 ## Source and behaviour map
 
 Each row names example coverage or a specific next observation. Open means
@@ -189,7 +224,7 @@ Existing Fabellum implementations may cover parts of an open row.
 | [Dialogue](https://www.renpy.org/doc/html/dialogue.html) | `speaker_name` is pending. See the speaker cases above. Add attributes, transitions, auto-advance and callbacks. |
 | [Text](https://www.renpy.org/doc/html/text.html) | Add timing checks for pauses, outlines, ruby, vertical layout, fallback fonts, bidirectional text and custom tags. |
 | [Translation](https://www.renpy.org/doc/html/translation.html) | `translated_block` and `translated_choice` are pending. Extend the dialogue cases to alternate IDs, locale-specific resources, font switches and voice paths. |
-| [Images](https://www.renpy.org/doc/html/displaying_images.html) | Earlier Composite and tag cases cover a subset. `visual` adds expression replacement, attribute retention and behind. Open layer clearing, image discovery, scene lists and missing-image fallback. |
+| [Images](https://www.renpy.org/doc/html/displaying_images.html) | Earlier Composite and tag cases cover a subset. `visual` adds expression replacement, attribute retention and behind. The stage cases add scene clearing and layer isolation. Check image discovery, scene lists and missing-image fallback. |
 | [Transforms](https://www.renpy.org/doc/html/transforms.html) and [properties](https://www.renpy.org/doc/html/transform_properties.html) | Existing pending matrix covers dynamic depth, chains and a subset of ATL. Add event transitions, independent time bases, cropping, clipping, rotation, anchors and callbacks. |
 | [Layered images](https://www.renpy.org/doc/html/layeredimage.html) and [displayables](https://www.renpy.org/doc/html/displayables.html) | `layered` checks group defaults and replacement. Open automatic attributes, conditions, proxies, masks, tiling, dynamic displayables and oversampling. |
 | [Transitions](https://www.renpy.org/doc/html/transitions.html) | Capture old, midpoint and new frames on a deterministic clock. Test skipped transitions, per-layer effects and paired with clauses. |
@@ -198,7 +233,7 @@ Existing Fabellum implementations may cover parts of an open row.
 | [Styles](https://www.renpy.org/doc/html/style.html) and [built-in screens](https://www.renpy.org/doc/html/screen_special.html) | Open inheritance, state prefixes, variants, custom say, choice, input, history, file picker, preferences, confirmations and game menu. |
 | [Interaction](https://www.renpy.org/doc/html/drag_drop.html) | Open drag targets, input validation, key bindings, mouse, gestures, viewport scrolling, controller navigation and self-voicing. |
 | [Narrative modes](https://www.renpy.org/doc/html/nvl_mode.html) | Open NVL paging, multiple speakers, side images, bubbles, history, replay, galleries, music room and achievement state. |
-| [Audio](https://www.renpy.org/doc/html/audio.html), [voice](https://www.renpy.org/doc/html/voice.html), [movies](https://www.renpy.org/doc/html/movie.html) | `media` checks commands. Open queues, channel registration, filters, fades, mixing, synchronization, voice tags, automatic voice, video alpha and skip. Verify PCM and frames separately. |
+| [Audio](https://www.renpy.org/doc/html/audio.html), [voice](https://www.renpy.org/doc/html/voice.html), [movies](https://www.renpy.org/doc/html/movie.html) | `media` and `channels` check commands and fade durations. Open queues, channel registration, filters, mixing, synchronization, voice tags, automatic voice, video alpha and skip. Verify PCM and frames separately. |
 | [Saves and rollback](https://www.renpy.org/doc/html/save_load_rollback.html) | See the imported checkpoint cases above. Add rollback barriers, roll-forward, replay and user-defined objects. Decide separately whether to migrate existing saves. |
 | [Creator statements](https://www.renpy.org/doc/html/cds.html), [custom displayables](https://www.renpy.org/doc/html/cdd.html), [Python scripts](https://www.renpy.org/doc/html/ren_py.html) | Open custom parsers, lifecycle callbacks, event handlers, render invalidation and extension dependencies. Unavailable extensions need actionable diagnostics. |
 | [Distribution](https://www.renpy.org/doc/html/build.html) and [configuration](https://www.renpy.org/doc/html/config.html) | Open archive layout, assets, configuration, resolution, preferences, platform variants, native dependencies, updates, downloads, networking, clipboard and purchases. Track platform support separately from script translation. |

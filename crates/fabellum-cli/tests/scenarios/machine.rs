@@ -67,7 +67,7 @@ fn restore() {
     );
 }
 
-fn check_protocol(dir: &std::path::Path, test: &str) {
+pub(super) fn check_protocol(dir: &std::path::Path, test: &str) {
     let project = dir.join("demo/.fabellum/build");
     std::fs::create_dir(project.join("tests")).unwrap();
     std::fs::write(project.join("tests/snapshot.rs"), test).unwrap();

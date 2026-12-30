@@ -83,7 +83,34 @@ pub(crate) fn batch(name: &str) -> Batch {
                 vec![vec![(30, 40, GREEN), (100, 40, RED)], vec![(30, 40, RED)]],
             );
         }
-        _ => panic!("unknown visual contract {name}"),
+        _ => return super::stage::batch(name),
     }
     b
+}
+
+/// Check sample coverage even for pending groups on hosts without Xvfb.
+pub(crate) fn validate_samples(name: &str) -> usize {
+    let mut total = 0;
+    for row in batch(name).rows {
+        let waits = row
+            .body
+            .lines()
+            .filter(|line| line.starts_with('"') || line.starts_with("pause "))
+            .count();
+        assert_eq!(row.frames.len(), waits, "{name}: {}", row.name);
+        for frame in row.frames {
+            let mut seen = std::collections::HashSet::new();
+            assert!(!frame.is_empty(), "{name}: {}", row.name);
+            for (x, y, _) in frame {
+                assert!(
+                    x < 960 && y < 450 && seen.insert((x, y)),
+                    "{name}: {} ({x},{y})",
+                    row.name
+                );
+            }
+        }
+        total += waits;
+    }
+    assert!((1..=64).contains(&total), "{name}: {total}");
+    total
 }
